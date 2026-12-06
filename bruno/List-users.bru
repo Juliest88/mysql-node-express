@@ -1,0 +1,13 @@
+meta {
+  name: List users (Admin)
+  type: http
+  seq: 3
+}
+get {
+  url: {{baseUrl}}/api/v1/users?limit=10&after=0
+  body: none
+  auth: bearer
+}
+auth:bearer {
+  token: {{token}}
+}

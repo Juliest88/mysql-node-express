@@ -1,148 +1,49 @@
-const UserModel = require('../models/user.model');
-const HttpException = require('../utils/HttpException.utils');
-const { validationResult } = require('express-validator');
-const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
-const dotenv = require('dotenv');
-dotenv.config();
+import { toPublicUser } from '../dtos/user.dto.js';
+import { matchedData } from 'express-validator';
+import { PAGINATION } from '../config/pagination.js';
 
-/******************************************************************************
- *                              User Controller
- ******************************************************************************/
-class UserController {
-    getAllUsers = async (req, res, next) => {
-        let userList = await UserModel.find();
-        if (!userList.length) {
-            throw new HttpException(404, 'Users not found');
-        }
+export function createUserController(service) {
+  return {
+    async list(req, res) {
+      const { limit = PAGINATION.defaultLimit, after = PAGINATION.minAfter } = matchedData(req, {
+        locations: ['query'],
+      });
+      const users = await service.list({ limit, after });
+      res.json(users);
+    },
 
-        userList = userList.map(user => {
-            const { password, ...userWithoutPassword } = user;
-            return userWithoutPassword;
-        });
+    async byId(req, res) {
+      const user = await service.byId(req.params.id);
+      res.json(user);
+    },
 
-        res.send(userList);
-    };
+    async byUsername(req, res) {
+      const user = await service.byUsername(req.params.username);
+      res.json(user);
+    },
 
-    getUserById = async (req, res, next) => {
-        const user = await UserModel.findOne({ id: req.params.id });
-        if (!user) {
-            throw new HttpException(404, 'User not found');
-        }
+    current(req, res) {
+      res.json(toPublicUser(req.currentUser));
+    },
 
-        const { password, ...userWithoutPassword } = user;
+    async register(req, res) {
+      const user = await service.register(req.validatedBody);
+      res.status(201).json(user ?? { message: 'User created' });
+    },
 
-        res.send(userWithoutPassword);
-    };
+    async update(req, res) {
+      const user = await service.update(req.params.id, req.validatedBody);
+      res.json(user);
+    },
 
-    getUserByuserName = async (req, res, next) => {
-        const user = await UserModel.findOne({ username: req.params.username });
-        if (!user) {
-            throw new HttpException(404, 'User not found');
-        }
+    async remove(req, res) {
+      await service.remove(req.params.id);
+      res.status(204).end();
+    },
 
-        const { password, ...userWithoutPassword } = user;
-
-        res.send(userWithoutPassword);
-    };
-
-    getCurrentUser = async (req, res, next) => {
-        const { password, ...userWithoutPassword } = req.currentUser;
-
-        res.send(userWithoutPassword);
-    };
-
-    createUser = async (req, res, next) => {
-        this.checkValidation(req);
-
-        await this.hashPassword(req);
-
-        const result = await UserModel.create(req.body);
-
-        if (!result) {
-            throw new HttpException(500, 'Something went wrong');
-        }
-
-        res.status(201).send('User was created!');
-    };
-
-    updateUser = async (req, res, next) => {
-        this.checkValidation(req);
-
-        await this.hashPassword(req);
-
-        const { confirm_password, ...restOfUpdates } = req.body;
-
-        // do the update query and get the result
-        // it can be partial edit
-        const result = await UserModel.update(restOfUpdates, req.params.id);
-
-        if (!result) {
-            throw new HttpException(404, 'Something went wrong');
-        }
-
-        const { affectedRows, changedRows, info } = result;
-
-        const message = !affectedRows ? 'User not found' :
-            affectedRows && changedRows ? 'User updated successfully' : 'Updated faild';
-
-        res.send({ message, info });
-    };
-
-    deleteUser = async (req, res, next) => {
-        const result = await UserModel.delete(req.params.id);
-        if (!result) {
-            throw new HttpException(404, 'User not found');
-        }
-        res.send('User has been deleted');
-    };
-
-    userLogin = async (req, res, next) => {
-        this.checkValidation(req);
-
-        const { email, password: pass } = req.body;
-
-        const user = await UserModel.findOne({ email });
-
-        if (!user) {
-            throw new HttpException(401, 'Unable to login!');
-        }
-
-        const isMatch = await bcrypt.compare(pass, user.password);
-
-        if (!isMatch) {
-            throw new HttpException(401, 'Incorrect password!');
-        }
-
-        // user matched!
-        const secretKey = process.env.SECRET_JWT || "";
-        const token = jwt.sign({ user_id: user.id.toString() }, secretKey, {
-            expiresIn: '24h'
-        });
-
-        const { password, ...userWithoutPassword } = user;
-
-        res.send({ ...userWithoutPassword, token });
-    };
-
-    checkValidation = (req) => {
-        const errors = validationResult(req)
-        if (!errors.isEmpty()) {
-            throw new HttpException(400, 'Validation faild', errors);
-        }
-    }
-
-    // hash password if it exists
-    hashPassword = async (req) => {
-        if (req.body.password) {
-            req.body.password = await bcrypt.hash(req.body.password, 8);
-        }
-    }
+    async login(req, res) {
+      const session = await service.login(req.validatedBody);
+      res.json(session);
+    },
+  };
 }
-
-
-
-/******************************************************************************
- *                               Export
- ******************************************************************************/
-module.exports = new UserController;

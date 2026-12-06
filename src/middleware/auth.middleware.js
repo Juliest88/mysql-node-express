@@ -1,49 +1,58 @@
-const HttpException = require('../utils/HttpException.utils');
-const UserModel = require('../models/user.model');
-const jwt = require('jsonwebtoken');
-const dotenv = require('dotenv');
-dotenv.config();
+import { hasAnyRole } from '../models/user.model.js';
+import HttpException from '../utils/HttpException.utils.js';
 
-const auth = (...roles) => {
-    return async function (req, res, next) {
-        try {
-            const authHeader = req.headers.authorization;
-            const bearer = 'Bearer ';
+const BEARER_PATTERN = /^Bearer\s+(\S+)$/i;
 
-            if (!authHeader || !authHeader.startsWith(bearer)) {
-                throw new HttpException(401, 'Access denied. No credentials sent!');
-            }
-
-            const token = authHeader.replace(bearer, '');
-            const secretKey = process.env.SECRET_JWT || "";
-
-            // Verify Token
-            const decoded = jwt.verify(token, secretKey);
-            const user = await UserModel.findOne({ id: decoded.user_id });
-
-            if (!user) {
-                throw new HttpException(401, 'Authentication failed!');
-            }
-
-            // check if the current user is the owner user
-            const ownerAuthorized = req.params.id == user.id;
-
-            // if the current user is not the owner and
-            // if the user role don't have the permission to do this action.
-            // the user will get this error
-            if (!ownerAuthorized && roles.length && !roles.includes(user.role)) {
-                throw new HttpException(401, 'Unauthorized');
-            }
-
-            // if the user has permissions
-            req.currentUser = user;
-            next();
-
-        } catch (e) {
-            e.status = 401;
-            next(e);
-        }
-    }
+function extractBearerToken(authorizationHeader) {
+  if (typeof authorizationHeader !== 'string') return null;
+  const match = BEARER_PATTERN.exec(authorizationHeader.trim());
+  return match ? match[1] : null;
 }
 
-module.exports = auth;
+function parseUserId(payload) {
+  const rawId = payload?.user_id ?? payload?.id ?? payload?.sub;
+  const id = Number(rawId);
+  return Number.isSafeInteger(id) && id >= 1 ? id : null;
+}
+
+export function createAuth({ repository, tokens }) {
+  return function requireAuth(...roles) {
+    const allowedRoles = roles.flat();
+
+    return async function authMiddleware(req, _res, next) {
+      try {
+        const token = extractBearerToken(req.headers.authorization);
+        if (!token) {
+          throw new HttpException(401, 'Authentication required');
+        }
+
+        let payload;
+        try {
+          payload = await tokens.verify(token);
+        } catch (error) {
+          const message = error?.name === 'TokenExpiredError' ? 'Token expired' : 'Invalid token';
+          throw new HttpException(401, message);
+        }
+
+        const userId = parseUserId(payload);
+        if (!userId) {
+          throw new HttpException(401, 'Invalid token');
+        }
+
+        const user = await repository.findById(userId);
+        if (!user) {
+          throw new HttpException(401, 'Authentication required');
+        }
+
+        if (!hasAnyRole(user, allowedRoles)) {
+          throw new HttpException(403, 'Forbidden');
+        }
+
+        req.currentUser = user;
+        next();
+      } catch (error) {
+        next(error);
+      }
+    };
+  };
+}
