@@ -1,22 +1,50 @@
 # Dependencies
-node_modules
+node_modules/
 
 # Environment variables
 .env
-
-# Logs
-logs/
-*.log
-
-# IDE and Editor files
-.vscode/
-.idea/
-.DS_Store
+.env.*
+!.env.example
 
 # Build outputs
 dist/
 build/
+out/
+
+# Testing and coverage
+coverage/
+.nyc_output/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Cache
+.cache/
+.npm/
+.eslintcache
+.prettiercache
 
 # Temporary files
 tmp/
 temp/
+*.tmp
+
+# IDE and editors
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Local database keys and certificates
+certs/
+# Local database certificates
+/certs/

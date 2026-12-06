@@ -1,18 +1,71 @@
 import mysql from 'mysql2/promise';
 import HttpException from '../utils/HttpException.utils.js';
 
+const MYSQL_ERROR_MAPPERS = {
+  ER_DUP_ENTRY(error) {
+    if (error.message.includes('uq_user_email')) {
+      return new HttpException(409, 'Email is already registered');
+    }
+    if (error.message.includes('uq_user_username')) {
+      return new HttpException(409, 'Username is already taken');
+    }
+    return new HttpException(409, 'Resource already exists');
+  },
+  ER_TRUNCATED_WRONG_VALUE_FOR_FIELD: () => new HttpException(422, 'Invalid field value'),
+  ER_NO_REFERENCED_ROW_2: () => new HttpException(422, 'Referenced resource does not exist'),
+};
+
+function mapDatabaseError(error) {
+  const mapper = MYSQL_ERROR_MAPPERS[error?.code];
+  return mapper ? mapper(error) : error;
+}
+
 export function createDatabase(config) {
   const pool = mysql.createPool(config);
+
+  async function execute(sql, params = []) {
+    try {
+      const [rows] = await pool.execute(sql, params);
+      return rows;
+    } catch (error) {
+      throw mapDatabaseError(error);
+    }
+  }
+
   return {
-    async ready() { await pool.query('SELECT 1'); },
-    async query(sql, params = []) {
-      try { const [rows] = await pool.execute(sql, params); return rows; }
-      catch (error) {
-        if (error.code === 'ER_DUP_ENTRY') throw new HttpException(409, 'User already exists');
-        if (error.code === 'ER_TRUNCATED_WRONG_VALUE_FOR_FIELD') throw new HttpException(422, 'Invalid field value');
-        throw error;
+    async ready() {
+      const connection = await pool.getConnection();
+      try {
+        await connection.ping();
+      } finally {
+        connection.release();
       }
     },
-    close: () => pool.end(),
+
+    query: execute,
+
+    async withTransaction(callback) {
+      const connection = await pool.getConnection();
+      try {
+        await connection.beginTransaction();
+        const result = await callback({
+          query: async (sql, params = []) => {
+            const [rows] = await connection.execute(sql, params);
+            return rows;
+          },
+        });
+        await connection.commit();
+        return result;
+      } catch (error) {
+        await connection.rollback();
+        throw mapDatabaseError(error);
+      } finally {
+        connection.release();
+      }
+    },
+
+    close() {
+      return pool.end();
+    },
   };
 }
