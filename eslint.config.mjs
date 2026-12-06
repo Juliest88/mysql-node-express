@@ -4,7 +4,16 @@ import prettier from 'eslint-config-prettier';
 
 export default [
   {
-    ignores: ['node_modules/**', 'dist/**', 'build/**', 'coverage/**', 'logs/**', 'certs/**'],
+    ignores: [
+      'node_modules/**',
+      'dist/**',
+      'build/**',
+      'coverage/**',
+      'logs/**',
+      'certs/**',
+      'tools/node_modules/**',
+      '.local/**',
+    ],
   },
   js.configs.recommended,
   {
@@ -33,6 +42,9 @@ export default [
       'prefer-template': 'error',
       'no-debugger': 'error',
       'no-console': 'off',
+      complexity: ['warn', 15],
+      'max-depth': ['warn', 4],
+      'no-new-wrappers': 'error',
     },
   },
   prettier,

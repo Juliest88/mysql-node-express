@@ -1,0 +1,21 @@
+{
+  "name": "mysql-node-express-quality-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Optional local analysis tools; install explicitly via make tools-install",
+  "dependencies": {
+    "@redocly/cli": "2.87.0",
+    "@scalar/api-reference": "1.87.0",
+    "@types/cors": "2.8.19",
+    "@types/express": "5.0.6",
+    "@types/jsonwebtoken": "9.0.10",
+    "@types/node": "26.6.11",
+    "@types/swagger-ui-express": "4.1.8",
+    "dependency-cruiser": "18.9.0",
+    "eslint": "10.16.0",
+    "eslint-plugin-n": "18.6.0",
+    "jscpd": "5.4.3",
+    "knip": "6.52.0",
+    "typescript": "7.0.2"
+  }
+}

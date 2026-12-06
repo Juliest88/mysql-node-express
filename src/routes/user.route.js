@@ -1,3 +1,4 @@
+import { USER_ROLE } from '../constants/user-role.js';
 import { Router } from 'express';
 import {
   createUserSchema,
@@ -18,7 +19,7 @@ export function createUserRouter({
   const router = Router({ mergeParams: true });
 
   const requireAuth = auth();
-  const requireAdmin = auth('Admin');
+  const requireAdmin = auth(USER_ROLE.ADMIN);
 
   // Public authentication & onboarding routes
   router.post('/login', loginLimiter, validateLogin, validate, controller.login);

@@ -1,3 +1,4 @@
+import { toPublicUser } from '../dtos/user.dto.js';
 import { matchedData } from 'express-validator';
 import { PAGINATION } from '../config/pagination.js';
 
@@ -22,7 +23,7 @@ export function createUserController(service) {
     },
 
     current(req, res) {
-      res.json(req.currentUser);
+      res.json(toPublicUser(req.currentUser));
     },
 
     async register(req, res) {

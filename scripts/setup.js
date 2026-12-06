@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 
 const path = '.env';
@@ -22,4 +22,5 @@ for (const [key, value] of Object.entries(defaults)) {
 if (additions.length || !existsSync(path)) {
   writeFileSync(path, `${existing.trimEnd()}\n${additions.join('\n')}\n`, { mode: 0o600 });
 }
+chmodSync(path, 0o600);
 console.log('Local environment prepared; existing values preserved.');
