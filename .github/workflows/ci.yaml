@@ -1,35 +1,58 @@
 name: CI
+
 on: [push, pull_request]
+
 permissions:
   contents: read
+
 jobs:
   quality:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            tools/package-lock.json
+
       - run: npm ci
       - run: npm ci --prefix tools
+
       - run: make validate
       - run: make quality
       - run: make coverage-report
-      - uses: actions/upload-artifact@v4
+
+      - uses: actions/upload-artifact@v7
         with:
           name: coverage
           path: coverage/
+          retention-days: 7
+
       - run: node scripts/setup.js
       - run: make db-up db-key migrate
       - run: make integration
+
       - run: npm audit --omit=dev
+      - run: npm audit --prefix tools
+
       - run: make sbom
-      - uses: actions/upload-artifact@v4
+
+      - uses: actions/upload-artifact@v7
         with:
           name: production-sbom
           path: coverage/sbom.json
+          retention-days: 7
+
       - run: make image
+
       - if: always()
         env:
           DB_ROOT_PASSWORD: cleanup
