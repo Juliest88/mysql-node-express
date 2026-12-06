@@ -9,8 +9,6 @@ import {
   validate,
 } from '../middleware/validators/userValidator.middleware.js';
 
-const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
-
 export function createUserRouter({
   controller,
   auth,
@@ -23,31 +21,24 @@ export function createUserRouter({
   const requireAdmin = auth('Admin');
 
   // Public authentication & onboarding routes
-  router.post('/login', loginLimiter, validateLogin, validate, asyncHandler(controller.login));
-  router.post('/', registerLimiter, createUserSchema, validate, asyncHandler(controller.register));
+  router.post('/login', loginLimiter, validateLogin, validate, controller.login);
+  router.post('/', registerLimiter, createUserSchema, validate, controller.register);
 
   // Authenticated static routes (defined before parameterized routes)
-  router.get('/whoami', requireAuth, asyncHandler(controller.current));
-  router.get('/', requireAuth, validateList, validate, asyncHandler(controller.list));
+  router.get('/whoami', requireAuth, controller.current);
+  router.get('/', requireAdmin, validateList, validate, controller.list);
 
   // Authenticated lookup & admin mutation routes
-  router.get('/id/:id', requireAuth, validateId, validate, asyncHandler(controller.byId));
+  router.get('/id/:id', requireAdmin, validateId, validate, controller.byId);
   router.get(
     '/username/:username',
-    requireAuth,
+    requireAdmin,
     validateUsername,
     validate,
-    asyncHandler(controller.byUsername),
+    controller.byUsername,
   );
-  router.patch(
-    '/id/:id',
-    requireAdmin,
-    validateId,
-    updateUserSchema,
-    validate,
-    asyncHandler(controller.update),
-  );
-  router.delete('/id/:id', requireAdmin, validateId, validate, asyncHandler(controller.remove));
+  router.patch('/id/:id', requireAdmin, validateId, updateUserSchema, validate, controller.update);
+  router.delete('/id/:id', requireAdmin, validateId, validate, controller.remove);
 
   return router;
 }

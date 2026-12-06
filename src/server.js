@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -9,7 +10,7 @@ import logger from './utils/logger.utils.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
-async function createPasswordService(rounds) {
+export async function createPasswordService(rounds) {
   const dummyHash = await bcrypt.hash(randomBytes(32).toString('hex'), rounds);
 
   return {
@@ -18,7 +19,7 @@ async function createPasswordService(rounds) {
   };
 }
 
-function createTokenService({ secret, algorithm, expiresIn }) {
+export function createTokenService({ secret, algorithm, expiresIn }) {
   return {
     sign: (id) =>
       jwt.sign({ sub: String(id), user_id: String(id) }, secret, {
@@ -79,7 +80,7 @@ function registerShutdownHandlers({ server, database }) {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
 }
 
-async function main() {
+export async function main() {
   const config = loadConfig();
   const database = createDatabase(config.db);
 
@@ -97,6 +98,7 @@ async function main() {
       logger,
       corsOrigins: config.corsOrigins,
       checkHealth: database.ready,
+      enableDocs: config.enableDocs,
     });
 
     const server = await startHttpServer(app, config.port);
@@ -109,12 +111,13 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  logger.error('Startup failed', {
-    name: error?.name,
-    code: error?.code,
-    message: error?.message,
-    stack: error?.stack,
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => {
+    logger.error('Startup failed', {
+      name: error?.name,
+      code: error?.code,
+      message: error?.message,
+    });
+    process.exitCode = 1;
   });
-  process.exitCode = 1;
-});
+}
