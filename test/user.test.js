@@ -180,3 +180,91 @@ describe('Auth Middleware', () => {
     );
   });
 });
+
+test('service rejects empty updates and hashes changed passwords', async () => {
+  const service = createUserService({
+    repository: {
+      update: async (id, updates) => {
+        assert.equal(id, 1);
+        assert.deepEqual(updates, { password: 'hash:new-password' });
+        return true;
+      },
+      findById: async () => ({ id: 1, password: 'hash:new-password' }),
+      findByUsername: async () => null,
+    },
+    passwords,
+    tokens,
+  });
+  await assert.rejects(service.update(1, { age: undefined }), { status: 400 });
+  await assert.rejects(service.byUsername('missing'), { status: 404 });
+  assert.deepEqual(
+    await service.update(1, {
+      password: 'new-password',
+      confirm_password: 'new-password',
+      age: undefined,
+    }),
+    { id: 1 },
+  );
+});
+
+test('authentication rejects malformed headers, expired tokens and invalid identities', async () => {
+  for (const authorization of ['Basic token', 'Bearer token extra']) {
+    const auth = createAuth({ repository: {}, tokens });
+    await assert.rejects(runMiddleware(auth(), { headers: { authorization } }), { status: 401 });
+  }
+  const expired = createAuth({
+    repository: {},
+    tokens: {
+      verify() {
+        throw Object.assign(new Error('expired'), { name: 'TokenExpiredError' });
+      },
+    },
+  });
+  await assert.rejects(runMiddleware(expired(), { headers: { authorization: 'Bearer token' } }), {
+    status: 401,
+    message: 'Token expired',
+  });
+  for (const payload of [null, {}, { sub: '0' }, { id: '1.5' }, { user_id: 'invalid' }]) {
+    const auth = createAuth({ repository: {}, tokens: { verify: () => payload } });
+    await assert.rejects(runMiddleware(auth(), { headers: { authorization: 'Bearer token' } }), {
+      status: 401,
+      message: 'Invalid token',
+    });
+  }
+  const missing = createAuth({
+    repository: { findById: async () => null },
+    tokens: { verify: () => ({ id: 1 }) },
+  });
+  await assert.rejects(runMiddleware(missing(), { headers: { authorization: 'Bearer token' } }), {
+    status: 401,
+  });
+});
+
+test('authentication accepts each supported identity claim and normalizes bearer casing', async () => {
+  for (const payload of [{ user_id: 1 }, { id: 1 }, { sub: '1' }]) {
+    const user = { id: 1, role: 'Admin' };
+    const auth = createAuth({
+      repository: {
+        findById: async (id) => {
+          assert.equal(id, 1);
+          return user;
+        },
+      },
+      tokens: {
+        verify: (token) => {
+          assert.equal(token, 'fixture');
+          return payload;
+        },
+      },
+    });
+    const req = await runMiddleware(auth('Admin'), {
+      headers: { authorization: ' bearer fixture ' },
+    });
+    assert.deepEqual(req.currentUser, user);
+  }
+  const auth = createAuth({ repository: {}, tokens: { verify: () => Promise.reject(null) } });
+  await assert.rejects(runMiddleware(auth(), { headers: { authorization: 'Bearer fixture' } }), {
+    status: 401,
+    message: 'Invalid token',
+  });
+});
