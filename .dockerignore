@@ -1,0 +1,11 @@
+**
+!package.json
+!package-lock.json
+!src/
+!src/**
+!scripts/
+!scripts/migrate.js
+.local/
+tools/
+monitoring/
+bruno/

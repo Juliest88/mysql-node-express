@@ -1,26 +1,47 @@
-function errorMiddleware(error, req, res, next) {
-    let { status = 500, message, data } = error;
+const CLIENT_ERROR_OVERRIDES = {
+  'entity.parse.failed': 'Invalid JSON',
+  'entity.too.large': 'Request payload too large',
+};
 
-    console.log(`[Error] ${error}`);
-
-    // If status code is 500 - change the message to Intrnal server error
-    message = status === 500 || !message ? 'Internal server error' : message;
-
-    error = {
-        type: 'error',
-        status,
-        message
-        // Removed data to prevent sensitive information leakage
-    }
-
-    res.status(status).send(error);
+function resolveStatus(error) {
+  const status = error?.status ?? error?.statusCode;
+  return Number.isInteger(status) && status >= 400 && status <= 599 ? status : 500;
 }
 
-module.exports = errorMiddleware;
-/*
-{
-    type: 'error',
-    status: 404,
-    message: 'Not Found'
-    data: {...} // optional
+function resolveClientMessage(error, status) {
+  if (status >= 500) return 'Internal server error';
+  if (error?.type && CLIENT_ERROR_OVERRIDES[error.type]) {
+    return CLIENT_ERROR_OVERRIDES[error.type];
+  }
+  return typeof error?.message === 'string' && error.message.length > 0
+    ? error.message
+    : 'Request failed';
+}
+
+export function createErrorMiddleware(logger) {
+  return function errorMiddleware(error, req, res, next) {
+    if (res.headersSent) {
+      return next(error);
+    }
+
+    const status = resolveStatus(error);
+
+    if (status >= 500) {
+      logger.error('Request failed', {
+        method: req.method,
+        requestId: req.requestId,
+        name: error?.name,
+        code: error?.code,
+      });
+    }
+
+    const body = {
+      type: 'error',
+      status,
+      message: resolveClientMessage(error, status),
+      ...(status < 500 && Array.isArray(error?.details) && { details: error.details }),
+    };
+
+    res.status(status).json(body);
+  };
 }

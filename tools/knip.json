@@ -1,0 +1,6 @@
+{
+  "entry": ["scripts/*.js", "integration/*.test.js"],
+  "project": ["src/**/*.js", "scripts/*.js", "test/**/*.js", "integration/**/*.js"],
+  "ignoreExportsUsedInFile": true,
+  "ignoreDependencies": ["@scalar/api-reference"]
+}
