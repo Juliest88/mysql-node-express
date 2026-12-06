@@ -1,10 +1,7 @@
-class HttpException extends Error {
-    constructor(status, message, data) {
-        super(message);
-        this.status = status;
-        this.message = message;
-        // this.data = data;
-    }
+export default class HttpException extends Error {
+  constructor(status, message) {
+    super(message);
+    this.name = 'HttpException';
+    this.status = status;
+  }
 }
-
-export default HttpException;

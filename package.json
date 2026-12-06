@@ -1,11 +1,15 @@
 {
   "name": "mysql-node-express",
   "version": "1.0.0",
-  "description": "",
+  "description": "Layered Express 5 REST API backed by MySQL",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "nodemon"
+    "dev": "node --watch src/server.js",
+    "test": "node --test",
+    "check": "node scripts/check.js",
+    "deps:check": "npm outdated",
+    "security:audit": "npm audit"
   },
   "author": "Julia Strichash",
   "license": "ISC",
@@ -18,18 +22,12 @@
     "express-rate-limit": "^8.0.1",
     "express-validator": "^7.2.1",
     "helmet": "^8.1.0",
-    "hpp": "^0.2.3",
     "jsonwebtoken": "^9.0.2",
     "mysql2": "^3.14.3",
-    "swagger-jsdoc": "^6.2.8",
     "swagger-ui-express": "^5.0.1",
-    "winston": "^3.17.0",
-    "yamljs": "^0.3.0"
-  },
-  "devDependencies": {
-    "nodemon": "^3.1.10"
+    "winston": "^3.17.0"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22"
   }
 }
