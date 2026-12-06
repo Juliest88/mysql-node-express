@@ -11,21 +11,18 @@ const SUCCESS_RESPONSE = /^2(?:\d{2}|XX)$/;
 const OPENAPI_VERSION = /^3\.\d+\.\d+$/;
 const PATH_PARAMETER = /\{([^}]+)\}/g;
 
-function isObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-function isNonEmptyString(value) {
-  return typeof value === 'string' && value.trim().length > 0;
-}
+const isNonEmptyString = (value) => typeof value === 'string' && value.trim().length > 0;
 
-function asArray(value) {
-  return Array.isArray(value) ? value : [];
-}
+const asArray = (value) => (Array.isArray(value) ? value : []);
+
+const issueIf = (condition, message) => (condition ? [message] : []);
 
 /**
- * Resolve a local JSON Pointer reference.
+ * Resolve a local JSON Pointer.
  */
+
 function resolveReference(spec, reference) {
   if (!reference.startsWith('#')) return undefined;
 
@@ -35,26 +32,26 @@ function resolveReference(spec, reference) {
     if (pointer === '') return spec;
     if (!pointer.startsWith('/')) return undefined;
 
-    const tokens = pointer
+    return pointer
       .slice(1)
       .split('/')
-      .map((token) => token.replaceAll('~1', '/').replaceAll('~0', '~'));
-
-    return tokens.reduce((node, key) => {
-      if (node === null || typeof node !== 'object' || !Object.hasOwn(node, key)) {
-        return undefined;
-      }
-
-      return node[key];
-    }, spec);
+      .map((token) => token.replaceAll('~1', '/').replaceAll('~0', '~'))
+      .reduce(
+        (node, key) =>
+          node !== null && typeof node === 'object' && Object.hasOwn(node, key)
+            ? node[key]
+            : undefined,
+        spec,
+      );
   } catch {
     return undefined;
   }
 }
 
 /**
- * Resolve reference chains without entering circular references.
+ * Resolve reference chains with cycle detection.
  */
+
 function dereference(spec, value) {
   const seen = new Set();
   let current = value;
@@ -70,46 +67,47 @@ function dereference(spec, value) {
 }
 
 /**
- * Document-level rules.
+ * Document metadata.
  */
-function validateMetadata(spec, issues) {
-  if (!OPENAPI_VERSION.test(spec.openapi ?? '')) {
-    issues.push('Expected OpenAPI 3.x');
-  }
 
-  if (!isNonEmptyString(spec.info?.title) || !isNonEmptyString(spec.info?.version)) {
-    issues.push('Missing API title or version');
-  }
+function validateMetadata(spec) {
+  return [
+    ...issueIf(!OPENAPI_VERSION.test(spec.openapi ?? ''), 'Expected OpenAPI 3.x'),
 
-  if (!isObject(spec.paths) || Object.keys(spec.paths).length === 0) {
-    issues.push('Missing API paths');
-  }
+    ...issueIf(
+      !isNonEmptyString(spec.info?.title) || !isNonEmptyString(spec.info?.version),
+      'Missing API title or version',
+    ),
+
+    ...issueIf(!isObject(spec.paths) || Object.keys(spec.paths).length === 0, 'Missing API paths'),
+  ];
 }
 
 /**
- * Operation-level rules.
+ * Operation rules.
  */
-function validateOperationId({ operation, name, operationIds }, issues) {
+
+function validateOperationId({ operation, name, operationIds }) {
   const id = operation.operationId;
 
   if (!isNonEmptyString(id) || operationIds.has(id)) {
-    issues.push(`${name}: missing or duplicate operationId`);
-    return;
+    return [`${name}: missing or duplicate operationId`];
   }
 
   operationIds.add(id);
+
+  return [];
 }
 
-function validateOperationMetadata({ operation, name }, issues) {
-  if (!isNonEmptyString(operation.summary) || !asArray(operation.tags).length) {
-    issues.push(`${name}: missing summary or tags`);
-  }
+function validateOperationMetadata({ operation, name }) {
+  return issueIf(
+    !isNonEmptyString(operation.summary) || asArray(operation.tags).length === 0,
+    `${name}: missing summary or tags`,
+  );
 }
 
-function validateSecurityPolicy({ operation, name }, issues) {
-  if (!Array.isArray(operation.security)) {
-    issues.push(`${name}: missing explicit security policy`);
-  }
+function validateSecurityPolicy({ operation, name }) {
+  return issueIf(!Array.isArray(operation.security), `${name}: missing explicit security policy`);
 }
 
 function requiresAuthentication(security) {
@@ -120,98 +118,89 @@ function requiresAuthentication(security) {
   );
 }
 
-function validateAuthenticationResponse({ operation, name }, issues) {
-  if (requiresAuthentication(operation.security) && !operation.responses?.['401']) {
-    issues.push(`${name}: secured operation must document 401 response`);
-  }
+function validateAuthenticationResponse({ operation, name }) {
+  return issueIf(
+    requiresAuthentication(operation.security) && !operation.responses?.['401'],
+    `${name}: secured operation must document 401 response`,
+  );
 }
 
-function validateSuccessResponse({ operation, name }, issues) {
-  const responses = Object.keys(operation.responses ?? {});
-  const hasSuccess = responses.some((code) => SUCCESS_RESPONSE.test(code));
+function validateSuccessResponse({ operation, name }) {
+  const hasSuccess = Object.keys(operation.responses ?? {}).some((code) =>
+    SUCCESS_RESPONSE.test(code),
+  );
 
-  if (!hasSuccess) {
-    issues.push(`${name}: missing success response`);
-  }
+  return issueIf(!hasSuccess, `${name}: missing success response`);
 }
 
-function validateDeprecationPolicy({ operation, name }, issues) {
-  if (operation.deprecated && !isNonEmptyString(operation['x-replacement'])) {
-    issues.push(`${name}: deprecated operation must identify a replacement or removal policy`);
-  }
+function validateDeprecationPolicy({ operation, name }) {
+  return issueIf(
+    operation.deprecated && !isNonEmptyString(operation['x-replacement']),
+    `${name}: deprecated operation must identify a replacement or removal policy`,
+  );
 }
 
-function validateRequestBody({ spec, operation, method, name }, issues) {
-  if (!WRITE_METHODS.has(method) || operation.requestBody === undefined) return;
+function validateRequestBody({ spec, operation, method, name }) {
+  if (!WRITE_METHODS.has(method) || operation.requestBody === undefined) {
+    return [];
+  }
 
   const body = dereference(spec, operation.requestBody);
 
   if (!isObject(body) || !isObject(body.content)) {
-    issues.push(`${name}: invalid requestBody`);
-    return;
+    return [`${name}: invalid requestBody`];
   }
 
   const json = body.content['application/json'];
 
-  if (json !== undefined && (!isObject(json) || json.schema === undefined)) {
-    issues.push(`${name}: JSON requestBody must define a schema`);
-  }
+  return issueIf(
+    json !== undefined && (!isObject(json) || json.schema === undefined),
+    `${name}: JSON requestBody must define a schema`,
+  );
 }
 
 /**
- * Path parameter validation.
+ * Path parameter rules.
  *
- * Operation-level parameters override path-level parameters
- * with the same name and location.
+ * Operation-level definitions override path-level definitions.
  */
-function collectPathParameters(spec, pathItem, operation) {
-  const parameters = new Map();
 
+function collectPathParameters({ spec, pathItem, operation }) {
   const definitions = [...asArray(pathItem.parameters), ...asArray(operation.parameters)];
 
-  for (const definition of definitions) {
-    const parameter = dereference(spec, definition);
-
-    if (!isObject(parameter) || parameter.in !== 'path') continue;
-    if (!isNonEmptyString(parameter.name)) continue;
-
-    parameters.set(parameter.name, parameter);
-  }
-
-  return parameters;
+  return new Map(
+    definitions
+      .map((definition) => dereference(spec, definition))
+      .filter(
+        (parameter) =>
+          isObject(parameter) && parameter.in === 'path' && isNonEmptyString(parameter.name),
+      )
+      .map((parameter) => [parameter.name, parameter]),
+  );
 }
 
-function validateRequiredPathParameters(tokens, parameters, name, issues) {
-  for (const token of tokens) {
-    if (parameters.get(token)?.required !== true) {
-      issues.push(`${name}: missing required path parameter ${token}`);
-    }
-  }
-}
+function validatePathParameters(context) {
+  const { path, name } = context;
 
-function validateUnexpectedPathParameters(tokens, parameters, name, issues) {
-  for (const parameter of parameters.keys()) {
-    if (!tokens.has(parameter)) {
-      issues.push(`${name}: declared path parameter "${parameter}" is not present in URL`);
-    }
-  }
-}
-
-function validatePathParameters({ spec, path, pathItem, operation, name }, issues) {
   const tokens = new Set([...path.matchAll(PATH_PARAMETER)].map(([, token]) => token));
 
-  const parameters = collectPathParameters(spec, pathItem, operation);
+  const parameters = collectPathParameters(context);
 
-  validateRequiredPathParameters(tokens, parameters, name, issues);
-  validateUnexpectedPathParameters(tokens, parameters, name, issues);
+  const missing = [...tokens]
+    .filter((token) => parameters.get(token)?.required !== true)
+    .map((token) => `${name}: missing required path parameter ${token}`);
+
+  const unexpected = [...parameters.keys()]
+    .filter((parameter) => !tokens.has(parameter))
+    .map((parameter) => `${name}: declared path parameter "${parameter}" is not present in URL`);
+
+  return [...missing, ...unexpected];
 }
 
 /**
- * Rule registry.
- *
- * New operation policies can be registered without
- * modifying the validation engine.
+ * Operation rule registry.
  */
+
 const OPERATION_RULES = Object.freeze([
   validateOperationId,
   validateOperationMetadata,
@@ -223,77 +212,75 @@ const OPERATION_RULES = Object.freeze([
   validatePathParameters,
 ]);
 
-function validateOperation(context, issues) {
-  for (const rule of OPERATION_RULES) {
-    rule(context, issues);
+function validateOperation(context) {
+  if (!isObject(context.operation)) {
+    return [`${context.name}: invalid operation object`];
   }
+
+  return OPERATION_RULES.flatMap((rule) => rule(context));
 }
 
-function validatePathItem(spec, path, pathItem, operationIds, issues) {
+function validatePathItem(context) {
+  const { path, pathItem } = context;
+
   if (!isObject(pathItem)) {
-    issues.push(`${path}: invalid path item`);
-    return;
+    return [`${path}: invalid path item`];
   }
 
-  for (const [method, operation] of Object.entries(pathItem)) {
-    if (!HTTP_METHODS.has(method)) continue;
-
-    const name = `${method.toUpperCase()} ${path}`;
-
-    if (!isObject(operation)) {
-      issues.push(`${name}: invalid operation object`);
-      continue;
-    }
-
-    validateOperation(
-      {
-        spec,
-        path,
-        pathItem,
+  return Object.entries(pathItem)
+    .filter(([method]) => HTTP_METHODS.has(method))
+    .flatMap(([method, operation]) =>
+      validateOperation({
+        ...context,
         method,
         operation,
-        operationIds,
-        name,
-      },
-      issues,
+        name: `${method.toUpperCase()} ${path}`,
+      }),
     );
-  }
 }
 
-function validatePaths(spec, issues) {
-  if (!isObject(spec.paths)) return;
+function validatePaths(spec) {
+  if (!isObject(spec.paths)) return [];
 
   const operationIds = new Set();
 
-  for (const [path, item] of Object.entries(spec.paths)) {
-    const pathItem = dereference(spec, item);
-
-    validatePathItem(spec, path, pathItem, operationIds, issues);
-  }
+  return Object.entries(spec.paths).flatMap(([path, item]) =>
+    validatePathItem({
+      spec,
+      path,
+      pathItem: dereference(spec, item),
+      operationIds,
+    }),
+  );
 }
 
 /**
  * Reference validation.
  */
-function validateReference(spec, reference, issues) {
+
+function validateReference(spec, reference) {
   if (typeof reference !== 'string') {
-    issues.push('Invalid $ref: expected a string');
-    return;
+    return ['Invalid $ref: expected a string'];
   }
 
   if (!reference.startsWith('#')) {
-    issues.push(`External reference not supported by local gate: ${reference}`);
-    return;
+    return [`External reference not supported by local gate: ${reference}`];
   }
 
-  if (resolveReference(spec, reference) === undefined) {
-    issues.push(`Unresolved reference: ${reference}`);
-  }
+  return issueIf(
+    resolveReference(spec, reference) === undefined,
+    `Unresolved reference: ${reference}`,
+  );
 }
 
-function validateReferences(spec, issues) {
+/**
+ * Iterative traversal avoids recursive stack overflow.
+ */
+
+function collectReferences(spec) {
   const seen = new WeakSet();
   const pending = [spec];
+  const references = [];
 
   while (pending.length > 0) {
     const value = pending.pop();
@@ -305,52 +292,63 @@ function validateReferences(spec, issues) {
     seen.add(value);
 
     if (Object.hasOwn(value, '$ref')) {
-      validateReference(spec, value.$ref, issues);
+      references.push(value.$ref);
     }
 
-    for (const child of Object.values(value)) {
+    Object.values(value).forEach((child) => {
       pending.push(child);
-    }
+    });
   }
+
+  return references;
 }
+
+function validateReferences(spec) {
+  return collectReferences(spec).flatMap((reference) => validateReference(spec, reference));
+}
+
+/**
+ * Document rule registry.
+ */
 
 const DOCUMENT_RULES = Object.freeze([validateMetadata, validatePaths, validateReferences]);
 
 /**
- * Inspect the OpenAPI document against project policies.
- *
- * Does not mutate the input document or perform I/O.
+ * Inspect an OpenAPI document without mutating it or performing I/O.
  */
+
 export function inspectApi(spec) {
   if (!isObject(spec)) {
     return ['Invalid OpenAPI document: expected an object'];
   }
 
-  const issues = [];
-
-  for (const rule of DOCUMENT_RULES) {
-    rule(spec, issues);
-  }
+  const issues = DOCUMENT_RULES.flatMap((rule) => rule(spec));
 
   return [...new Set(issues)];
 }
 
 /**
- * CLI entry point.
+ * CLI presentation.
  */
+
+function printIssues(issues) {
+  const messages = [
+    `OpenAPI validation failed (${issues.length} issues):`,
+    ...issues.map((issue) => `  - ${issue}`),
+  ];
+
+  console.error(messages.join('\n'));
+
+  process.exitCode = 1;
+}
+
 function runCli() {
   try {
     const spec = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8'));
     const issues = inspectApi(spec);
 
     if (issues.length > 0) {
-      console.error(`OpenAPI validation failed (${issues.length} issues):`);
-
-      for (const issue of issues) {
-        console.error(`  - ${issue}`);
-      }
-
-      process.exitCode = 1;
+      printIssues(issues);
       return;
     }
 
