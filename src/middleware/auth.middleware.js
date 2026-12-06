@@ -1,37 +1,17 @@
-import jwt from "jsonwebtoken";
-import config from "../config/index.js";
-import { checkPermissions, extractBearer, loadUser } from "../utils/auth.utils.js";
+import HttpException from '../utils/HttpException.utils.js';
 
-/**
- * Middleware to check if the user is authenticated and has the required roles
- * @param  {...any} roles
- * @returns {function}
- */
-const auth = (...roles) => {
-  return async function (req, res, next) {
-    try {
-      const { secret, algorithm } = config.jwt || {};
-      if (!secret || !algorithm) throw new Error("JWT config missing");
-
-      // Extract the bearer token from the authorization header
-      const authHeader = req.headers.authorization;
-      const token = extractBearer(authHeader);
-
-      // Verify the token
-      const decoded = jwt.verify(token, secret, { algorithms: [algorithm] });
-      const user = await loadUser(decoded);
-
-      // Check if the user has the required roles
-      checkPermissions(user, req.params.id, roles);
-
-      // Set the current user
-      req.currentUser = user;
-      next();
-    } catch (e) {
-      e.status = 401;
-      next(e);
-    }
+export function createAuth({ repository, tokens }) {
+  return (...roles) => async (req, res, next) => {
+    const match = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '');
+    if (!match) throw new HttpException(401, 'Authentication required');
+    let payload;
+    try { payload = tokens.verify(match[1]); } catch { throw new HttpException(401, 'Invalid token'); }
+    const id = Number(payload?.user_id ?? payload?.id);
+    if (!Number.isSafeInteger(id) || id < 1) throw new HttpException(401, 'Invalid token');
+    const user = await repository.findById(id);
+    if (!user) throw new HttpException(401, 'Authentication required');
+    if (roles.length && !roles.includes(user.role)) throw new HttpException(403, 'Forbidden');
+    req.currentUser = user;
+    next();
   };
-};
-
-export default auth;
+}
