@@ -11,7 +11,7 @@ services:
       MYSQL_PASSWORD: ${DB_PASSWORD:?Required}
     volumes:
       - mysql_data:/var/lib/mysql
-      - ./src/db/create-user-db.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./src/db/migrations/001-users.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
       test: ['CMD', 'mysqladmin', 'ping', '-h', '127.0.0.1', '--silent']
       interval: 5s

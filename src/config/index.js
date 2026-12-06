@@ -55,6 +55,12 @@ function loadJwtConfig(read) {
 
 function loadDbConfig(read, env) {
   const keyPath = env.DB_SERVER_PUBLIC_KEY?.trim();
+  const caPath = env.DB_TLS_CA?.trim();
+  const production = env.NODE_ENV === 'production';
+
+  if (production && !caPath) {
+    throw new Error('DB_TLS_CA is required in production');
+  }
 
   return {
     host: read.string('DB_HOST'),
@@ -66,7 +72,11 @@ function loadDbConfig(read, env) {
     connectionLimit: read.integer('DB_CONN_LIMIT', 10, 1, 100),
     queueLimit: 100,
     connectTimeout: 10_000,
-    ...(keyPath && { serverPublicKey: readFileSync(keyPath, 'utf8') }),
+    ...(caPath
+      ? {
+          ssl: { ca: readFileSync(caPath, 'utf8'), rejectUnauthorized: true, verifyIdentity: true },
+        }
+      : keyPath && { serverPublicKey: readFileSync(keyPath, 'utf8') }),
   };
 }
 
@@ -78,6 +88,7 @@ export function loadConfig(env = process.env) {
     db: Object.freeze(loadDbConfig(read, env)),
     jwt: Object.freeze(loadJwtConfig(read)),
     corsOrigins: Object.freeze(read.list('CORS_ORIGINS')),
+    enableDocs: env.NODE_ENV !== 'production',
     bcryptRounds: read.integer('BCRYPT_ROUNDS', 12, 10, 14),
   });
 }

@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { loadConfig } from '../src/config/index.js';
+import { createDatabase } from '../src/db/index.js';
+import { createUserRepository } from '../src/repositories/user.repository.js';
+
+// Explicit opt-in; creates and cleans up only its own uniquely named row.
+test('MySQL repository lifecycle', async () => {
+  const db = createDatabase(loadConfig().db);
+  const repo = createUserRepository(db.query);
+  let id;
+  try {
+    await db.ready();
+    const username = `it_${randomUUID().slice(0, 16)}`;
+    id = await repo.create({
+      username,
+      email: `${username}@example.com`,
+      first_name: 'Integration',
+      last_name: 'Test',
+      password: 'x'.repeat(60),
+      role: 'Admin',
+    });
+    const user = await repo.findById(id);
+    assert.equal(user.role, 'SuperUser');
+    assert.equal(user.password, undefined);
+    assert.equal((await repo.findByUsername(username)).id, id);
+    assert.ok(await repo.update(id, { age: 33 }));
+    assert.equal((await repo.findById(id)).age, 33);
+    assert.ok(await repo.delete(id));
+    assert.equal(await repo.findById(id), null);
+    id = undefined;
+  } finally {
+    try {
+      if (id !== undefined) await repo.delete(id);
+    } finally {
+      await db.close();
+    }
+  }
+});

@@ -1,0 +1,21 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: make validate
+      - run: make coverage-report
+      - run: node scripts/setup.js
+      - run: make db-up db-key migrate
+      - run: make integration
+      - if: always()
+        run: docker compose down

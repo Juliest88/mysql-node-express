@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-const ROOTS = ['src', 'test', 'scripts'];
+const ROOTS = ['src', 'test', 'scripts', 'integration'];
 
 const jsFiles = ROOTS.filter((root) => existsSync(root)).flatMap((root) =>
   readdirSync(root, { recursive: true, withFileTypes: true })

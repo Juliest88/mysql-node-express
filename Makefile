@@ -18,6 +18,9 @@ help:
 	@echo "make db-down    - Stop MySQL"
 	@echo "make db-logs    - Database logs"
 	@echo "make db-status  - Database status"
+	@echo "make coverage-report - Export LCOV"
+	@echo "make integration - Run MySQL tests"
+	@echo "make migrate - Record schema baseline"
 
 install:
 	npm ci
@@ -26,10 +29,12 @@ setup: install
 	node scripts/setup.js
 	$(MAKE) db-up
 	$(MAKE) db-key
+	$(MAKE) migrate
 
 dev:
 	$(MAKE) db-up
 	$(MAKE) db-key
+	$(MAKE) migrate
 	npm run dev
 
 start:
@@ -82,3 +87,14 @@ db-status:
 db-key:
 	mkdir -p certs
 	docker compose cp mysql:/var/lib/mysql/public_key.pem ./certs/mysql-public-key.pem
+
+.PHONY: coverage-report integration migrate
+coverage-report:
+	npm run test:coverage:lcov
+	@echo "LCOV report: coverage/lcov.info"
+
+integration:
+	npm run test:integration
+
+migrate:
+	npm run db:migrate

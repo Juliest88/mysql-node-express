@@ -1,4 +1,5 @@
 import { body, param, query, validationResult } from 'express-validator';
+import { PAGINATION } from '../../config/pagination.js';
 import HttpException from '../../utils/HttpException.utils.js';
 
 const CONSTRAINTS = {
@@ -8,7 +9,7 @@ const CONSTRAINTS = {
   password: { min: 8, maxBytes: 72 },
   age: { min: 0, max: 150 },
   id: { min: 1, max: 4_294_967_295 }, // MySQL INT UNSIGNED
-  pagination: { minLimit: 1, maxLimit: 100, minAfter: 0 },
+  pagination: PAGINATION,
   roles: ['Admin', 'SuperUser'],
 };
 
@@ -79,10 +80,10 @@ function buildUserFieldRules({ partial }) {
       .isString()
       .bail()
       .trim()
-      .isEmail()
+      .isEmail({ allow_utf8_local_part: false })
       .withMessage('email must be a valid email address')
       .isLength({ max: CONSTRAINTS.email.max })
-      .normalizeEmail(),
+      .customSanitizer((value) => value.toLowerCase()),
 
     field('password')
       .isString()
@@ -124,7 +125,12 @@ export const updateUserSchema = [
 
 export const validateLogin = [
   requireAllowedKeys(['email', 'password']),
-  body('email').isString().bail().trim().isEmail().normalizeEmail(),
+  body('email')
+    .isString()
+    .bail()
+    .trim()
+    .isEmail({ allow_utf8_local_part: false })
+    .customSanitizer((value) => value.toLowerCase()),
   body('password')
     .isString()
     .bail()
@@ -140,10 +146,14 @@ export const validateUsername = param('username').trim().isLength(CONSTRAINTS.us
 export const validateList = [
   query('limit')
     .optional()
+    .isString()
+    .bail()
     .isInt({ min: CONSTRAINTS.pagination.minLimit, max: CONSTRAINTS.pagination.maxLimit })
     .toInt(),
   query('after')
     .optional()
+    .isString()
+    .bail()
     .isInt({ min: CONSTRAINTS.pagination.minAfter, max: CONSTRAINTS.id.max })
     .toInt(),
 ];

@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import request from 'supertest';
+import { createApp } from '../src/app.js';
+import { createPasswordService, createTokenService } from '../src/server.js';
+import HttpException from '../src/utils/HttpException.utils.js';
+
+const base = '/api/v1/users';
+const admin = { id: 1, username: 'admin', role: 'Admin' };
+const member = { id: 2, username: 'member', role: 'SuperUser' };
+const auth = (req, role = 'admin') => req.set('Authorization', `Bearer ${role}`);
+const valid = {
+  username: 'alice',
+  first_name: 'Alice',
+  last_name: 'Smith',
+  email: 'alice@example.com',
+  password: 'password123',
+  confirm_password: 'password123',
+  age: 30,
+};
+function appWith(overrides = {}, options = {}) {
+  const repository = {
+    findById: async (id) => [admin, member].find((user) => user.id === Number(id)) ?? null,
+    findByUsername: async (name) => [admin, member].find((user) => user.username === name) ?? null,
+    list: async () => [admin, member],
+    findCredentials: async () => ({ ...member, password: 'hash:password123' }),
+    create: async () => 2,
+    update: async () => true,
+    delete: async () => true,
+    ...overrides,
+  };
+  return createApp({
+    repository,
+    passwords: {
+      hash: async (value) => `hash:${value}`,
+      compare: async (value, hash) => hash === `hash:${value}`,
+    },
+    tokens: {
+      sign: () => 'member',
+      verify: (token) => {
+        if (token === 'admin') return { sub: '1' };
+        if (token === 'member') return { sub: '2' };
+        throw new Error('Invalid token');
+      },
+    },
+    logger: { error() {} },
+    disableRateLimit: true,
+    enableDocs: false,
+    ...options,
+  });
+}
+
+test('health checks readiness, hides errors and returns 503', async () => {
+  await request(appWith()).get('/health').expect(200, { status: 'ok' });
+  await request(
+    appWith(
+      {},
+      {
+        checkHealth: async () => {
+          throw new Error('private');
+        },
+      },
+    ),
+  )
+    .get('/health')
+    .expect(503);
+});
+
+test('registration rejects role injection and password mismatch', async () => {
+  const app = appWith();
+  await request(app)
+    .post(base)
+    .send({ ...valid, role: 'Admin' })
+    .expect(400);
+  await request(app)
+    .post(base)
+    .send({ ...valid, confirm_password: 'wrong' })
+    .expect(400);
+  await request(app).post(base).send(valid).expect(201);
+});
+
+test('authentication and admin-only directory access', async () => {
+  const app = appWith();
+  await request(app).get(base).expect(401);
+  await auth(request(app).get(base), 'invalid').expect(401);
+  await auth(request(app).get(base), 'member').expect(403);
+  await auth(request(app).get(`${base}/id/2`), 'member').expect(403);
+  await auth(request(app).get(`${base}/username/admin`), 'member').expect(403);
+  await auth(request(app).get(`${base}/whoami`), 'member').expect(200, member);
+  await auth(request(app).get(base)).expect(200);
+});
+
+test('pagination uses sanitized integers and validates bounds', async () => {
+  let captured;
+  const app = appWith({
+    list: async (options) => {
+      captured = options;
+      return [];
+    },
+  });
+  await auth(request(app).get(`${base}?limit=5&after=2`)).expect(200);
+  assert.deepEqual(captured, { limit: 5, after: 2 });
+  await auth(request(app).get(base)).expect(200);
+  assert.deepEqual(captured, { limit: 100, after: 0 });
+  await auth(request(app).get(`${base}?limit=101`)).expect(400);
+});
+
+test('login never returns password and invalid login returns 401', async () => {
+  const app = appWith();
+  const response = await request(app)
+    .post(`${base}/login`)
+    .send({ email: valid.email, password: valid.password })
+    .expect(200);
+  assert.equal(response.body.token, 'member');
+  assert.equal(response.body.password, undefined);
+  await request(app)
+    .post(`${base}/login`)
+    .send({ email: valid.email, password: 'wrong' })
+    .expect(401);
+});
+
+test('admin mutations and lookups return documented status codes', async () => {
+  const app = appWith();
+  await auth(request(app).get(`${base}/id/2`)).expect(200, member);
+  await auth(request(app).get(`${base}/username/member`)).expect(200, member);
+  await auth(request(app).get(`${base}/id/999`)).expect(404);
+  await auth(request(app).patch(`${base}/id/2`), 'member')
+    .send({ age: 25 })
+    .expect(403);
+  await auth(request(app).patch(`${base}/id/2`))
+    .send({ age: 25 })
+    .expect(200);
+  await auth(request(app).delete(`${base}/id/2`)).expect(204);
+});
+
+test('invalid JSON and duplicate registration return safe responses', async () => {
+  const app = appWith({
+    create: async () => {
+      throw new HttpException(409, 'Resource already exists');
+    },
+  });
+  await request(app).post(base).set('Content-Type', 'application/json').send('{').expect(400);
+  await request(app).post(base).send(valid).expect(409);
+  await request(app).get('/missing').expect(404);
+});
+
+test('real password and JWT adapters support authentication', async () => {
+  const passwords = await createPasswordService(10);
+  const hash = await passwords.hash('password123');
+  assert.ok(await passwords.compare('password123', hash));
+  assert.equal(await passwords.compare('wrong', hash), false);
+  assert.equal(await passwords.compare('wrong'), false);
+  const tokens = createTokenService({
+    secret: 'a'.repeat(48),
+    algorithm: 'HS256',
+    expiresIn: '1h',
+  });
+  assert.equal(tokens.verify(tokens.sign(2)).sub, '2');
+  assert.throws(() => tokens.verify('invalid'));
+});

@@ -48,10 +48,10 @@ export function createApp({
   // Security & request parsing middleware
   app.use(helmet());
   app.use(cors({ origin: corsOrigins.length > 0 ? corsOrigins : false }));
-  app.use(express.json({ limit: '32kb' }));
 
   const skipRateLimit = () => disableRateLimit;
   app.use(buildRateLimiter({ limit: 100, skip: skipRateLimit }));
+  app.use(express.json({ limit: '32kb' }));
 
   const loginLimiter = buildRateLimiter({ limit: 10, skip: skipRateLimit });
   const registerLimiter = buildRateLimiter({ limit: 5, skip: skipRateLimit });
@@ -64,7 +64,8 @@ export function createApp({
       }
       res.json({ status: 'ok' });
     } catch (error) {
-      next(error);
+      logger.error('Database readiness check failed', { code: error?.code });
+      next(new HttpException(503, 'Service unavailable'));
     }
   });
 

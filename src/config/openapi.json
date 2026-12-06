@@ -66,7 +66,8 @@
               "default": 0
             }
           }
-        ]
+        ],
+        "description": "Admin only."
       },
       "post": {
         "security": [],
@@ -172,7 +173,8 @@
               "type": "integer"
             }
           }
-        ]
+        ],
+        "description": "Admin only."
       },
       "patch": {
         "security": [
@@ -248,7 +250,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Admin only."
       },
       "delete": {
         "security": [
@@ -257,9 +260,6 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "Success"
-          },
           "400": {
             "description": "Invalid input"
           },
@@ -274,6 +274,9 @@
           },
           "409": {
             "description": "Conflict"
+          },
+          "204": {
+            "description": "Success"
           }
         },
         "parameters": [
@@ -285,7 +288,8 @@
               "type": "integer"
             }
           }
-        ]
+        ],
+        "description": "Admin only."
       }
     },
     "/api/v1/users/username/{username}": {
@@ -324,7 +328,8 @@
               "type": "string"
             }
           }
-        ]
+        ],
+        "description": "Admin only."
       }
     },
     "/api/v1/users/whoami": {
@@ -398,6 +403,19 @@
                 "required": ["email", "password"]
               }
             }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Database reachable"
+          },
+          "503": {
+            "description": "Database unavailable"
           }
         }
       }
