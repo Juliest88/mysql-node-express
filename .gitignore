@@ -45,6 +45,4 @@ temp/
 Thumbs.db
 
 # Local database keys and certificates
-certs/
-# Local database certificates
 /certs/

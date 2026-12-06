@@ -1,8 +1,5 @@
 import HttpException from '../utils/HttpException.utils.js';
 
-// Precomputed dummy bcrypt hash so unknown-email logins still run a full bcrypt comparison
-const DUMMY_PASSWORD_HASH = '$2b$12$C6UzMDM.H6dfI/f/IKcEeO6v7b0n9fM3V0Z7V4k8X6c8Q2Z1W9y2a';
-
 function assertFound(user) {
   if (!user) {
     throw new HttpException(404, 'User not found');
@@ -68,8 +65,7 @@ export function createUserService({ repository, passwords, tokens }) {
 
     async login({ email, password }) {
       const userWithCredentials = await repository.findCredentials(email);
-      const hashToVerify = userWithCredentials?.password ?? DUMMY_PASSWORD_HASH;
-      const isPasswordValid = await passwords.compare(password, hashToVerify);
+      const isPasswordValid = await passwords.compare(password, userWithCredentials?.password);
 
       if (!userWithCredentials || !isPasswordValid) {
         throw new HttpException(401, 'Invalid credentials');

@@ -56,19 +56,11 @@ export function createUserRepository(query) {
       return findBy('email', email, { includeCredentials: true });
     },
 
-    async create({
-      username,
-      password,
-      first_name,
-      last_name,
-      email,
-      age = 0,
-      role = DEFAULT_ROLE,
-    }) {
+    async create({ username, password, first_name, last_name, email, age = 0 }) {
       const result = await query(
         `INSERT INTO user (username, password, first_name, last_name, email, age, role)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [username, password, first_name, last_name, email, age, role],
+        [username, password, first_name, last_name, email, age, DEFAULT_ROLE],
       );
 
       return result.insertId;

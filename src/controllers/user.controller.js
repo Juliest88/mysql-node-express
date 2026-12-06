@@ -1,20 +1,13 @@
-const DEFAULT_LIMIT = 100;
-const MAX_LIMIT = 500;
-const DEFAULT_OFFSET = 0;
-
-function parsePositiveInt(raw, fallback, max = Number.POSITIVE_INFINITY) {
-  const parsed = Number.parseInt(raw, 10);
-  if (!Number.isFinite(parsed) || parsed < 0) return fallback;
-  return Math.min(parsed, max);
-}
+import { matchedData } from 'express-validator';
+import { PAGINATION } from '../config/pagination.js';
 
 export function createUserController(service) {
   return {
     async list(req, res) {
-      const users = await service.list({
-        limit: parsePositiveInt(req.query.limit, DEFAULT_LIMIT, MAX_LIMIT),
-        after: parsePositiveInt(req.query.after, DEFAULT_OFFSET),
+      const { limit = PAGINATION.defaultLimit, after = PAGINATION.minAfter } = matchedData(req, {
+        locations: ['query'],
       });
+      const users = await service.list({ limit, after });
       res.json(users);
     },
 

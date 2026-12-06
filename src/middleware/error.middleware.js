@@ -29,11 +29,9 @@ export function createErrorMiddleware(logger) {
     if (status >= 500) {
       logger.error('Request failed', {
         method: req.method,
-        path: req.originalUrl ?? req.url,
+        path: req.path,
         name: error?.name,
         code: error?.code,
-        message: error?.message,
-        stack: error?.stack,
       });
     }
 
