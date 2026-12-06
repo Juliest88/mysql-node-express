@@ -1,3 +1,4 @@
+import { hasAnyRole } from '../models/user.model.js';
 import HttpException from '../utils/HttpException.utils.js';
 
 const BEARER_PATTERN = /^Bearer\s+(\S+)$/i;
@@ -16,7 +17,7 @@ function parseUserId(payload) {
 
 export function createAuth({ repository, tokens }) {
   return function requireAuth(...roles) {
-    const allowedRoles = new Set(roles.flat());
+    const allowedRoles = roles.flat();
 
     return async function authMiddleware(req, _res, next) {
       try {
@@ -43,7 +44,7 @@ export function createAuth({ repository, tokens }) {
           throw new HttpException(401, 'Authentication required');
         }
 
-        if (allowedRoles.size > 0 && !allowedRoles.has(user.role)) {
+        if (!hasAnyRole(user, allowedRoles)) {
           throw new HttpException(403, 'Forbidden');
         }
 

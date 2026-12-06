@@ -23,3 +23,8 @@ test('configuration rejects missing or invalid security settings', () => {
   assert.throws(() => loadConfig({ ...env, JWT_ALGORITHM: 'none' }), /Invalid JWT_ALGORITHM/);
   assert.throws(() => loadConfig({ ...env, NODE_ENV: 'production' }), /DB_TLS_CA/);
 });
+
+test('configuration rejects ambiguous JWT expiry and invalid request limits', () => {
+  assert.throws(() => loadConfig({ ...env, JWT_EXPIRES_IN: '1000' }), /positive duration/);
+  assert.throws(() => loadConfig({ ...env, REQUEST_LIMIT: '0' }), /REQUEST_LIMIT/);
+});

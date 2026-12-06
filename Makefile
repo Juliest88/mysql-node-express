@@ -20,7 +20,17 @@ help:
 	@echo "make db-status  - Database status"
 	@echo "make coverage-report - Export LCOV"
 	@echo "make integration - Run MySQL tests"
-	@echo "make migrate - Record schema baseline"
+	@echo "make migrate - Apply schema migrations"
+	@echo "make benchmark - Local HTTP benchmark"
+	@echo "make explain - SQL execution plans"
+	@echo "make image - Build production image"
+	@echo "make quality - Enforce coverage thresholds"
+	@echo "make architecture / api-lint / deprecated - Built-in quality checks"
+	@echo "make tools-install - Optional isolated tools (see tools/README.md)"
+	@echo "make security / sbom / image-scan - Security checks"
+	@echo "make monitoring / monitoring-down - Optional local dashboards"
+	@echo "make scalar - Optional modern API reference"
+	@echo "make doctor - Runtime and Docker checks"
 
 install:
 	npm ci
@@ -63,7 +73,9 @@ validate:
 	npm run format:check
 	npm run lint
 	npm run check
-	npm test
+	npm run architecture
+	npm run api:lint
+	npm run test:deprecated
 	npm audit
 
 audit:
@@ -90,11 +102,104 @@ db-key:
 
 .PHONY: coverage-report integration migrate
 coverage-report:
-	npm run test:coverage:lcov
-	@echo "LCOV report: coverage/lcov.info"
+	npm run test:coverage:html
+	@echo "Reports: coverage/index.html and coverage/lcov.info"
 
 integration:
 	npm run test:integration
 
 migrate:
 	npm run db:migrate
+
+.PHONY: benchmark explain image quality
+benchmark:
+	npm run benchmark
+
+explain:
+	npm run db:explain
+
+image:
+	docker build -t mysql-node-express:local .
+
+quality:
+	npm run test:quality
+
+.PHONY: coverage-integration
+coverage-integration:
+	npm run test:coverage:integration
+
+.PHONY: architecture api-lint deprecated tools-install dead-code duplicates architecture-deep api-lint-full api-html deprecated-static types api-breaking security image-scan sbom
+architecture:
+	npm run architecture
+
+api-lint:
+	npm run api:lint
+
+deprecated:
+	npm run test:deprecated
+
+tools-install:
+	npm install --prefix tools --save-exact knip jscpd dependency-cruiser @redocly/cli eslint eslint-plugin-n typescript @types/node @types/express @types/jsonwebtoken @types/cors @types/swagger-ui-express
+	npm audit --prefix tools
+
+dead-code:
+	tools/node_modules/.bin/knip --config tools/knip.json
+
+duplicates:
+	tools/node_modules/.bin/jscpd src
+
+architecture-deep:
+	tools/node_modules/.bin/depcruise --config tools/depcruise.cjs src
+
+api-lint-full:
+	tools/node_modules/.bin/redocly lint --config tools/redocly.yaml src/config/openapi.json
+
+api-html:
+	mkdir -p coverage
+	tools/node_modules/.bin/redocly build-docs --config tools/redocly.yaml src/config/openapi.json -o coverage/api.html
+
+deprecated-static:
+	tools/node_modules/.bin/eslint --config tools/deprecated.config.mjs src scripts
+
+types:
+	tools/node_modules/.bin/tsc --project jsconfig.json
+
+api-breaking:
+	BASE_REF="$(or $(BASE_REF),origin/develop)" sh scripts/api-breaking.sh
+
+security:
+	npm audit
+	semgrep scan --config p/default --config p/owasp-top-ten --error src
+	gitleaks git --redact .
+	trivy fs --severity HIGH,CRITICAL --exit-code 1 --skip-dirs node_modules --skip-dirs tools/node_modules --skip-dirs .local --skip-dirs certs --skip-files .env --skip-files ".env.*" .
+
+image-scan: image
+	trivy image --severity HIGH,CRITICAL --exit-code 1 mysql-node-express:local
+
+sbom:
+	mkdir -p coverage
+	npm sbom --sbom-format=cyclonedx --omit=dev > coverage/sbom.json
+
+.PHONY: monitoring monitoring-down monitoring-logs doctor
+monitoring:
+	node scripts/monitoring-setup.js
+	docker compose -p mysql-express-monitoring -f monitoring/compose.yaml up -d
+	@echo "Grafana: http://localhost:3002 | Prometheus: http://localhost:9090"
+
+monitoring-down:
+	docker compose -p mysql-express-monitoring -f monitoring/compose.yaml down
+
+monitoring-logs:
+	docker compose -p mysql-express-monitoring -f monitoring/compose.yaml logs -f
+
+doctor:
+	node --version
+	npm --version
+	docker compose version
+	docker info --format '{{.ServerVersion}}'
+
+.PHONY: scalar
+scalar:
+	npm install --prefix tools --save-exact @scalar/api-reference
+	npm audit --prefix tools
+	@echo "Restart API, then visit http://localhost:3331/reference"
