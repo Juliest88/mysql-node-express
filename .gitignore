@@ -46,3 +46,6 @@ Thumbs.db
 
 # Local database keys and certificates
 /certs/
+
+# Local tool output and monitoring credentials
+.local/

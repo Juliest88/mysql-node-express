@@ -33,7 +33,7 @@ export function createTokenService({ secret, algorithm, expiresIn }) {
   };
 }
 
-function startHttpServer(app, port) {
+export function startHttpServer(app, port) {
   return new Promise((resolve, reject) => {
     const server = app.listen(port, () => {
       server.off('error', reject);
@@ -80,10 +80,11 @@ function registerShutdownHandlers({ server, database }) {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
 }
 
-export async function main() {
-  const config = loadConfig();
-  const database = createDatabase(config.db);
-
+export async function main({
+  config = loadConfig(),
+  database = createDatabase(config.db),
+  registerShutdown = registerShutdownHandlers,
+} = {}) {
   try {
     await database.ready();
 
@@ -99,12 +100,15 @@ export async function main() {
       corsOrigins: config.corsOrigins,
       checkHealth: database.ready,
       enableDocs: config.enableDocs,
+      metricsToken: config.metricsToken,
+      requestLimit: config.requestLimit,
     });
 
     const server = await startHttpServer(app, config.port);
     logger.info(`Server running on port ${config.port}`);
 
-    registerShutdownHandlers({ server, database });
+    registerShutdown({ server, database });
+    return server;
   } catch (error) {
     await database.close().catch(() => {});
     throw error;
@@ -116,7 +120,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     logger.error('Startup failed', {
       name: error?.name,
       code: error?.code,
-      message: error?.message,
+      ...(process.env.NODE_ENV !== 'production' && { message: error?.message }),
     });
     process.exitCode = 1;
   });

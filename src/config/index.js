@@ -46,10 +46,14 @@ function loadJwtConfig(read) {
     throw new Error(`SECRET_JWT must be at least ${MIN_SECRET_BYTES} bytes`);
   }
 
+  const expiresIn = read.string('JWT_EXPIRES_IN', '24h');
+  if (!/^\d+[smhd]$/.test(expiresIn) || Number(expiresIn.slice(0, -1)) <= 0) {
+    throw new Error('JWT_EXPIRES_IN must be a positive duration with s, m, h or d suffix');
+  }
   return {
     secret,
     algorithm: read.enumValue('JWT_ALGORITHM', 'HS256', ALLOWED_JWT_ALGORITHMS),
-    expiresIn: read.string('JWT_EXPIRES_IN', '24h'),
+    expiresIn,
   };
 }
 
@@ -88,6 +92,8 @@ export function loadConfig(env = process.env) {
     db: Object.freeze(loadDbConfig(read, env)),
     jwt: Object.freeze(loadJwtConfig(read)),
     corsOrigins: Object.freeze(read.list('CORS_ORIGINS')),
+    metricsToken: env.METRICS_TOKEN || undefined,
+    requestLimit: read.integer('REQUEST_LIMIT', 100, 1, 1000000),
     enableDocs: env.NODE_ENV !== 'production',
     bcryptRounds: read.integer('BCRYPT_ROUNDS', 12, 10, 14),
   });

@@ -1,0 +1,13 @@
+meta {
+  name: WhoAmI
+  type: http
+  seq: 2
+}
+get {
+  url: {{baseUrl}}/api/v1/users/whoami
+  body: none
+  auth: bearer
+}
+auth:bearer {
+  token: {{token}}
+}

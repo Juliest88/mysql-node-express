@@ -1,19 +1,16 @@
-import { readFileSync } from 'node:fs';
-import express from 'express';
-import helmet from 'helmet';
 import cors from 'cors';
+import express from 'express';
 import rateLimit from 'express-rate-limit';
-import swaggerUi from 'swagger-ui-express';
-import { createUserRouter } from './routes/user.route.js';
+import helmet from 'helmet';
+import { timingSafeEqual } from 'node:crypto';
 import { createUserController } from './controllers/user.controller.js';
-import { createUserService } from './services/user.service.js';
+import { mountApiDocs } from './docs/api-docs.js';
 import { createAuth } from './middleware/auth.middleware.js';
-import HttpException from './utils/HttpException.utils.js';
 import { createErrorMiddleware } from './middleware/error.middleware.js';
-
-const openApiSpec = JSON.parse(
-  readFileSync(new URL('./config/openapi.json', import.meta.url), 'utf8'),
-);
+import { createObservability } from './middleware/observability.js';
+import { createUserRouter } from './routes/user.route.js';
+import { createUserService } from './services/user.service.js';
+import HttpException from './utils/HttpException.utils.js';
 
 const RATE_LIMIT_WINDOW_MS = 15 * 60_000;
 
@@ -27,20 +24,27 @@ function buildRateLimiter({ windowMs = RATE_LIMIT_WINDOW_MS, limit, skip }) {
   });
 }
 
+/**
+ * @typedef {Pick<Console, 'info' | 'warn' | 'error'>} AppLogger
+ */
 export function createApp({
   repository,
   passwords,
   tokens,
-  logger = console,
+  logger = /** @type {AppLogger} */ (console),
   corsOrigins = [],
   trustProxy = false,
   enableDocs = true,
   disableRateLimit = false,
   checkHealth,
+  metricsToken,
+  requestLimit = 100,
 }) {
   const app = express();
 
   app.disable('x-powered-by');
+  const observability = createObservability(logger);
+  app.use(observability.middleware);
   if (trustProxy) {
     app.set('trust proxy', trustProxy);
   }
@@ -50,8 +54,18 @@ export function createApp({
   app.use(cors({ origin: corsOrigins.length > 0 ? corsOrigins : false }));
 
   const skipRateLimit = () => disableRateLimit;
-  app.use(buildRateLimiter({ limit: 100, skip: skipRateLimit }));
-  app.use(express.json({ limit: '32kb' }));
+  // Probes and internal metrics must not exhaust the public API quota.
+  if (metricsToken) {
+    app.get('/metrics', (req, res) => {
+      const expected = Buffer.from(`Bearer ${metricsToken}`);
+      const provided = Buffer.from(req.get('authorization') ?? '');
+      if (expected.length !== provided.length || !timingSafeEqual(expected, provided)) {
+        return res.sendStatus(401);
+      }
+      res.set('Cache-Control', 'no-store');
+      res.type('text/plain').send(observability.metrics());
+    });
+  }
 
   const loginLimiter = buildRateLimiter({ limit: 10, skip: skipRateLimit });
   const registerLimiter = buildRateLimiter({ limit: 5, skip: skipRateLimit });
@@ -69,15 +83,24 @@ export function createApp({
     }
   });
 
+  app.use(buildRateLimiter({ limit: requestLimit, skip: skipRateLimit }));
+
+  app.use(express.json({ limit: '32kb' }));
+
   // Optional API documentation
   if (enableDocs) {
-    app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
+    mountApiDocs(app);
   }
 
   // Domain routes
   const userService = createUserService({ repository, passwords, tokens });
   const userController = createUserController(userService);
   const auth = createAuth({ repository, tokens });
+
+  app.use('/api/v1/users', (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
 
   app.use(
     '/api/v1/users',

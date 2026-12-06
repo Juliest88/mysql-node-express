@@ -1,14 +1,6 @@
-const PUBLIC_COLUMNS = [
-  'id',
-  'username',
-  'first_name',
-  'last_name',
-  'email',
-  'role',
-  'age',
-  'created_at',
-  'updated_at',
-].join(', ');
+import { USER_PUBLIC_FIELDS, isUserRole, registrationRole } from '../models/user.model.js';
+
+const PUBLIC_COLUMNS = USER_PUBLIC_FIELDS.join(', ');
 
 const LOOKUP_COLUMNS = new Set(['id', 'username', 'email']);
 
@@ -21,8 +13,6 @@ const MUTABLE_COLUMNS = new Set([
   'age',
   'password',
 ]);
-
-const DEFAULT_ROLE = 'SuperUser';
 
 export function createUserRepository(query) {
   async function findBy(column, value, { includeCredentials = false } = {}) {
@@ -60,7 +50,7 @@ export function createUserRepository(query) {
       const result = await query(
         `INSERT INTO user (username, password, first_name, last_name, email, age, role)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [username, password, first_name, last_name, email, age, DEFAULT_ROLE],
+        [username, password, first_name, last_name, email, age, registrationRole()],
       );
 
       return result.insertId;
@@ -71,6 +61,10 @@ export function createUserRepository(query) {
 
       if (entries.length === 0 || entries.some(([key]) => !MUTABLE_COLUMNS.has(key))) {
         throw new TypeError('Invalid or empty update fields');
+      }
+
+      if (Object.hasOwn(updates, 'role') && !isUserRole(updates.role)) {
+        throw new TypeError('Invalid user role');
       }
 
       const assignments = entries.map(([key]) => `${key} = ?`).join(', ');

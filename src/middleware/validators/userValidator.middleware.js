@@ -1,3 +1,4 @@
+import { USER_ROLES } from '../../constants/user-role.js';
 import { body, param, query, validationResult } from 'express-validator';
 import { PAGINATION } from '../../config/pagination.js';
 import HttpException from '../../utils/HttpException.utils.js';
@@ -10,7 +11,7 @@ const CONSTRAINTS = {
   age: { min: 0, max: 150 },
   id: { min: 1, max: 4_294_967_295 }, // MySQL INT UNSIGNED
   pagination: PAGINATION,
-  roles: ['Admin', 'SuperUser'],
+  roles: USER_ROLES,
 };
 
 const CREATE_FIELDS = [

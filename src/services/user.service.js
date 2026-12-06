@@ -1,3 +1,4 @@
+import { toPublicUser, toUserSession } from '../dtos/user.dto.js';
 import HttpException from '../utils/HttpException.utils.js';
 
 function assertFound(user) {
@@ -9,16 +10,16 @@ function assertFound(user) {
 
 export function createUserService({ repository, passwords, tokens }) {
   return {
-    list(options) {
-      return repository.list(options);
+    async list(options) {
+      return (await repository.list(options)).map(toPublicUser);
     },
 
     async byId(id) {
-      return assertFound(await repository.findById(id));
+      return toPublicUser(assertFound(await repository.findById(id)));
     },
 
     async byUsername(username) {
-      return assertFound(await repository.findByUsername(username));
+      return toPublicUser(assertFound(await repository.findByUsername(username)));
     },
 
     async register({ username, first_name, last_name, email, age, password }) {
@@ -32,7 +33,7 @@ export function createUserService({ repository, passwords, tokens }) {
         password: passwordHash,
       });
 
-      return repository.findById(id);
+      return toPublicUser(await repository.findById(id));
     },
 
     async update(id, { confirm_password: _ignored, password, ...fields }) {
@@ -53,7 +54,7 @@ export function createUserService({ repository, passwords, tokens }) {
         throw new HttpException(404, 'User not found');
       }
 
-      return repository.findById(id);
+      return toPublicUser(await repository.findById(id));
     },
 
     async remove(id) {
@@ -71,10 +72,9 @@ export function createUserService({ repository, passwords, tokens }) {
         throw new HttpException(401, 'Invalid credentials');
       }
 
-      const { password: _omitted, ...user } = userWithCredentials;
-      const token = await tokens.sign(user.id);
+      const token = await tokens.sign(userWithCredentials.id);
 
-      return { ...user, token };
+      return toUserSession(userWithCredentials, token);
     },
   };
 }

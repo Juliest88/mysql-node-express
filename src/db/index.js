@@ -20,8 +20,8 @@ function mapDatabaseError(error) {
   return mapper ? mapper(error) : error;
 }
 
-export function createDatabase(config) {
-  const pool = mysql.createPool(config);
+export function createDatabase(config, { createPool = mysql.createPool } = {}) {
+  const pool = createPool(config);
 
   async function execute(sql, params = []) {
     try {
@@ -57,7 +57,7 @@ export function createDatabase(config) {
         await connection.commit();
         return result;
       } catch (error) {
-        await connection.rollback();
+        await connection.rollback().catch(() => {});
         throw mapDatabaseError(error);
       } finally {
         connection.release();

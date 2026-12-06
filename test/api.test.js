@@ -158,3 +158,32 @@ test('real password and JWT adapters support authentication', async () => {
   assert.equal(tokens.verify(tokens.sign(2)).sub, '2');
   assert.throws(() => tokens.verify('invalid'));
 });
+
+test('metrics require an explicit token and request IDs are returned', async () => {
+  const app = appWith({}, { metricsToken: 'internal-test-token' });
+  const response = await request(app).get('/health').expect(200);
+  assert.match(response.headers['x-request-id'], /^[0-9a-f-]{36}$/);
+  await request(app).get('/metrics').expect(401);
+  const metrics = await request(app)
+    .get('/metrics')
+    .set('Authorization', 'Bearer internal-test-token')
+    .expect(200);
+  assert.match(metrics.text, /http_request_duration_seconds_count/);
+  await request(appWith()).get('/metrics').expect(404);
+});
+
+test('API documentation serves the single OpenAPI source only when enabled', async () => {
+  const enabled = appWith({}, { enableDocs: true });
+  const response = await request(enabled).get('/openapi.json').expect(200);
+  assert.equal(response.body.openapi, '3.0.3');
+  assert.ok(response.body.paths[base]);
+  await request(enabled).get('/api-docs/').expect(200);
+  await request(appWith()).get('/openapi.json').expect(404);
+});
+
+test('whoami does not expose private fields if a repository accidentally returns them', async () => {
+  const app = appWith({
+    findById: async () => ({ ...member, password: 'hash', reset_token: 'private' }),
+  });
+  await auth(request(app).get(`${base}/whoami`), 'member').expect(200, member);
+});

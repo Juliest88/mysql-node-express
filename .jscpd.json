@@ -1,0 +1,7 @@
+{
+  "threshold": 5,
+  "minLines": 8,
+  "minTokens": 70,
+  "reporters": ["console"],
+  "ignore": ["**/node_modules/**", "**/coverage/**", "**/package-lock.json", "**/openapi.json"]
+}
