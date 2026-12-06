@@ -22,3 +22,17 @@ test('request ID and metrics record a response once without sensitive fields', (
   assert.equal(logs.length, 1);
   assert.ok(!JSON.stringify(logs).includes('secret'));
 });
+
+test('aborted requests count as 499 and repeated status samples aggregate', () => {
+  const { middleware, metrics } = createObservability({});
+  for (let i = 0; i < 2; i++) {
+    const res = Object.assign(new EventEmitter(), {
+      statusCode: 200,
+      writableFinished: false,
+      setHeader() {},
+    });
+    middleware({ method: 'GET' }, res, () => {});
+    res.emit('close');
+  }
+  assert.match(metrics(), /http_request_duration_seconds_count\{status="499"\} 2/);
+});

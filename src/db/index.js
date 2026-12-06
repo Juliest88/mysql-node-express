@@ -46,22 +46,29 @@ export function createDatabase(config, { createPool = mysql.createPool } = {}) {
 
     async withTransaction(callback) {
       const connection = await pool.getConnection();
+      let result;
+      let transactionError;
+      let failed = false;
+
       try {
         await connection.beginTransaction();
-        const result = await callback({
+        result = await callback({
           query: async (sql, params = []) => {
             const [rows] = await connection.execute(sql, params);
             return rows;
           },
         });
         await connection.commit();
-        return result;
       } catch (error) {
         await connection.rollback().catch(() => {});
-        throw mapDatabaseError(error);
+        transactionError = mapDatabaseError(error);
+        failed = true;
       } finally {
         connection.release();
       }
+
+      if (failed) throw transactionError;
+      return result;
     },
 
     close() {

@@ -43,19 +43,26 @@ export function startHttpServer(app, port) {
   });
 }
 
-function registerShutdownHandlers({ server, database }) {
+export function registerShutdownHandlers({
+  server,
+  database,
+  processRef = process,
+  timeoutMs = SHUTDOWN_TIMEOUT_MS,
+}) {
   let shuttingDown = false;
 
   const shutdown = (signal) => {
-    if (shuttingDown) return;
+    if (shuttingDown) {
+      return;
+    }
     shuttingDown = true;
 
     logger.info(`Received ${signal}, shutting down gracefully...`);
 
     const forceExitTimer = setTimeout(() => {
       logger.error('Graceful shutdown timed out, forcing exit');
-      process.exit(1);
-    }, SHUTDOWN_TIMEOUT_MS).unref();
+      processRef.exit(1);
+    }, timeoutMs).unref();
 
     server.closeIdleConnections?.();
 
@@ -63,21 +70,28 @@ function registerShutdownHandlers({ server, database }) {
       try {
         if (serverError) {
           logger.error('Error closing HTTP server', { message: serverError.message });
-          process.exitCode = 1;
+          processRef.exitCode = 1;
         }
         await database.close();
         logger.info('Shutdown complete');
       } catch (dbError) {
         logger.error('Error closing database pool', { message: dbError.message });
-        process.exitCode = 1;
+        processRef.exitCode = 1;
       } finally {
         clearTimeout(forceExitTimer);
       }
     });
   };
 
-  process.on('SIGINT', () => shutdown('SIGINT'));
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  const onInterrupt = () => shutdown('SIGINT');
+  const onTerminate = () => shutdown('SIGTERM');
+  processRef.on('SIGINT', onInterrupt);
+  processRef.on('SIGTERM', onTerminate);
+
+  return () => {
+    processRef.off('SIGINT', onInterrupt);
+    processRef.off('SIGTERM', onTerminate);
+  };
 }
 
 export async function main({

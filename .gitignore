@@ -13,7 +13,9 @@ out/
 
 # Testing and coverage
 coverage/
+coverage.txt
 .nyc_output/
+*.lcov
 
 # Logs
 logs/
@@ -44,8 +46,12 @@ temp/
 .DS_Store
 Thumbs.db
 
-# Local database keys and certificates
+# Local certificates and private keys
 /certs/
+*.pem
+*.key
+*.p12
+*.pfx
 
 # Local tool output and monitoring credentials
 .local/

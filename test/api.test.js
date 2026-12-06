@@ -187,3 +187,64 @@ test('whoami does not expose private fields if a repository accidentally returns
   });
   await auth(request(app).get(`${base}/whoami`), 'member').expect(200, member);
 });
+
+test('configured proxy, CORS and successful readiness are supported', async () => {
+  let checked = false;
+  const app = appWith(
+    {},
+    {
+      trustProxy: 1,
+      corsOrigins: ['https://example.com'],
+      checkHealth: async () => {
+        checked = true;
+      },
+    },
+  );
+  const result = await request(app).get('/health').set('Origin', 'https://example.com').expect(200);
+  assert.equal(result.headers['access-control-allow-origin'], 'https://example.com');
+  assert.equal(app.get('trust proxy'), 1);
+  assert.equal(checked, true);
+});
+
+test('metrics reject same-length incorrect credentials', async () => {
+  await request(appWith({}, { metricsToken: 'abc' }))
+    .get('/metrics')
+    .set('Authorization', 'Bearer xyz')
+    .expect(401);
+});
+
+test('registration handles a missing post-insert lookup and rejects malformed bodies', async () => {
+  const app = appWith({ findById: async () => null });
+  await request(app).post(base).send(valid).expect(201, { message: 'User created' });
+  await request(app).post(base).send([]).expect(400);
+  await request(app).post(base).send({}).expect(400);
+  await request(app)
+    .post(base)
+    .send({ ...valid, password: 'é'.repeat(37), confirm_password: 'é'.repeat(37) })
+    .expect(400);
+  await request(app)
+    .post(base)
+    .send({ ...valid, confirm_password: undefined })
+    .expect(400);
+});
+
+test('readiness hides non-Error rejections and request body limits are enforced', async () => {
+  const app = appWith({}, { checkHealth: () => Promise.reject(null) });
+  await request(app).get('/health').expect(503);
+  const response = await request(app)
+    .post(base)
+    .send({ username: 'a'.repeat(33 * 1024) })
+    .expect(413);
+  assert.equal(response.body.message, 'Request payload too large');
+});
+
+test('validation rejects orphan confirmation and oversized login passwords', async () => {
+  const app = appWith();
+  await auth(request(app).patch(`${base}/id/2`))
+    .send({ confirm_password: 'orphan' })
+    .expect(400);
+  await request(app)
+    .post(`${base}/login`)
+    .send({ email: valid.email, password: 'é'.repeat(37) })
+    .expect(400);
+});

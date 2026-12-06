@@ -1,100 +1,325 @@
 import { readFileSync } from 'node:fs';
 
-const ALLOWED_JWT_ALGORITHMS = new Set(['HS256', 'HS384', 'HS512']);
-const MIN_SECRET_BYTES = 32;
+const JWT_SECRET_BYTES = Object.freeze({
+  HS256: 32,
+  HS384: 48,
+  HS512: 64,
+});
+
+const JWT_ALGORITHMS = new Set(Object.keys(JWT_SECRET_BYTES));
+
+const ENVIRONMENTS = new Set(['development', 'test', 'production']);
+
+const DURATION_SECONDS = Object.freeze({
+  s: 1,
+  m: 60,
+  h: 3600,
+  d: 86400,
+});
+
+const METRICS_TOKEN_PATTERN = /^[A-Za-z0-9._~-]{32,}$/;
+
+const DEFAULTS = Object.freeze({
+  port: 3331,
+  environment: 'development',
+  dbPort: 3306,
+  dbConnectionLimit: 10,
+  dbQueueLimit: 100,
+  dbConnectTimeoutMs: 10_000,
+  jwtAlgorithm: 'HS256',
+  jwtExpiresIn: '24h',
+  requestLimit: 100,
+  bcryptRounds: 12,
+});
+
+export class ConfigError extends Error {
+  constructor(message, options) {
+    super(message, options);
+    this.name = 'ConfigError';
+  }
+}
+
+/**
+ * Environment reader.
+ *
+ * Centralizes configuration parsing and validation.
+ */
 
 function createEnvReader(env) {
-  const string = (key, fallback) => {
+  function string(key, fallback) {
     const value = env[key]?.trim();
+
     if (value) return value;
     if (fallback !== undefined) return fallback;
-    throw new Error(`Missing or empty environment variable: ${key}`);
-  };
 
-  const integer = (key, fallback, min, max) => {
+    throw new ConfigError(`Missing or empty environment variable: ${key}`);
+  }
+
+  function secret(key, fallback) {
+    const value = env[key];
+
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value;
+    }
+
+    if (fallback !== undefined) return fallback;
+
+    throw new ConfigError(`Missing or empty environment variable: ${key}`);
+  }
+
+  function integer(key, fallback, min, max) {
     const raw = env[key]?.trim();
+
+    if (raw && !/^\d+$/.test(raw)) {
+      throw new ConfigError(`Invalid ${key}: expected a decimal integer`);
+    }
+
     const value = raw ? Number(raw) : fallback;
 
-    if (!Number.isInteger(value) || value < min || value > max) {
-      throw new Error(`Invalid ${key}: expected an integer between ${min} and ${max}`);
+    if (!Number.isSafeInteger(value) || value < min || value > max) {
+      throw new ConfigError(`Invalid ${key}: expected an integer between ${min} and ${max}`);
     }
 
     return value;
-  };
+  }
 
-  const enumValue = (key, fallback, allowed) => {
+  function enumValue(key, fallback, allowed) {
     const value = string(key, fallback);
-    if (!allowed.has(value)) {
-      throw new Error(`Invalid ${key}: expected one of ${[...allowed].join(', ')}`);
-    }
-    return value;
-  };
 
-  const list = (key) =>
-    (env[key] ?? '')
+    if (!allowed.has(value)) {
+      throw new ConfigError(`Invalid ${key}: expected one of ${[...allowed].join(', ')}`);
+    }
+
+    return value;
+  }
+
+  function optional(key) {
+    return env[key]?.trim() || undefined;
+  }
+
+  function list(key) {
+    const values = (env[key] ?? '')
       .split(',')
       .map((item) => item.trim())
       .filter(Boolean);
 
-  return { string, integer, enumValue, list };
+    return [...new Set(values)];
+  }
+
+  return Object.freeze({
+    string,
+    secret,
+    integer,
+    enumValue,
+    optional,
+    list,
+  });
+}
+
+/**
+ * JWT configuration.
+ */
+
+function validateJwtSecret(secret, algorithm) {
+  const minBytes = JWT_SECRET_BYTES[algorithm];
+
+  if (Buffer.byteLength(secret, 'utf8') < minBytes) {
+    throw new ConfigError(`SECRET_JWT must be at least ${minBytes} bytes for ${algorithm}`);
+  }
+}
+
+function validateJwtExpiration(expiresIn) {
+  const match = /^(\d+)([smhd])$/.exec(expiresIn);
+
+  if (!match) {
+    throw new ConfigError('JWT_EXPIRES_IN must be a positive duration with s, m, h or d suffix');
+  }
+
+  const [, amount, unit] = match;
+
+  const seconds = Number(amount) * DURATION_SECONDS[unit];
+
+  if (!Number.isSafeInteger(seconds) || seconds <= 0) {
+    throw new ConfigError('JWT_EXPIRES_IN must be a positive duration');
+  }
 }
 
 function loadJwtConfig(read) {
-  const secret = read.string('SECRET_JWT');
+  const algorithm = read.enumValue('JWT_ALGORITHM', DEFAULTS.jwtAlgorithm, JWT_ALGORITHMS);
 
-  if (Buffer.byteLength(secret) < MIN_SECRET_BYTES) {
-    throw new Error(`SECRET_JWT must be at least ${MIN_SECRET_BYTES} bytes`);
-  }
+  const secret = read.secret('SECRET_JWT');
 
-  const expiresIn = read.string('JWT_EXPIRES_IN', '24h');
-  if (!/^\d+[smhd]$/.test(expiresIn) || Number(expiresIn.slice(0, -1)) <= 0) {
-    throw new Error('JWT_EXPIRES_IN must be a positive duration with s, m, h or d suffix');
-  }
-  return {
-    secret,
-    algorithm: read.enumValue('JWT_ALGORITHM', 'HS256', ALLOWED_JWT_ALGORITHMS),
-    expiresIn,
-  };
-}
+  validateJwtSecret(secret, algorithm);
 
-function loadDbConfig(read, env) {
-  const keyPath = env.DB_SERVER_PUBLIC_KEY?.trim();
-  const caPath = env.DB_TLS_CA?.trim();
-  const production = env.NODE_ENV === 'production';
+  const expiresIn = read.string('JWT_EXPIRES_IN', DEFAULTS.jwtExpiresIn);
 
-  if (production && !caPath) {
-    throw new Error('DB_TLS_CA is required in production');
-  }
-
-  return {
-    host: read.string('DB_HOST'),
-    port: read.integer('DB_PORT', 3306, 1, 65535),
-    user: read.string('DB_USER'),
-    password: env.DB_PASSWORD ?? '',
-    database: read.string('DB_DATABASE'),
-    waitForConnections: true,
-    connectionLimit: read.integer('DB_CONN_LIMIT', 10, 1, 100),
-    queueLimit: 100,
-    connectTimeout: 10_000,
-    ...(caPath
-      ? {
-          ssl: { ca: readFileSync(caPath, 'utf8'), rejectUnauthorized: true, verifyIdentity: true },
-        }
-      : keyPath && { serverPublicKey: readFileSync(keyPath, 'utf8') }),
-  };
-}
-
-export function loadConfig(env = process.env) {
-  const read = createEnvReader(env);
+  validateJwtExpiration(expiresIn);
 
   return Object.freeze({
-    port: read.integer('PORT', 3331, 1, 65535),
-    db: Object.freeze(loadDbConfig(read, env)),
-    jwt: Object.freeze(loadJwtConfig(read)),
-    corsOrigins: Object.freeze(read.list('CORS_ORIGINS')),
-    metricsToken: env.METRICS_TOKEN || undefined,
-    requestLimit: read.integer('REQUEST_LIMIT', 100, 1, 1000000),
-    enableDocs: env.NODE_ENV !== 'production',
-    bcryptRounds: read.integer('BCRYPT_ROUNDS', 12, 10, 14),
+    secret,
+    algorithm,
+    expiresIn,
+  });
+}
+
+/**
+ * Certificate loading adapter.
+ */
+
+function loadCertificate(path, name, readFile) {
+  let content;
+
+  try {
+    content = readFile(path, 'utf8');
+  } catch (error) {
+    throw new ConfigError(`Unable to read ${name}`, { cause: error });
+  }
+
+  if (typeof content !== 'string' || content.trim().length === 0) {
+    throw new ConfigError(`${name} must not be empty`);
+  }
+
+  return content;
+}
+
+/**
+ * Database transport security.
+ */
+
+function loadDbSecurity(read, production, readFile) {
+  const caPath = read.optional('DB_TLS_CA');
+  const keyPath = read.optional('DB_SERVER_PUBLIC_KEY');
+
+  if (production && !caPath) {
+    throw new ConfigError('DB_TLS_CA is required in production');
+  }
+
+  if (caPath) {
+    return {
+      ssl: Object.freeze({
+        ca: loadCertificate(caPath, 'DB_TLS_CA', readFile),
+        rejectUnauthorized: true,
+        verifyIdentity: true,
+      }),
+    };
+  }
+
+  if (keyPath) {
+    return {
+      serverPublicKey: loadCertificate(keyPath, 'DB_SERVER_PUBLIC_KEY', readFile),
+    };
+  }
+
+  return {};
+}
+
+function loadDbPassword(read, production) {
+  return production ? read.secret('DB_PASSWORD') : read.secret('DB_PASSWORD', '');
+}
+
+/**
+ * Database configuration.
+ */
+
+function loadDbConfig(read, production, readFile) {
+  const security = loadDbSecurity(read, production, readFile);
+
+  return Object.freeze({
+    host: read.string('DB_HOST'),
+
+    port: read.integer('DB_PORT', DEFAULTS.dbPort, 1, 65535),
+
+    user: read.string('DB_USER'),
+
+    password: loadDbPassword(read, production),
+
+    database: read.string('DB_DATABASE'),
+
+    waitForConnections: true,
+
+    connectionLimit: read.integer('DB_CONN_LIMIT', DEFAULTS.dbConnectionLimit, 1, 100),
+
+    queueLimit: read.integer('DB_QUEUE_LIMIT', DEFAULTS.dbQueueLimit, 1, 10_000),
+
+    connectTimeout: read.integer('DB_CONNECT_TIMEOUT_MS', DEFAULTS.dbConnectTimeoutMs, 1, 120_000),
+
+    ...security,
+  });
+}
+
+/**
+ * CORS configuration.
+ */
+
+function validateOrigin(value) {
+  let url;
+
+  try {
+    url = new URL(value);
+  } catch {
+    throw new ConfigError('CORS_ORIGINS contains an invalid URL');
+  }
+
+  if (!['http:', 'https:'].includes(url.protocol) || url.origin !== value) {
+    throw new ConfigError('CORS_ORIGINS must contain HTTP or HTTPS origins without paths');
+  }
+
+  return url.origin;
+}
+
+function loadCorsOrigins(read) {
+  const origins = read.list('CORS_ORIGINS').map(validateOrigin);
+
+  return Object.freeze(origins);
+}
+
+/**
+ * Metrics authentication.
+ *
+ * Metrics remain disabled when no token is configured.
+ */
+
+function loadMetricsToken(env) {
+  const token = env.METRICS_TOKEN;
+
+  if (!token) return undefined;
+
+  if (!METRICS_TOKEN_PATTERN.test(token)) {
+    throw new ConfigError('METRICS_TOKEN must be URL-safe and contain at least 32 characters');
+  }
+
+  return token;
+}
+
+/**
+ * Public configuration API.
+ *
+ * The environment and file reader can be injected
+ * for isolated unit testing.
+ */
+
+export function loadConfig(env = process.env, { readFile = readFileSync } = {}) {
+  const read = createEnvReader(env);
+
+  const environment = read.enumValue('NODE_ENV', DEFAULTS.environment, ENVIRONMENTS);
+
+  const production = environment === 'production';
+
+  return Object.freeze({
+    port: read.integer('PORT', DEFAULTS.port, 1, 65535),
+
+    db: loadDbConfig(read, production, readFile),
+
+    jwt: loadJwtConfig(read),
+
+    corsOrigins: loadCorsOrigins(read),
+
+    metricsToken: loadMetricsToken(env),
+
+    requestLimit: read.integer('REQUEST_LIMIT', DEFAULTS.requestLimit, 1, 1_000_000),
+
+    enableDocs: !production,
+
+    bcryptRounds: read.integer('BCRYPT_ROUNDS', DEFAULTS.bcryptRounds, 10, 14),
   });
 }

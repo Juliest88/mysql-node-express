@@ -59,7 +59,7 @@ async function baseline(connection, sql) {
   }
 }
 
-export async function migrate(connection, database) {
+export async function migrate(connection, database, { migrationDirectory = directory } = {}) {
   const lock = `schema:${database}`;
   if (lock.length > 64) throw new Error('Database name too long for migration lock');
   const [[{ acquired }]] = await connection.query('SELECT GET_LOCK(?, 30) AS acquired', [lock]);
@@ -69,12 +69,12 @@ export async function migrate(connection, database) {
       version VARCHAR(100) PRIMARY KEY, checksum CHAR(64) NOT NULL,
       applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )`);
-    const files = (await readdir(directory))
+    const files = (await readdir(migrationDirectory))
       .filter((name) => /^\d{3}-[a-z0-9-]+\.sql$/.test(name))
       .sort();
     const migrations = await Promise.all(
       files.map(async (file) => {
-        const sql = await readFile(new URL(file, directory), 'utf8');
+        const sql = await readFile(new URL(file, migrationDirectory), 'utf8');
         return { version: file.slice(0, -4), sql, checksum: digest(sql) };
       }),
     );

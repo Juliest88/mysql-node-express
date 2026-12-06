@@ -5,7 +5,14 @@ import swaggerUi from 'swagger-ui-express';
 
 const spec = JSON.parse(readFileSync(new URL('../config/openapi.json', import.meta.url), 'utf8'));
 
-export function mountApiDocs(app) {
+const defaultScalarBundle = fileURLToPath(
+  new URL(
+    '../../tools/node_modules/@scalar/api-reference/dist/browser/standalone.js',
+    import.meta.url,
+  ),
+);
+
+export function mountApiDocs(app, { scalarBundle = defaultScalarBundle } = {}) {
   app.get('/openapi.json', (_req, res) => res.json(spec));
   // Swagger's bundled UI may require inline styles/scripts. Scope relaxation to docs only.
   const docsHeaders = helmet.contentSecurityPolicy({
@@ -31,12 +38,6 @@ export function mountApiDocs(app) {
     }),
   );
 
-  const scalarBundle = fileURLToPath(
-    new URL(
-      '../../tools/node_modules/@scalar/api-reference/dist/browser/standalone.js',
-      import.meta.url,
-    ),
-  );
   if (existsSync(scalarBundle)) {
     app.get('/reference/scalar.js', (_req, res) => res.sendFile(scalarBundle));
     app.get('/reference', docsHeaders, (_req, res) => {
