@@ -13,6 +13,8 @@ const PATH_PARAMETER = /\{([^}]+)\}/g;
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+const isReferenceObject = (value) => isObject(value) && Object.hasOwn(value, '$ref');
+
 const isNonEmptyString = (value) => typeof value === 'string' && value.trim().length > 0;
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -48,22 +50,27 @@ function resolveReference(spec, reference) {
   }
 }
 
-/**
- * Resolve reference chains with cycle detection.
- */
-
-function dereference(spec, value) {
-  const seen = new Set();
+function resolveReferenceChain(spec, value) {
+  const positions = new Map();
+  const chain = [];
   let current = value;
 
   while (isObject(current) && typeof current.$ref === 'string') {
-    if (seen.has(current.$ref)) return undefined;
+    const reference = current.$ref;
 
-    seen.add(current.$ref);
-    current = resolveReference(spec, current.$ref);
+    if (positions.has(reference)) {
+      return {
+        value: undefined,
+        cycle: chain.slice(positions.get(reference)),
+      };
+    }
+
+    positions.set(reference, chain.length);
+    chain.push(reference);
+    current = resolveReference(spec, reference);
   }
 
-  return current;
+  return { value: current, cycle: undefined };
 }
 
 /**
@@ -145,7 +152,11 @@ function validateRequestBody({ spec, operation, method, name }) {
     return [];
   }
 
-  const body = dereference(spec, operation.requestBody);
+  const body = resolveReferenceChain(spec, operation.requestBody).value;
+
+  if (isReferenceObject(operation.requestBody) && body === undefined) {
+    return [];
+  }
 
   if (!isObject(body) || !isObject(body.content)) {
     return [`${name}: invalid requestBody`];
@@ -167,10 +178,21 @@ function validateRequestBody({ spec, operation, method, name }) {
 
 function collectPathParameters({ spec, pathItem, operation }) {
   const definitions = [...asArray(pathItem.parameters), ...asArray(operation.parameters)];
+  const resolvedDefinitions = definitions.map(
+    (definition) => resolveReferenceChain(spec, definition).value,
+  );
+
+  if (
+    definitions.some(
+      (definition, index) =>
+        isReferenceObject(definition) && resolvedDefinitions[index] === undefined,
+    )
+  ) {
+    return undefined;
+  }
 
   return new Map(
-    definitions
-      .map((definition) => dereference(spec, definition))
+    resolvedDefinitions
       .filter(
         (parameter) =>
           isObject(parameter) && parameter.in === 'path' && isNonEmptyString(parameter.name),
@@ -185,6 +207,10 @@ function validatePathParameters(context) {
   const tokens = new Set([...path.matchAll(PATH_PARAMETER)].map(([, token]) => token));
 
   const parameters = collectPathParameters(context);
+
+  if (parameters === undefined) {
+    return [];
+  }
 
   const missing = [...tokens]
     .filter((token) => parameters.get(token)?.required !== true)
@@ -244,14 +270,20 @@ function validatePaths(spec) {
 
   const operationIds = new Set();
 
-  return Object.entries(spec.paths).flatMap(([path, item]) =>
-    validatePathItem({
+  return Object.entries(spec.paths).flatMap(([path, item]) => {
+    const pathItem = resolveReferenceChain(spec, item).value;
+
+    if (isReferenceObject(item) && pathItem === undefined) {
+      return [];
+    }
+
+    return validatePathItem({
       spec,
       path,
-      pathItem: dereference(spec, item),
+      pathItem,
       operationIds,
-    }),
-  );
+    });
+  });
 }
 
 /**
@@ -267,10 +299,18 @@ function validateReference(spec, reference) {
     return [`External reference not supported by local gate: ${reference}`];
   }
 
-  return issueIf(
-    resolveReference(spec, reference) === undefined,
-    `Unresolved reference: ${reference}`,
-  );
+  if (resolveReference(spec, reference) === undefined) {
+    return [`Unresolved reference: ${reference}`];
+  }
+
+  const resolution = resolveReferenceChain(spec, { $ref: reference });
+
+  if (resolution.cycle) {
+    const references = [...new Set(resolution.cycle)].sort();
+    return [`Circular reference chain: ${references.join(', ')}`];
+  }
+
+  return [];
 }
 
 /**
