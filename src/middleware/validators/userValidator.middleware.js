@@ -1,28 +1,171 @@
 import { body, param, query, validationResult } from 'express-validator';
 import HttpException from '../../utils/HttpException.utils.js';
 
-const fields = ['username', 'first_name', 'last_name', 'email', 'password', 'confirm_password', 'age'];
-function userFields(partial) {
-  const field = name => partial ? body(name).optional() : body(name).exists().bail();
+const CONSTRAINTS = {
+  username: { min: 3, max: 25 },
+  name: { min: 3, max: 50 },
+  email: { max: 254 },
+  password: { min: 8, maxBytes: 72 },
+  age: { min: 0, max: 150 },
+  id: { min: 1, max: 4_294_967_295 }, // MySQL INT UNSIGNED
+  pagination: { minLimit: 1, maxLimit: 100, minAfter: 0 },
+  roles: ['Admin', 'SuperUser'],
+};
+
+const CREATE_FIELDS = [
+  'username',
+  'first_name',
+  'last_name',
+  'email',
+  'password',
+  'confirm_password',
+  'age',
+];
+
+const UPDATE_FIELDS = [...CREATE_FIELDS, 'role'];
+const PERSISTABLE_FIELDS = UPDATE_FIELDS.filter((field) => field !== 'confirm_password');
+
+const isWithinBcryptByteLimit = (value) =>
+  Buffer.byteLength(value, 'utf8') <= CONSTRAINTS.password.maxBytes;
+
+function requireAllowedKeys(allowedKeys) {
+  const allowedSet = new Set(allowedKeys);
+
+  return body().custom((value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('Request body must be a JSON object');
+    }
+
+    const keys = Object.keys(value);
+    if (keys.length === 0) {
+      throw new Error('Request body cannot be empty');
+    }
+
+    const unknownKeys = keys.filter((key) => !allowedSet.has(key));
+    if (unknownKeys.length > 0) {
+      throw new Error(`Unknown field(s): ${unknownKeys.join(', ')}`);
+    }
+
+    return true;
+  });
+}
+
+function buildUserFieldRules({ partial }) {
+  const field = (name) =>
+    partial
+      ? body(name).optional()
+      : body(name).exists({ values: 'null' }).withMessage(`${name} is required`).bail();
+
   return [
-    field('username').isString().bail().trim().isLength({ min: 3, max: 25 }),
-    ...['first_name', 'last_name'].map(name => field(name).isString().bail().trim().isLength({ min: 3, max: 50 })),
-    field('email').isString().bail().trim().isEmail().isLength({ max: 100 }).normalizeEmail(),
-    field('password').isString().bail().isLength({ min: 8, max: 72 }).custom(value => Buffer.byteLength(value) <= 72),
-    body('confirm_password').custom((value, { req }) => req.body?.password === undefined ? value === undefined : value === req.body.password),
-    body('age').optional().isInt({ min: 0, max: 150 }).toInt(),
+    field('username')
+      .isString()
+      .bail()
+      .trim()
+      .isLength(CONSTRAINTS.username)
+      .withMessage(
+        `username must be ${CONSTRAINTS.username.min}-${CONSTRAINTS.username.max} characters`,
+      ),
+
+    ...['first_name', 'last_name'].map((name) =>
+      field(name)
+        .isString()
+        .bail()
+        .trim()
+        .isLength(CONSTRAINTS.name)
+        .withMessage(`${name} must be ${CONSTRAINTS.name.min}-${CONSTRAINTS.name.max} characters`),
+    ),
+
+    field('email')
+      .isString()
+      .bail()
+      .trim()
+      .isEmail()
+      .withMessage('email must be a valid email address')
+      .isLength({ max: CONSTRAINTS.email.max })
+      .normalizeEmail(),
+
+    field('password')
+      .isString()
+      .bail()
+      .isLength({ min: CONSTRAINTS.password.min })
+      .withMessage(`password must be at least ${CONSTRAINTS.password.min} characters`)
+      .custom(isWithinBcryptByteLimit)
+      .withMessage(`password must not exceed ${CONSTRAINTS.password.maxBytes} bytes`),
+
+    body('confirm_password')
+      .custom((value, { req }) =>
+        req.body?.password === undefined ? value === undefined : value === req.body.password,
+      )
+      .withMessage('confirm_password must match password'),
+
+    body('age')
+      .optional()
+      .isInt(CONSTRAINTS.age)
+      .withMessage(
+        `age must be an integer between ${CONSTRAINTS.age.min} and ${CONSTRAINTS.age.max}`,
+      )
+      .toInt(),
   ];
 }
-const allowed = keys => body().custom(value => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length > 0 && Object.keys(value).every(key => keys.includes(key)));
-export const createUserSchema = [allowed(fields), ...userFields(false)];
-export const updateUserSchema = [allowed([...fields, 'role']), ...userFields(true), body('role').optional().isIn(['Admin', 'SuperUser'])];
-export const validateLogin = [allowed(['email', 'password']), body('email').isString().bail().trim().isEmail().normalizeEmail(), body('password').isString().bail().notEmpty().custom(value => Buffer.byteLength(value) <= 72)];
-export const validateId = param('id').isInt({ min: 1, max: 2147483647 });
-export const validateUsername = param('username').isLength({ min: 3, max: 25 });
-export const validateList = [query('limit').optional().isInt({ min: 1, max: 100 }), query('after').optional().isInt({ min: 0, max: 2147483647 })];
-export function validate(req, res, next) {
-  if (!validationResult(req).isEmpty()) throw new HttpException(400, 'Validation failed');
-  const data = req.body ?? {};
-  req.validatedBody = Object.fromEntries([...fields, 'role'].filter(key => Object.hasOwn(data, key) && data[key] !== undefined).map(key => [key, data[key]]));
+
+export const createUserSchema = [
+  requireAllowedKeys(CREATE_FIELDS),
+  ...buildUserFieldRules({ partial: false }),
+];
+
+export const updateUserSchema = [
+  requireAllowedKeys(UPDATE_FIELDS),
+  ...buildUserFieldRules({ partial: true }),
+  body('role')
+    .optional()
+    .isIn(CONSTRAINTS.roles)
+    .withMessage(`role must be one of: ${CONSTRAINTS.roles.join(', ')}`),
+];
+
+export const validateLogin = [
+  requireAllowedKeys(['email', 'password']),
+  body('email').isString().bail().trim().isEmail().normalizeEmail(),
+  body('password')
+    .isString()
+    .bail()
+    .notEmpty()
+    .custom(isWithinBcryptByteLimit)
+    .withMessage(`password must not exceed ${CONSTRAINTS.password.maxBytes} bytes`),
+];
+
+export const validateId = param('id').isInt(CONSTRAINTS.id).toInt();
+
+export const validateUsername = param('username').trim().isLength(CONSTRAINTS.username);
+
+export const validateList = [
+  query('limit')
+    .optional()
+    .isInt({ min: CONSTRAINTS.pagination.minLimit, max: CONSTRAINTS.pagination.maxLimit })
+    .toInt(),
+  query('after')
+    .optional()
+    .isInt({ min: CONSTRAINTS.pagination.minAfter, max: CONSTRAINTS.id.max })
+    .toInt(),
+];
+
+export function validate(req, _res, next) {
+  const result = validationResult(req);
+
+  if (!result.isEmpty()) {
+    const details = result.array({ onlyFirstError: true }).map((err) => ({
+      field: err.type === 'field' ? err.path : 'body',
+      message: err.msg,
+    }));
+
+    return next(new HttpException(400, 'Validation failed', details));
+  }
+
+  const bodyData = req.body ?? {};
+  req.validatedBody = Object.fromEntries(
+    PERSISTABLE_FIELDS.filter(
+      (key) => Object.hasOwn(bodyData, key) && bodyData[key] !== undefined,
+    ).map((key) => [key, bodyData[key]]),
+  );
+
   next();
 }

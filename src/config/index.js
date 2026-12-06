@@ -1,24 +1,83 @@
-import 'dotenv/config';
+import { readFileSync } from 'node:fs';
 
-export function loadConfig(env = process.env) {
-  const required = key => {
-    if (!env[key]) throw new Error(`Missing environment variable: ${key}`);
-    return env[key];
+const ALLOWED_JWT_ALGORITHMS = new Set(['HS256', 'HS384', 'HS512']);
+const MIN_SECRET_BYTES = 32;
+
+function createEnvReader(env) {
+  const string = (key, fallback) => {
+    const value = env[key]?.trim();
+    if (value) return value;
+    if (fallback !== undefined) return fallback;
+    throw new Error(`Missing or empty environment variable: ${key}`);
   };
+
   const integer = (key, fallback, min, max) => {
-    const value = Number(env[key] ?? fallback);
-    if (!Number.isInteger(value) || value < min || value > max) throw new Error(`Invalid ${key}`);
+    const raw = env[key]?.trim();
+    const value = raw ? Number(raw) : fallback;
+
+    if (!Number.isInteger(value) || value < min || value > max) {
+      throw new Error(`Invalid ${key}: expected an integer between ${min} and ${max}`);
+    }
+
     return value;
   };
-  const secret = required('SECRET_JWT');
-  if (Buffer.byteLength(secret) < 32) throw new Error('SECRET_JWT must be at least 32 bytes');
-  const algorithm = env.JWT_ALGORITHM ?? 'HS256';
-  if (!['HS256', 'HS384', 'HS512'].includes(algorithm)) throw new Error('Unsupported JWT algorithm');
-  return {
-    port: integer('PORT', 3331, 1, 65535),
-    db: { host: required('DB_HOST'), port: integer('DB_PORT', 3306, 1, 65535), user: required('DB_USER'), password: env.DB_PASSWORD ?? '', database: required('DB_DATABASE'), waitForConnections: true, connectionLimit: integer('DB_CONN_LIMIT', 10, 1, 100), queueLimit: 100, connectTimeout: 10000 },
-    jwt: { secret, algorithm, expiresIn: env.JWT_EXPIRES_IN ?? '24h' },
-    corsOrigins: (env.CORS_ORIGINS ?? '').split(',').map(value => value.trim()).filter(Boolean),
-    bcryptRounds: integer('BCRYPT_ROUNDS', 12, 10, 14),
+
+  const enumValue = (key, fallback, allowed) => {
+    const value = string(key, fallback);
+    if (!allowed.has(value)) {
+      throw new Error(`Invalid ${key}: expected one of ${[...allowed].join(', ')}`);
+    }
+    return value;
   };
+
+  const list = (key) =>
+    (env[key] ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+
+  return { string, integer, enumValue, list };
+}
+
+function loadJwtConfig(read) {
+  const secret = read.string('SECRET_JWT');
+
+  if (Buffer.byteLength(secret) < MIN_SECRET_BYTES) {
+    throw new Error(`SECRET_JWT must be at least ${MIN_SECRET_BYTES} bytes`);
+  }
+
+  return {
+    secret,
+    algorithm: read.enumValue('JWT_ALGORITHM', 'HS256', ALLOWED_JWT_ALGORITHMS),
+    expiresIn: read.string('JWT_EXPIRES_IN', '24h'),
+  };
+}
+
+function loadDbConfig(read, env) {
+  const keyPath = env.DB_SERVER_PUBLIC_KEY?.trim();
+
+  return {
+    host: read.string('DB_HOST'),
+    port: read.integer('DB_PORT', 3306, 1, 65535),
+    user: read.string('DB_USER'),
+    password: env.DB_PASSWORD ?? '',
+    database: read.string('DB_DATABASE'),
+    waitForConnections: true,
+    connectionLimit: read.integer('DB_CONN_LIMIT', 10, 1, 100),
+    queueLimit: 100,
+    connectTimeout: 10_000,
+    ...(keyPath && { serverPublicKey: readFileSync(keyPath, 'utf8') }),
+  };
+}
+
+export function loadConfig(env = process.env) {
+  const read = createEnvReader(env);
+
+  return Object.freeze({
+    port: read.integer('PORT', 3331, 1, 65535),
+    db: Object.freeze(loadDbConfig(read, env)),
+    jwt: Object.freeze(loadJwtConfig(read)),
+    corsOrigins: Object.freeze(read.list('CORS_ORIGINS')),
+    bcryptRounds: read.integer('BCRYPT_ROUNDS', 12, 10, 14),
+  });
 }
