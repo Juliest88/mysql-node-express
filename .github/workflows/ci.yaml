@@ -12,6 +12,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - run: npm ci --prefix tools
       - run: make validate
       - run: make quality
       - run: make coverage-report
@@ -30,4 +31,9 @@ jobs:
           path: coverage/sbom.json
       - run: make image
       - if: always()
+        env:
+          DB_ROOT_PASSWORD: cleanup
+          DB_DATABASE: cleanup
+          DB_USER: cleanup
+          DB_PASSWORD: cleanup
         run: docker compose down

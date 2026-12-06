@@ -2,7 +2,10 @@ import { USER_PUBLIC_FIELDS, isUserRole, registrationRole } from '../models/user
 
 const PUBLIC_COLUMNS = USER_PUBLIC_FIELDS.join(', ');
 
-const LOOKUP_COLUMNS = new Set(['id', 'username', 'email']);
+// All lookup statements are fixed SQL; only values are supplied at runtime.
+const FIND_BY_ID = `SELECT ${PUBLIC_COLUMNS} FROM user WHERE id = ? LIMIT 1`;
+const FIND_BY_USERNAME = `SELECT ${PUBLIC_COLUMNS} FROM user WHERE username = ? LIMIT 1`;
+const FIND_CREDENTIALS = `SELECT ${PUBLIC_COLUMNS}, password FROM user WHERE email = ? LIMIT 1`;
 
 const MUTABLE_COLUMNS = new Set([
   'username',
@@ -15,13 +18,8 @@ const MUTABLE_COLUMNS = new Set([
 ]);
 
 export function createUserRepository(query) {
-  async function findBy(column, value, { includeCredentials = false } = {}) {
-    if (!LOOKUP_COLUMNS.has(column)) {
-      throw new TypeError(`Invalid lookup column: ${column}`);
-    }
-
-    const columns = includeCredentials ? `${PUBLIC_COLUMNS}, password` : PUBLIC_COLUMNS;
-    const rows = await query(`SELECT ${columns} FROM user WHERE ${column} = ? LIMIT 1`, [value]);
+  async function findBy(sql, value) {
+    const rows = await query(sql, [value]);
 
     return rows[0] ?? null;
   }
@@ -35,15 +33,15 @@ export function createUserRepository(query) {
     },
 
     findById(id) {
-      return findBy('id', id);
+      return findBy(FIND_BY_ID, id);
     },
 
     findByUsername(username) {
-      return findBy('username', username);
+      return findBy(FIND_BY_USERNAME, username);
     },
 
     findCredentials(email) {
-      return findBy('email', email, { includeCredentials: true });
+      return findBy(FIND_CREDENTIALS, email);
     },
 
     async create({ username, password, first_name, last_name, email, age = 0 }) {
