@@ -1,28 +1,8 @@
-import logger from '../utils/logger.utils.js';
-
-function errorMiddleware(error, req, res, next) {
-    let { status = 500, message, data } = error;
-
-    logger.error(`[Error] ${error}`);
-
-    // If status code is 500 - change the message to Internal server error
-    message = status === 500 || !message ? 'Internal server error' : message;
-
-    error = {
-        type: 'error',
-        status,
-        message,
-        // Removed data to prevent sensitive information leakage
-    }
-
-    res.status(status).send(error);
+export function createErrorMiddleware(logger) {
+  return (error, req, res, next) => {
+    if (res.headersSent) return next(error);
+    const status = Number.isInteger(error.status) && error.status >= 400 && error.status <= 599 ? error.status : 500;
+    if (status >= 500) logger.error('Request failed', { code: error.code, name: error.name });
+    res.status(status).json({ type: 'error', status, message: status >= 500 ? 'Internal server error' : error.type === 'entity.parse.failed' ? 'Invalid JSON' : error.message });
+  };
 }
-
-export default errorMiddleware;
-/*
-{
-    type: 'error',
-    status: 404,
-    message: 'Not Found',
-}
-*/
