@@ -1,54 +1,182 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createUserService } from '../src/services/user.service.js';
-import { createUserRepository } from '../src/repositories/user.repository.js';
+import { describe, test } from 'node:test';
 import { createAuth } from '../src/middleware/auth.middleware.js';
+import { createUserRepository } from '../src/repositories/user.repository.js';
+import { createUserService } from '../src/services/user.service.js';
 
-const passwords = { hash: async p => `hash:${p}`, compare: async (p, hash) => hash === `hash:${p}` };
-const tokens = { sign: id => `token:${id}`, verify: () => ({ user_id: '1' }) };
-test('registration hashes password and discards supplied role', async () => {
-  let saved;
-  const service = createUserService({ repository: { create: async data => { saved = data; } }, passwords, tokens });
-  await service.register({ username: 'test', password: 'secret', role: 'Admin', confirm_password: 'secret' });
-  assert.equal(saved.password, 'hash:secret');
-  assert.equal(saved.role, undefined);
-  assert.equal(saved.confirm_password, undefined);
+const passwords = {
+  hash: async (plain) => `hash:${plain}`,
+  compare: async (plain, hash) => hash === `hash:${plain}`,
+};
+
+const tokens = {
+  sign: (id) => `token:${id}`,
+  verify: () => ({ user_id: '1' }),
+};
+
+function runMiddleware(middleware, req) {
+  return new Promise((resolve, reject) => {
+    middleware(req, {}, (err) => {
+      if (err) reject(err);
+      else resolve(req);
+    });
+  });
+}
+
+describe('UserService', () => {
+  test('registration hashes password and discards supplied role and confirm_password', async () => {
+    let saved;
+    const service = createUserService({
+      repository: {
+        create: async (data) => {
+          saved = data;
+          return 1;
+        },
+        findById: async (id) => ({ id, username: saved.username, role: 'SuperUser' }),
+      },
+      passwords,
+      tokens,
+    });
+
+    const created = await service.register({
+      username: 'test',
+      first_name: 'Test',
+      last_name: 'User',
+      email: 'test@example.com',
+      password: 'secret',
+      role: 'Admin',
+      confirm_password: 'secret',
+    });
+
+    assert.equal(saved.password, 'hash:secret');
+    assert.equal(saved.role, undefined);
+    assert.equal(saved.confirm_password, undefined);
+    assert.equal(created.id, 1);
+  });
+
+  test('login strips password hash and signs token', async () => {
+    const service = createUserService({
+      repository: {
+        findCredentials: async () => ({ id: 1, username: 'alice', password: 'hash:secret' }),
+      },
+      passwords,
+      tokens,
+    });
+
+    assert.deepEqual(await service.login({ email: 'a@b.com', password: 'secret' }), {
+      id: 1,
+      username: 'alice',
+      token: 'token:1',
+    });
+
+    await assert.rejects(service.login({ email: 'a@b.com', password: 'wrong' }), {
+      status: 401,
+      message: 'Invalid credentials',
+    });
+  });
+
+  test('missing user login returns identical 401 error', async () => {
+    const service = createUserService({
+      repository: { findCredentials: async () => null },
+      passwords,
+      tokens,
+    });
+
+    await assert.rejects(service.login({ email: 'missing@b.com', password: 'wrong' }), {
+      status: 401,
+      message: 'Invalid credentials',
+    });
+  });
+
+  test('missing update and delete return 404', async () => {
+    const service = createUserService({
+      repository: {
+        update: async () => false,
+        delete: async () => false,
+      },
+      passwords,
+      tokens,
+    });
+
+    await assert.rejects(service.update(1, { username: 'new' }), {
+      status: 404,
+      message: 'User not found',
+    });
+    await assert.rejects(service.remove(1), {
+      status: 404,
+      message: 'User not found',
+    });
+  });
 });
-test('login never exposes password and signs token', async () => {
-  const service = createUserService({ repository: { findCredentials: async () => ({ id: 1, password: 'hash:secret' }) }, passwords, tokens });
-  assert.deepEqual(await service.login({ email: 'a', password: 'secret' }), { id: 1, token: 'token:1' });
-  await assert.rejects(service.login({ email: 'a', password: 'wrong' }), { status: 401 });
+
+describe('UserRepository', () => {
+  test('binds user input and excludes password from listing', async () => {
+    let lastCall;
+    const repo = createUserRepository(async (...args) => {
+      lastCall = args;
+      return [];
+    });
+
+    await repo.list({ limit: 10, after: 5 });
+    assert.doesNotMatch(lastCall[0], /password|SELECT \*/i);
+    assert.deepEqual(lastCall[1], [5, 10]);
+
+    await repo.findByUsername("' OR 1=1");
+    assert.deepEqual(lastCall[1], ["' OR 1=1"]);
+
+    await assert.rejects(repo.update(1, { 'role = 1; --': 'Admin' }), TypeError);
+  });
+
+  test('registration SQL always assigns SuperUser regardless of input role', async () => {
+    let capturedArgs;
+    const repo = createUserRepository(async (...data) => {
+      capturedArgs = data;
+      return { insertId: 42 };
+    });
+
+    const id = await repo.create({
+      username: 'a',
+      password: 'hash',
+      first_name: 'abc',
+      last_name: 'def',
+      email: 'a@b.com',
+      role: 'Admin',
+    });
+
+    assert.equal(id, 42);
+    assert.equal(capturedArgs[1].at(-1), 'SuperUser');
+  });
 });
-test('missing user login has same error', async () => {
-  const service = createUserService({ repository: { findCredentials: async () => undefined }, passwords, tokens });
-  await assert.rejects(service.login({ email: 'a', password: 'wrong' }), { status: 401, message: 'Invalid credentials' });
-});
-test('repository binds user input and excludes password from listing', async () => {
-  let call;
-  const repo = createUserRepository(async (...args) => { call = args; return []; });
-  await repo.list({ limit: 10, after: 5 });
-  assert.doesNotMatch(call[0], /password|SELECT \*/i);
-  assert.deepEqual(call[1], [5, 10]);
-  await repo.findByUsername("' OR 1=1");
-  assert.deepEqual(call[1], ["' OR 1=1"]);
-  await assert.rejects(repo.update(1, { 'role = 1; --': 'Admin' }), TypeError);
-});
-test('non-admin cannot bypass role check even on own account', async () => {
-  const auth = createAuth({ repository: { findById: async () => ({ id: 1, role: 'SuperUser' }) }, tokens });
-  await assert.rejects(auth('Admin')({ headers: { authorization: 'Bearer token' }, params: { id: '1' } }, {}, () => assert.fail()), { status: 403 });
-});
-test('database errors are not mislabeled as invalid credentials', async () => {
-  const auth = createAuth({ repository: { findById: async () => { throw new Error('database down'); } }, tokens });
-  await assert.rejects(auth()({ headers: { authorization: 'Bearer token' } }, {}, () => assert.fail()), /database down/);
-});
-test('missing update and delete return 404', async () => {
-  const service = createUserService({ repository: { update: async () => ({ affectedRows: 0 }), delete: async () => ({ affectedRows: 0 }) }, passwords, tokens });
-  await assert.rejects(service.update(1, { username: 'new' }), { status: 404 });
-  await assert.rejects(service.remove(1), { status: 404 });
-});
-test('registration SQL always assigns SuperUser', async () => {
-  let args;
-  const repo = createUserRepository(async (...data) => { args = data; });
-  await repo.create({ username: 'a', password: 'hash', first_name: 'abc', last_name: 'def', email: 'a@b.com', role: 'Admin' });
-  assert.equal(args[1].at(-1), 'SuperUser');
+
+describe('Auth Middleware', () => {
+  test('non-admin cannot bypass role check even on own account', async () => {
+    const auth = createAuth({
+      repository: { findById: async () => ({ id: 1, role: 'SuperUser' }) },
+      tokens,
+    });
+
+    await assert.rejects(
+      runMiddleware(auth('Admin'), {
+        headers: { authorization: 'Bearer token' },
+        params: { id: '1' },
+      }),
+      { status: 403, message: 'Forbidden' },
+    );
+  });
+
+  test('database errors are forwarded rather than mislabeled as invalid credentials', async () => {
+    const auth = createAuth({
+      repository: {
+        findById: async () => {
+          throw new Error('database down');
+        },
+      },
+      tokens,
+    });
+
+    await assert.rejects(
+      runMiddleware(auth(), { headers: { authorization: 'Bearer token' } }),
+      /database down/,
+    );
+  });
 });
