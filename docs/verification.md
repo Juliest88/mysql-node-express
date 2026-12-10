@@ -1,33 +1,59 @@
 # Verification record
 
-## Published JavaScript v2.0.0 baseline
+## JavaScript v2.0.0 — tooling maintenance
 
-Source archive: `mysql-node-express-main(2).zip`, commit `796c138b7b6befb93703981f2d493047cf3af1b3`.
+Local verification on December 10, 2026, after the final coverage runner refactor:
 
-The previously reported release verification on December 10, 2026 recorded 116 unit/API tests, one MySQL integration test and 100% recorded application line, branch and function coverage. These are baseline results, not a new full-suite measurement of this revision.
+| Check                     | Result                              |
+| ------------------------- | ----------------------------------- |
+| Unit and API tests        | 127/127 passed                      |
+| MySQL integration tests   | 1/1 passed                          |
+| Total automated tests     | 128/128 passed                      |
+| Coverage regression tests | 11/11 passed (included in unit/API) |
+| Failed or skipped tests   | 0                                   |
+| Source line coverage      | 100%                                |
+| Source branch coverage    | 100%                                |
+| Source function coverage  | 100%                                |
+| ESLint errors / warnings  | 0 / 0                               |
+| Prettier                  | Passed                              |
+| Syntax checks             | 47 files passed                     |
+| Architecture checks       | 20 source modules passed            |
+| OpenAPI project checks    | Passed                              |
+| Static JavaScript types   | Passed                              |
+| LCOV and HTML reports     | Generated                           |
+| Root npm audit            | 0 reported vulnerabilities          |
 
-## JavaScript tooling maintenance revision
-
-- The application source, OpenAPI contract, SQL migrations and dependency lockfiles are unchanged.
-- A locked tools installation replaces dependency resolution in the normal setup workflow.
-- The native coverage gate and HTML report share thresholds. The gate also rejects source files absent from the LCOV trace.
-- CI reuses the quality run for coverage artifacts instead of running a separate coverage suite.
-- Five regression tests cover the report policy, source inventory, native failure propagation and full-suite restrictions.
-- API compatibility defaults to the published `v2.0.0` baseline. Dependabot also covers the tools package.
-
-Local verification in Node.js 22.16.0: 61 dependency-free tests passed; syntax and local OpenAPI checks passed. A real native test-runner fixture passed with complete coverage and failed as expected when an unloaded source module was introduced. The production runtime remains Node.js 24 LTS.
-
-Not verified here: dependency installation, full Node.js 24 suite, ESLint, Prettier, dependency audits, optional tool execution, real MySQL integration, Docker and GitHub Actions. The npm registry is unreachable (DNS error) and Docker is unavailable. The existing dependency lockfiles were deliberately preserved. Node type declarations still target version 26; align both manifests and regenerate their lockfiles on a network-enabled machine before full validation:
+The local command was:
 
 ```bash
-npm install --save-dev @types/node@24
-npm install --prefix tools --save-exact @types/node@24
-make fix
-make validate
-make quality
-make db-up db-key migrate
-make integration
-make types
+make validate && make quality && make types && make integration
 ```
 
-Review dependency changes and run the full checks before merging or releasing. The published v2.0.0 tag is not changed by this maintenance revision.
+Coverage is restricted to application JavaScript files under `src/`. The gate also rejects missing source files. Coverage and dependency audits are not proof of security or correctness.
+
+## Tooling changes
+
+- Locked tooling installation via `npm ci --prefix tools`.
+- Shared coverage thresholds, full source inventory, isolated report profiles and stale artifact cleanup.
+- Eleven coverage regression tests, including CLI argument handling and missing source detection.
+- CI reuses the quality run for coverage artifacts.
+- API compatibility checks default to `v2.0.0`; select an older, distinct baseline when comparing against a moved tag.
+- Node type declarations are aligned to major version 24 in both dependency trees; the tooling compiler remains at TypeScript 6.0.3. The application remains JavaScript.
+- Dependabot checks both dependency trees and excludes incompatible major upgrades for these tools.
+
+## Verification scope
+
+The results above come from the supplied local test output, not a new run against archive commit `46541f704829a76134059c6e280fa23415a259bb`. The remote CI status, Docker build and extended analysis after the final coverage changes have not been independently verified here. Earlier extended analysis passed before the final coverage changes. The original release baseline had 116 unit/API tests and one MySQL integration test.
+
+For a fresh verification, install both locked dependency trees and initialize a disposable local database, then run:
+
+```bash
+npm ci
+make tools-install
+make db-up db-key migrate
+make validate && make quality && make types && make integration
+make dead-code && make duplicates && make architecture-deep
+make api-lint-full && make deprecated-static
+```
+
+See [GitHub Actions](https://github.com/Juliest88/mysql-node-express/actions) for remote verification of a specific commit.
