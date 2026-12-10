@@ -57,7 +57,7 @@
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
-    "@types/node": "^24.19.4",
+    "@types/node": "^26.6.11",
     "@types/swagger-ui-express": "^4.1.8",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.9",
