@@ -4,7 +4,7 @@ A production-oriented REST API starter built with Node.js 24, Express 5 and MySQ
 
 [![CI](https://github.com/Juliest88/mysql-node-express/actions/workflows/ci.yaml/badge.svg)](https://github.com/Juliest88/mysql-node-express/actions/workflows/ci.yaml)
 [![Release](https://img.shields.io/github/v/release/Juliest88/mysql-node-express?display_name=tag)](https://github.com/Juliest88/mysql-node-express/releases)
-[![Source coverage at v2.0.0](https://img.shields.io/badge/src%20coverage%20v2.0.0-100%25-brightgreen)](https://github.com/Juliest88/mysql-node-express/actions/runs/48507773227)
+[![Source coverage at v2.0.0](https://img.shields.io/badge/src%20coverage%20v2.0.0-100%25-brightgreen)](docs/verification.md)
 ![Node.js](https://img.shields.io/badge/Node.js-24%20LTS-339933?logo=nodedotjs&logoColor=white)
 ![Express](https://img.shields.io/badge/Express-5-000000?logo=express)
 ![MySQL](https://img.shields.io/badge/MySQL-8.4-4479A1?logo=mysql&logoColor=white)
@@ -317,20 +317,25 @@ npx eslint src scripts test integration \
 
 These stricter limits are an additional diagnostic, not the current default lint policy.
 
-The previously documented release run for [`v2.0.0`](https://github.com/Juliest88/mysql-node-express/actions/runs/48507773227), on commit `f0daa668feb56c097979dab7d9290050d6c792b3`, passed:
+The local verification on December 10, 2026, after the coverage tooling refactor, recorded:
 
-| Metric                  | Result                               |
-| ----------------------- | ------------------------------------ |
-| Unit and API tests      | 116/116 passed                       |
-| MySQL integration tests | 1/1 passed                           |
-| Total automated tests   | 117/117 passed                       |
-| Line coverage           | 100%                                 |
-| Branch coverage         | 100%                                 |
-| Function coverage       | 100%                                 |
-| Coverage scope          | Application source under `src/` only |
-| 100% coverage gate      | Passed                               |
+| Metric                    | Result                               |
+| ------------------------- | ------------------------------------ |
+| Unit and API tests        | 127/127 passed                       |
+| MySQL integration tests   | 1/1 passed                           |
+| Total automated tests     | 128/128 passed                       |
+| Coverage regression tests | 11/11 passed (included in unit/API)  |
+| Failed or skipped tests   | 0                                    |
+| Line coverage             | 100%                                 |
+| Branch coverage           | 100%                                 |
+| Function coverage         | 100%                                 |
+| Coverage scope            | Application source under `src/` only |
+| 100% coverage gate        | Passed                               |
+| ESLint errors / warnings  | 0 / 0                                |
+| Root npm audit            | 0 reported vulnerabilities           |
+| Static type checking      | Passed                               |
 
-Coverage does not include scripts, test files or integration tests. The documented release run also reported passing validation, audits, migrations and the container build. These are historical results for the specified commit, not a new verification of this maintenance revision.
+Coverage does not include scripts, test files or integration tests. The local run also passed formatting, syntax checks, architecture validation, OpenAPI project checks and report generation. See [verification details](docs/verification.md) for the scope and limitations of the evidence.
 
 ## Security
 
@@ -393,7 +398,7 @@ make image
 
 The two-stage Dockerfile installs production dependencies and runs Node as a non-root user. The application validates production database TLS settings. Mount trusted CA files read-only, inject secrets at runtime, and run migrations separately before starting the API.
 
-GitHub Actions installs both locked dependency trees, runs validation and coverage, exports coverage artifacts, initializes MySQL for integration testing, audits production dependencies, exports an SBOM and builds the image. Dependabot checks root and tools npm dependencies and GitHub Actions weekly. The quality run also produces the LCOV and HTML artifacts, avoiding a separate coverage test run. Optional deep quality checks are available locally and are not all enforced by the current CI.
+GitHub Actions installs both locked dependency trees, runs validation and coverage, exports coverage artifacts, initializes MySQL for integration testing, audits production dependencies, exports an SBOM and builds the image. Dependabot checks root and tools npm dependencies and GitHub Actions weekly. Node type declarations are kept on major version 24, and the tooling TypeScript compiler is kept below version 7 until compatibility is verified. The quality run also produces the LCOV and HTML artifacts, avoiding a separate coverage test run. Optional deep quality checks are available locally and are not all enforced by the current CI.
 
 ## License
 
