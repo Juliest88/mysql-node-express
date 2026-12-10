@@ -28,7 +28,6 @@ jobs:
 
       - run: make validate
       - run: make quality
-      - run: make coverage-report
 
       - uses: actions/upload-artifact@v7
         with:
