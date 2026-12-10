@@ -3,7 +3,9 @@
 A production-oriented REST API starter built with Node.js 24, Express 5 and MySQL 8.4. It demonstrates pragmatic layered architecture, explicit dependency injection, secure authentication, database migrations, automated testing and observability — without an ORM or a dependency injection framework.
 
 [![CI](https://github.com/Juliest88/mysql-node-express/actions/workflows/ci.yaml/badge.svg)](https://github.com/Juliest88/mysql-node-express/actions/workflows/ci.yaml)
-![Node.js](https://img.shields.io/badge/Node.js-24-339933?logo=nodedotjs&logoColor=white)
+[![Release](https://img.shields.io/github/v/release/Juliest88/mysql-node-express?display_name=tag)](https://github.com/Juliest88/mysql-node-express/releases)
+[![Source coverage at v2.0.0](https://img.shields.io/badge/src%20coverage%20v2.0.0-100%25-brightgreen)](https://github.com/Juliest88/mysql-node-express/actions/runs/48507773227)
+![Node.js](https://img.shields.io/badge/Node.js-24%20LTS-339933?logo=nodedotjs&logoColor=white)
 ![Express](https://img.shields.io/badge/Express-5-000000?logo=express)
 ![MySQL](https://img.shields.io/badge/MySQL-8.4-4479A1?logo=mysql&logoColor=white)
 ![License](https://img.shields.io/badge/license-ISC-blue)
@@ -313,7 +315,22 @@ npx eslint src scripts test integration \
   --max-warnings 0
 ```
 
-These stricter limits are an additional diagnostic, not the current default lint policy. The latest complete supplied coverage run recorded 100% lines, 99.50% branches and 100% functions (109 passing unit/API tests); the configured 100% gate was not met in that run. Re-run after changes. No claim of current full coverage or a passing CI run is made without fresh results.
+These stricter limits are an additional diagnostic, not the current default lint policy.
+
+The latest verified release run for [`v2.0.0`](https://github.com/Juliest88/mysql-node-express/actions/runs/48507773227), on commit `f0daa668feb56c097979dab7d9290050d6c792b3`, passed:
+
+| Metric                    | Result                                      |
+| ------------------------- | ------------------------------------------- |
+| Unit and API tests        | 116/116 passed                              |
+| MySQL integration tests   | 1/1 passed                                  |
+| Total automated tests    | 117/117 passed                              |
+| Line coverage             | 100%                                        |
+| Branch coverage           | 100%                                        |
+| Function coverage         | 100%                                        |
+| Coverage scope            | Application source under `src/` only        |
+| 100% coverage gate        | Passed                                      |
+
+Coverage does not include scripts, test files or integration tests. The release CI run also passed validation, audits, migrations and the container build.
 
 ## Security
 
@@ -380,4 +397,4 @@ GitHub Actions installs both locked dependency trees, runs validation and covera
 
 ## License
 
-ISC, as declared in [package.json](package.json).
+ISC. See the [LICENSE](LICENSE) file and the declaration in [package.json](package.json).
