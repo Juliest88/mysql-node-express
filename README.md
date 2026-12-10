@@ -341,6 +341,14 @@ Coverage does not include scripts, test files or integration tests. The local ru
 
 The application uses Helmet, configurable CORS, request body limits, rate limits, parameterized SQL, bcrypt, JWT algorithm restrictions, role-based authorization, safe DTOs and centralized error handling. Login compares against a runtime-generated dummy hash when the account is absent. Public registration cannot assign an administrative role.
 
+### Distributed rate limiting
+
+Local setup starts Redis alongside MySQL. Set `REDIS_URL=redis://127.0.0.1:6379` for local development; an empty URL keeps the existing single-process memory store. Production Redis URLs must use `rediss://` with a trusted TLS endpoint. Configure Redis authentication and restrict network access separately. All replicas of this API must use the same Redis database; dedicate it to one deployment so rate-limit keys do not collide with other deployments.
+
+Global, login and registration counters have separate key prefixes. If configured Redis is unavailable, startup/readiness fails and rate-limited requests fail closed rather than silently using independent local counters. Redis is used only for rate limiting in this phase, not as a user-data cache or session store.
+
+Run `make redis-up`, `make redis-status` or `make redis-down` to manage the local service. `make integration` includes a real Redis shared-counter test; start both databases first. The existing v2.0.0 verification figures are historical and must be remeasured for this development branch.
+
 Never commit `.env`, certificates or generated monitoring credentials. Production should use restricted database grants, HTTPS at a trusted ingress, secret management, an appropriate shared rate-limit store and explicitly configured proxy trust. Metrics and readiness sit outside the general API rate limiter and should be network-restricted.
 
 ```bash
