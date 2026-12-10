@@ -319,16 +319,16 @@ These stricter limits are an additional diagnostic, not the current default lint
 
 The latest verified release run for [`v2.0.0`](https://github.com/Juliest88/mysql-node-express/actions/runs/48507773227), on commit `f0daa668feb56c097979dab7d9290050d6c792b3`, passed:
 
-| Metric                    | Result                                      |
-| ------------------------- | ------------------------------------------- |
-| Unit and API tests        | 116/116 passed                              |
-| MySQL integration tests   | 1/1 passed                                  |
-| Total automated tests    | 117/117 passed                              |
-| Line coverage             | 100%                                        |
-| Branch coverage           | 100%                                        |
-| Function coverage         | 100%                                        |
-| Coverage scope            | Application source under `src/` only        |
-| 100% coverage gate        | Passed                                      |
+| Metric                  | Result                               |
+| ----------------------- | ------------------------------------ |
+| Unit and API tests      | 116/116 passed                       |
+| MySQL integration tests | 1/1 passed                           |
+| Total automated tests   | 117/117 passed                       |
+| Line coverage           | 100%                                 |
+| Branch coverage         | 100%                                 |
+| Function coverage       | 100%                                 |
+| Coverage scope          | Application source under `src/` only |
+| 100% coverage gate      | Passed                               |
 
 Coverage does not include scripts, test files or integration tests. The release CI run also passed validation, audits, migrations and the container build.
 
