@@ -6,4 +6,4 @@
 - Persistence: repository owns SQL, database adapter owns pool and transactions. SQL names remain snake_case to preserve API compatibility.
 - Operational tools: migration runner, metrics, benchmark and optional tools are independent from request handling.
 - API versioning: `/api/v1` remains stable; security-driven authorization changes are documented in README. Mark retired operations with `deprecated: true`, an `x-replacement` policy, a removal plan and client communication. No current operation is arbitrarily marked deprecated.
-- Architecture scanner checks literal relative ESM imports and cycles. Full graph tooling is available separately; it is not a general JavaScript parser.
+- Architecture scanner uses the TypeScript compiler API to inspect JavaScript imports, exports and literal import/require calls. It enforces layer policies, forbidden packages and cycles. Dependency Cruiser provides a separate exploratory graph and complementary checks; it does not replace the project-specific gate.

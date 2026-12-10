@@ -1,17 +1,33 @@
 # Verification record
 
-Inputs: the uploaded `mysql-node-express-julie-refactor.zip` (archive commit e11d5f61585e4b61550c99840b27f82b0e9b049a) and the earlier production upgrade archive. The user's substantive Makefile change (migrate before development startup) is retained. The root package-lock and migration 001 are identical to the latest uploaded branch archive.
+## Published JavaScript v2.0.0 baseline
 
-Executed in Node 22.16.0:
+Source archive: `mysql-node-express-main(2).zip`, commit `796c138b7b6befb93703981f2d493047cf3af1b3`.
 
-- 21 dependency-free tests: all passed, including DTO, authorization, migration, config, observability, local API checks and architecture rules.
-- `node scripts/check.js`: passed.
-- `node scripts/architecture.js`: passed (20 modules).
-- `node scripts/api-lint.js`: passed.
-- Parsed JSON/YAML files: passed (syntax only).
-- Coverage HTML generation with synthetic LCOV: passed.
-- Local monitoring credential/setup script with disposable environment: passed; existing database password preserved and repeat invocation stable.
-- Makefile dry runs: passed for selected new targets.
-- Baseline SQL and root lockfile byte comparison: passed.
+The previously reported release verification on December 10, 2026 recorded 116 unit/API tests, one MySQL integration test and 100% recorded application line, branch and function coverage. These are baseline results, not a new full-suite measurement of this revision.
 
-Not run: `npm ci`, npm audit, full Node 24 suite, ESLint, Prettier, real HTTP/MySQL integration tests, optional npm tools, browser Swagger/Scalar, Docker image build, Prometheus/Grafana containers, GitHub Actions, active security scanning and real performance measurements. npm Registry DNS resolution failed and Docker is unavailable here. Run the documented checks locally. The optional tooling package intentionally has no lockfile until explicitly installed; the root lockfile is preserved.
+## JavaScript tooling maintenance revision
+
+- The application source, OpenAPI contract, SQL migrations and dependency lockfiles are unchanged.
+- A locked tools installation replaces dependency resolution in the normal setup workflow.
+- The native coverage gate and HTML report share thresholds. The gate also rejects source files absent from the LCOV trace.
+- CI reuses the quality run for coverage artifacts instead of running a separate coverage suite.
+- Five regression tests cover the report policy, source inventory, native failure propagation and full-suite restrictions.
+- API compatibility defaults to the published `v2.0.0` baseline. Dependabot also covers the tools package.
+
+Local verification in Node.js 22.16.0: 61 dependency-free tests passed; syntax and local OpenAPI checks passed. A real native test-runner fixture passed with complete coverage and failed as expected when an unloaded source module was introduced. The production runtime remains Node.js 24 LTS.
+
+Not verified here: dependency installation, full Node.js 24 suite, ESLint, Prettier, dependency audits, optional tool execution, real MySQL integration, Docker and GitHub Actions. The npm registry is unreachable (DNS error) and Docker is unavailable. The existing dependency lockfiles were deliberately preserved. Node type declarations still target version 26; align both manifests and regenerate their lockfiles on a network-enabled machine before full validation:
+
+```bash
+npm install --save-dev @types/node@24
+npm install --prefix tools --save-exact @types/node@24
+make fix
+make validate
+make quality
+make db-up db-key migrate
+make integration
+make types
+```
+
+Review dependency changes and run the full checks before merging or releasing. The published v2.0.0 tag is not changed by this maintenance revision.

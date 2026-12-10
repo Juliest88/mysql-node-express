@@ -1,6 +1,6 @@
 # Optional tooling (free local CLI / community editions)
 
-Run `make tools-install` to resolve and save exact versions in the isolated tools package and create its own lockfile. Review `npm audit --prefix tools` and commit that lockfile if you adopt the tools. Normal API installation does not need these packages. No automatic latest downloads in CI.
+Run `make tools-install` to install the exact dependencies recorded in `tools/package-lock.json` via `npm ci --prefix tools`. The architecture gate requires the compiler in this package; other analysis commands are optional. Review `npm audit --prefix tools` separately. Dependency updates are intentional changes to the manifest and lockfile, not part of routine installation.
 
 - `make dead-code`: Knip (static analysis; review false positives).
 - `make duplicates`: jscpd duplicate detection.
@@ -8,8 +8,8 @@ Run `make tools-install` to resolve and save exact versions in the isolated tool
 - `make api-lint-full`: Redocly full spec validation.
 - `make api-html`: Redocly static API docs, generated under coverage/.
 - `make deprecated-static`: ESLint Node deprecated API rules.
-- `make types`: optional TypeScript checkJs diagnostics, advisory until types are annotated.
-- `make api-breaking BASE_REF=origin/develop`: oasdiff (install separately; baseline must contain the OpenAPI JSON file).
+- `make types`: optional TypeScript checkJs diagnostics (no JavaScript compilation).
+- `make api-breaking BASE_REF=v2.0.0`: oasdiff (install separately; baseline must contain the OpenAPI JSON file).
 - `make security`: npm audit + Semgrep + Gitleaks + Trivy filesystem (install local CLIs first).
 - `make image-scan`: Trivy image scan after building the image.
 - `make sbom`: npm built-in CycloneDX report.

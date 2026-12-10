@@ -33,11 +33,11 @@ git clone https://github.com/Juliest88/mysql-node-express.git
 cd mysql-node-express
 nvm use
 make setup
-npm ci --prefix tools
+make tools-install
 make dev
 ```
 
-`make setup` installs root dependencies, creates missing local secrets, starts MySQL, copies its public RSA key and applies migrations. The separate tools installation uses the committed lockfile and is required for the TypeScript-based architecture checker. It also supplies the optional Scalar bundle.
+`make setup` installs root dependencies, creates missing local secrets, starts MySQL, copies its public RSA key and applies migrations. `make tools-install` installs the separate tools from their committed lockfile and is required for the TypeScript-based architecture checker. It also supplies the optional Scalar bundle.
 
 Existing credentials and database volumes are preserved. An existing empty required secret causes setup to fail rather than silently rotating credentials. Do not remove `.env` or run `docker compose down -v` if you need the existing data.
 
@@ -273,28 +273,28 @@ make quality
 make coverage-report
 ```
 
-Open `coverage/index.html` for the HTML report and `coverage/lcov.info` for editor integration. Use disposable local database data for integration tests.
+`make quality` enforces the source coverage thresholds and also generates the reports. `make coverage-report` generates reports without enforcing the gate. Open `coverage/index.html` for the HTML report and `coverage/lcov.info` for editor integration. Use disposable local database data for integration tests.
 
-| Command                                     | Purpose                                                                                   |
-| ------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `make test`                                 | Unit and API tests                                                                        |
-| `make quality`                              | Source coverage gate: 100% lines, branches and functions                                  |
-| `make coverage-integration`                 | Include real database execution                                                           |
-| `make architecture`                         | TypeScript AST-based source dependency checks and cycles                                  |
-| `make api-lint`                             | Local OpenAPI project policies and references                                             |
-| `make deprecated`                           | Fail tests on emitted Node deprecation warnings                                           |
-| `make dead-code`                            | Knip unused-code analysis                                                                 |
-| `make duplicates`                           | jscpd analysis of `src/`                                                                  |
-| `make architecture-deep`                    | Dependency Cruiser source dependency graph                                                |
-| `make deprecated-static`                    | Static deprecated Node API checks                                                         |
-| `make types`                                | TypeScript checkJs (no compilation)                                                       |
-| `make api-lint-full`                        | Redocly OpenAPI validation                                                                |
-| `make api-html`                             | Static API documentation                                                                  |
-| `make api-breaking BASE_REF=origin/develop` | API compatibility comparison using locally installed oasdiff; choose an existing baseline |
-| `make audit`                                | Root npm dependency audit                                                                 |
-| `make outdated`                             | Dependency version status                                                                 |
+| Command                             | Purpose                                                                                   |
+| ----------------------------------- | ----------------------------------------------------------------------------------------- |
+| `make test`                         | Unit and API tests                                                                        |
+| `make quality`                      | Source coverage gate: 100% lines, branches and functions                                  |
+| `make coverage-integration`         | Include real database execution                                                           |
+| `make architecture`                 | TypeScript AST-based source dependency checks and cycles                                  |
+| `make api-lint`                     | Local OpenAPI project policies and references                                             |
+| `make deprecated`                   | Fail tests on emitted Node deprecation warnings                                           |
+| `make dead-code`                    | Knip unused-code analysis                                                                 |
+| `make duplicates`                   | jscpd analysis of source, scripts and tests                                               |
+| `make architecture-deep`            | Dependency Cruiser source dependency graph                                                |
+| `make deprecated-static`            | Static deprecated Node API checks                                                         |
+| `make types`                        | TypeScript checkJs (no compilation)                                                       |
+| `make api-lint-full`                | Redocly OpenAPI validation                                                                |
+| `make api-html`                     | Static API documentation                                                                  |
+| `make api-breaking BASE_REF=v2.0.0` | API compatibility comparison using locally installed oasdiff; choose an existing baseline |
+| `make audit`                        | Root npm dependency audit                                                                 |
+| `make outdated`                     | Dependency version status                                                                 |
 
-For reproducible installs, prefer `npm ci --prefix tools` over `make tools-install`, which currently resolves package versions again. The architecture checker depends on the locked TypeScript compiler in `tools/`. The local OpenAPI checker supplements, rather than replaces, Redocly schema validation. Native coverage may omit files never loaded.
+Both `make tools-install` and `make scalar` use the committed tools lockfile (`npm ci --prefix tools`). Dependency upgrades are separate, reviewed changes. The architecture checker depends on the locked TypeScript compiler in `tools/`. The local OpenAPI checker supplements, rather than replaces, Redocly schema validation. The quality gate rejects missing application source files as well as insufficient native coverage.
 
 ### Expanded duplication and maintainability checks
 
@@ -302,7 +302,7 @@ For reproducible installs, prefer `npm ci --prefix tools` over `make tools-insta
 tools/node_modules/.bin/jscpd src scripts test integration
 ```
 
-The reported December 2026 run found **0 clones across 44 files and 7,571 analyzed lines** under the configured thresholds (8 lines, 70 tokens). OpenAPI JSON, lockfiles, generated coverage and dependency directories are excluded by the current configuration. The default `make duplicates` target still scans only `src/`.
+The reported December 2026 run found **0 clones across 44 files and 7,571 analyzed lines** under the configured thresholds (8 lines, 70 tokens). OpenAPI JSON, lockfiles, generated coverage and dependency directories are excluded by the current configuration. The `make duplicates` target now scans these four directories. The quoted results are historical, not a measurement of the current working tree.
 
 To check cyclomatic complexity, nesting, function length and parameter count across project code:
 
@@ -317,7 +317,7 @@ npx eslint src scripts test integration \
 
 These stricter limits are an additional diagnostic, not the current default lint policy.
 
-The latest verified release run for [`v2.0.0`](https://github.com/Juliest88/mysql-node-express/actions/runs/48507773227), on commit `f0daa668feb56c097979dab7d9290050d6c792b3`, passed:
+The previously documented release run for [`v2.0.0`](https://github.com/Juliest88/mysql-node-express/actions/runs/48507773227), on commit `f0daa668feb56c097979dab7d9290050d6c792b3`, passed:
 
 | Metric                  | Result                               |
 | ----------------------- | ------------------------------------ |
@@ -330,7 +330,7 @@ The latest verified release run for [`v2.0.0`](https://github.com/Juliest88/mysq
 | Coverage scope          | Application source under `src/` only |
 | 100% coverage gate      | Passed                               |
 
-Coverage does not include scripts, test files or integration tests. The release CI run also passed validation, audits, migrations and the container build.
+Coverage does not include scripts, test files or integration tests. The documented release run also reported passing validation, audits, migrations and the container build. These are historical results for the specified commit, not a new verification of this maintenance revision.
 
 ## Security
 
@@ -393,7 +393,7 @@ make image
 
 The two-stage Dockerfile installs production dependencies and runs Node as a non-root user. The application validates production database TLS settings. Mount trusted CA files read-only, inject secrets at runtime, and run migrations separately before starting the API.
 
-GitHub Actions installs both locked dependency trees, runs validation and coverage, exports coverage artifacts, initializes MySQL for integration testing, audits production dependencies, exports an SBOM and builds the image. Dependabot currently checks root npm dependencies and GitHub Actions weekly. The checked-in workflow uses Actions v4; proposed upgrades should be verified before merging. Optional deep quality checks are available locally and are not all enforced by the current CI.
+GitHub Actions installs both locked dependency trees, runs validation and coverage, exports coverage artifacts, initializes MySQL for integration testing, audits production dependencies, exports an SBOM and builds the image. Dependabot checks root and tools npm dependencies and GitHub Actions weekly. The quality run also produces the LCOV and HTML artifacts, avoiding a separate coverage test run. Optional deep quality checks are available locally and are not all enforced by the current CI.
 
 ## License
 

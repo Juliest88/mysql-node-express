@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { QUALITY_THRESHOLDS } from './coverage-policy.js';
 
 const PROJECT_ROOT = fileURLToPath(new URL('../', import.meta.url));
 
@@ -24,12 +25,6 @@ const METRICS = Object.freeze([
     found: 'FNF',
   }),
 ]);
-
-const DEFAULT_THRESHOLDS = Object.freeze({
-  lines: 75,
-  branches: 75,
-  functions: 75,
-});
 
 const SUMMARY_FIELDS = new Set(METRICS.flatMap(({ hit, found }) => [hit, found]));
 
@@ -326,7 +321,7 @@ function ensureUniqueFiles(rows) {
 
 export function analyzeCoverage(
   records,
-  { projectRoot = PROJECT_ROOT, thresholds = DEFAULT_THRESHOLDS } = {},
+  { projectRoot = PROJECT_ROOT, thresholds = QUALITY_THRESHOLDS } = {},
 ) {
   validateThresholds(thresholds);
 

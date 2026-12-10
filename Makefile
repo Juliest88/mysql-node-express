@@ -18,7 +18,7 @@ help:
 	@echo "make db-down    - Stop MySQL"
 	@echo "make db-logs    - Database logs"
 	@echo "make db-status  - Database status"
-	@echo "make coverage-report - Export LCOV"
+	@echo "make coverage-report - Export LCOV and HTML"
 	@echo "make integration - Run MySQL tests"
 	@echo "make migrate - Apply schema migrations"
 	@echo "make benchmark - Local HTTP benchmark"
@@ -26,7 +26,7 @@ help:
 	@echo "make image - Build production image"
 	@echo "make quality - Enforce coverage thresholds"
 	@echo "make architecture / api-lint / deprecated - Built-in quality checks"
-	@echo "make tools-install - Optional isolated tools (see tools/README.md)"
+	@echo "make tools-install - Install locked analysis tools (see tools/README.md)"
 	@echo "make security / sbom / image-scan - Security checks"
 	@echo "make monitoring / monitoring-down - Optional local dashboards"
 	@echo "make scalar - Optional modern API reference"
@@ -139,14 +139,13 @@ deprecated:
 	npm run test:deprecated
 
 tools-install:
-	npm install --prefix tools --save-exact knip jscpd dependency-cruiser @redocly/cli eslint eslint-plugin-n typescript @types/node @types/express @types/jsonwebtoken @types/cors @types/swagger-ui-express
-	npm audit --prefix tools
+	npm ci --prefix tools
 
 dead-code:
 	tools/node_modules/.bin/knip --config tools/knip.json
 
 duplicates:
-	tools/node_modules/.bin/jscpd src
+	tools/node_modules/.bin/jscpd src scripts test integration
 
 architecture-deep:
 	tools/node_modules/.bin/depcruise --config tools/depcruise.cjs src
@@ -165,7 +164,7 @@ types:
 	tools/node_modules/.bin/tsc --project jsconfig.json
 
 api-breaking:
-	BASE_REF="$(or $(BASE_REF),origin/develop)" sh scripts/api-breaking.sh
+	BASE_REF="$(or $(BASE_REF),v2.0.0)" sh scripts/api-breaking.sh
 
 security:
 	npm audit
@@ -199,7 +198,5 @@ doctor:
 	docker info --format '{{.ServerVersion}}'
 
 .PHONY: scalar
-scalar:
-	npm install --prefix tools --save-exact @scalar/api-reference
-	npm audit --prefix tools
+scalar: tools-install
 	@echo "Restart API, then visit http://localhost:3331/reference"

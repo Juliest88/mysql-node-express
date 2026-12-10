@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-base=${BASE_REF:-origin/develop}
+base=${BASE_REF:-v2.0.0}
 command -v oasdiff >/dev/null || { echo 'Install oasdiff first.' >&2; exit 1; }
 tempdir=$(mktemp -d)
 trap 'rm -rf "$tempdir"' EXIT HUP INT TERM

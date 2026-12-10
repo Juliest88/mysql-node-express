@@ -1,23 +1,23 @@
-import { mkdirSync, rmSync, statSync } from 'node:fs';
-
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolve, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
+import { parseLcov } from './coverage-html.js';
+import { QUALITY_THRESHOLDS } from './coverage-policy.js';
 
 const PROJECT_ROOT = fileURLToPath(new URL('../', import.meta.url));
 
-const DEFAULT_TEST_PATTERNS = Object.freeze(['test/*.test.js']);
+const DEFAULT_PROFILE = 'source';
+const DEFAULT_TEST_PATTERNS = Object.freeze(['test/**/*.test.js']);
 
 const COVERAGE_PROFILES = Object.freeze({
   source: Object.freeze(['src/**/*.js']),
-
   scripts: Object.freeze(['scripts/**/*.js']),
-
   all: Object.freeze(['src/**/*.js', 'scripts/**/*.js']),
 });
 
-const DEFAULT_PROFILE = 'source';
+const EXCLUDED_COVERAGE_PATTERNS = Object.freeze(['test/**', 'integration/**', 'node_modules/**']);
 
 /**
  * Resolve a coverage profile.
@@ -50,7 +50,13 @@ function validatePatterns(patterns) {
     }
   }
 
-  return [...new Set(patterns)];
+  // Only normalize the known full-suite glob; preserve other user paths verbatim.
+  return [...new Set(patterns.map(normalizePattern))];
+}
+
+function normalizePattern(pattern) {
+  const normalized = pattern.replace(/^(?:\.\/)+/, '');
+  return DEFAULT_TEST_PATTERNS.includes(normalized) ? normalized : pattern;
 }
 
 /**
@@ -84,19 +90,26 @@ function prepareReports(directory) {
   };
 }
 
+function buildQualityArguments(quality) {
+  return quality
+    ? Object.entries(QUALITY_THRESHOLDS).map(
+        ([metric, threshold]) => `--test-coverage-${metric}=${threshold}`,
+      )
+    : [];
+}
+
 /**
  * Build native Node.js test runner arguments.
  */
-function buildArguments(patterns, includes, lcovPath) {
+function buildArguments(patterns, includes, lcovPath, quality) {
   return [
     '--test',
     '--experimental-test-coverage',
 
     ...includes.map((pattern) => `--test-coverage-include=${pattern}`),
 
-    '--test-coverage-exclude=test/**',
-    '--test-coverage-exclude=integration/**',
-    '--test-coverage-exclude=node_modules/**',
+    ...buildQualityArguments(quality),
+    ...EXCLUDED_COVERAGE_PATTERNS.map((pattern) => `--test-coverage-exclude=${pattern}`),
 
     '--test-reporter=spec',
     '--test-reporter-destination=stdout',
@@ -142,10 +155,88 @@ function hasCoverageReport(path) {
 
     return stats.isFile() && stats.size > 0;
   } catch (error) {
-    if (error.code === 'ENOENT') return false;
+    if (error.code === 'ENOENT') {
+      return false;
+    }
 
     throw error;
   }
+}
+
+function readSourceDirectory(sourceRoot) {
+  try {
+    return readdirSync(sourceRoot, { recursive: true, withFileTypes: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      throw new Error(`Source directory not found: ${sourceRoot}`, { cause: error });
+    }
+
+    throw error;
+  }
+}
+
+function collectSourceFiles(projectRoot) {
+  const files = readSourceDirectory(resolve(projectRoot, 'src'))
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+    .map((entry) => resolve(entry.parentPath, entry.name));
+
+  if (files.length === 0) {
+    throw new Error('No application source files found');
+  }
+
+  return files;
+}
+
+function collectRecordedFiles(projectRoot, lcovPath) {
+  return new Set(
+    parseLcov(readFileSync(lcovPath, 'utf8')).map(({ file }) => resolve(projectRoot, file)),
+  );
+}
+
+/**
+ * Native coverage only records loaded modules. A full source gate must also
+ * reject a missing source file, even if recorded coverage is 100%.
+ */
+export function findMissingSourceFiles(projectRoot, lcovPath) {
+  const files = collectSourceFiles(projectRoot);
+  const recorded = collectRecordedFiles(projectRoot, lcovPath);
+  return files.filter((file) => !recorded.has(file)).sort();
+}
+
+/**
+ * Determine whether the run uses the complete default test suite.
+ */
+function isTargetedRun(targets) {
+  return (
+    targets.length !== DEFAULT_TEST_PATTERNS.length ||
+    targets.some((pattern, index) => pattern !== DEFAULT_TEST_PATTERNS[index])
+  );
+}
+
+/**
+ * Enforce the full source profile for quality gate runs.
+ */
+function validateQualityRun({ quality, profile, targeted }) {
+  if (quality && (profile !== DEFAULT_PROFILE || targeted)) {
+    throw new Error('Quality gate requires the complete application source test suite');
+  }
+}
+
+/**
+ * Evaluate the native runner result and coverage artifacts.
+ */
+function evaluateCoverage({ quality, projectRoot, lcovPath, exitCode }) {
+  const reportExists = hasCoverageReport(lcovPath);
+  const missingFiles =
+    quality && exitCode === 0 && reportExists ? findMissingSourceFiles(projectRoot, lcovPath) : [];
+  const success = exitCode === 0 && reportExists && missingFiles.length === 0;
+
+  return {
+    success,
+    exitCode: exitCode || (success ? 0 : 1),
+    missingFiles,
+    reportExists,
+  };
 }
 
 /**
@@ -156,35 +247,37 @@ export function runCoverage({
   profile = DEFAULT_PROFILE,
   projectRoot = PROJECT_ROOT,
   execute = spawnSync,
+  quality = false,
 } = {}) {
   const started = performance.now();
 
   const targets = validatePatterns(patterns);
   const includes = resolveProfile(profile);
 
-  const targeted =
-    targets.length !== DEFAULT_TEST_PATTERNS.length ||
-    targets.some((pattern, index) => pattern !== DEFAULT_TEST_PATTERNS[index]);
+  const targeted = isTargetedRun(targets);
+  validateQualityRun({ quality, profile, targeted });
 
   const directory = resolveReportDirectory(projectRoot, profile, targeted);
 
   const reports = prepareReports(directory);
 
-  const args = buildArguments(targets, includes, reports.lcovPath);
+  const args = buildArguments(targets, includes, reports.lcovPath, quality);
 
   const exitCode = executeTests(args, projectRoot, execute);
 
-  const reportExists = hasCoverageReport(reports.lcovPath);
+  const result = evaluateCoverage({
+    quality,
+    projectRoot,
+    lcovPath: reports.lcovPath,
+    exitCode,
+  });
 
   return {
-    success: exitCode === 0 && reportExists,
-    exitCode: exitCode || (reportExists ? 0 : 1),
+    ...result,
     profile,
     targeted,
     patterns: targets,
-    reportExists,
-    lcovPath: reports.lcovPath,
-    htmlPath: reports.htmlPath,
+    ...reports,
     durationMs: Number((performance.now() - started).toFixed(2)),
   };
 }
@@ -206,9 +299,29 @@ function printReport(report) {
     console.error('LCOV report was not generated.');
   }
 
+  for (const file of report.missingFiles) {
+    console.error(`Source file missing from coverage: ${file}`);
+  }
+
   if (!report.success) {
     console.error('Coverage run failed.');
   }
+}
+
+/**
+ * Parse CLI options before the positional separator.
+ */
+export function parseCliArgs(argv, env = process.env) {
+  const separator = argv.indexOf('--');
+  const options = separator === -1 ? argv : argv.slice(0, separator);
+  const positional = separator === -1 ? [] : argv.slice(separator + 1);
+  const patterns = [...options.filter((arg) => arg !== '--quality'), ...positional];
+
+  return {
+    patterns: patterns.length ? patterns : DEFAULT_TEST_PATTERNS,
+    profile: env.COVERAGE_PROFILE ?? DEFAULT_PROFILE,
+    quality: options.includes('--quality'),
+  };
 }
 
 /**
@@ -216,13 +329,7 @@ function printReport(report) {
  */
 function runCli() {
   try {
-    const patterns = process.argv.slice(2);
-
-    const report = runCoverage({
-      patterns: patterns.length ? patterns : DEFAULT_TEST_PATTERNS,
-
-      profile: process.env.COVERAGE_PROFILE ?? DEFAULT_PROFILE,
-    });
+    const report = runCoverage(parseCliArgs(process.argv.slice(2)));
 
     printReport(report);
 
