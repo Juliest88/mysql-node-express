@@ -88,11 +88,16 @@ export function createRefreshTokenRepository(
           return null;
         }
 
-        await query(
+        // Rotation keeps the original family deadline; recheck it at insertion time.
+        const inserted = (await query(
           `INSERT INTO refresh_tokens (token_hash, family_id, user_id, auth_version, expires_at)
-           SELECT ?, family_id, user_id, auth_version, expires_at FROM refresh_tokens WHERE token_hash = ?`,
+           SELECT ?, family_id, user_id, auth_version, expires_at
+           FROM refresh_tokens
+           WHERE token_hash = ? AND expires_at > UTC_TIMESTAMP(6)`,
           [replacementHash, hash],
-        );
+        )) as { affectedRows: number };
+        if (inserted.affectedRows !== 1) return null;
+
         await query('UPDATE refresh_tokens SET used = 1 WHERE token_hash = ?', [hash]);
         return { userId: row.user_id, authVersion: row.auth_version };
       });

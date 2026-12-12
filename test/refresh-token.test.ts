@@ -152,12 +152,14 @@ test('refresh repository binds digests, serializes rotation, and commits family 
     family: Buffer.alloc(16, 3),
   };
   let result: FakeRepoResult = {};
+  let affectedRows = 1;
   const events: Array<QueryEvent | string> = [];
   const query = (async (sql: string, args?: unknown[]): Promise<unknown> => {
     events.push({ sql, args });
     if (sql.startsWith('SELECT user_id FROM')) return result.owner ? [result.owner] : [];
     if (sql.startsWith('SELECT auth_version')) return result.user ? [result.user] : [];
     if (sql.startsWith('SELECT user_id, auth_version')) return result.row ? [result.row] : [];
+    if (sql.startsWith('INSERT INTO refresh_tokens')) return { affectedRows };
     return [];
   }) as unknown as QueryFn;
   const repository = createRefreshTokenRepository({
@@ -196,9 +198,22 @@ test('refresh repository binds digests, serializes rotation, and commits family 
 
   result.row = { user_id: 42, auth_version: 2, family_id: inputs.family, used: 0 };
   assert.deepEqual(await rotate(), { userId: 42, authVersion: 2 });
-  assert.deepEqual((events.at(-3) as QueryEvent).args, [inputs.replacement, inputs.hash]);
+  const insertion = events.at(-3) as QueryEvent;
+  assert.deepEqual(insertion.args, [inputs.replacement, inputs.hash]);
+  assert.match(insertion.sql, /SELECT \?, family_id, user_id, auth_version, expires_at/);
+  assert.match(insertion.sql, /WHERE token_hash = \? AND expires_at > UTC_TIMESTAMP\(6\)/);
   assert.match((events.at(-2) as QueryEvent).sql, /SET used = 1/);
   assert.equal(events.at(-1), 'commit');
+
+  affectedRows = 0;
+  const service = new RefreshTokenService({
+    repository,
+    tokens: { sign: () => assert.fail('An expired session must not receive an access token') },
+  });
+  await assert.rejects(service.refresh('fixture-token'), { code: 'INVALID_REFRESH_TOKEN' });
+  assert.match((events.at(-2) as QueryEvent).sql, /^INSERT INTO refresh_tokens/);
+  assert.equal(events.at(-1), 'commit');
+  affectedRows = 1;
 
   result.row.used = 1;
   assert.equal(await rotate(), null);
