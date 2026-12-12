@@ -134,6 +134,12 @@ test('OpenAPI user and session responses match the public user fields', () => {
   }
 });
 
+test('OpenAPI preflight still rejects an empty paths map', () => {
+  const document = cloneSpec();
+  document.paths = {};
+  assert.deepEqual(inspectApiPreflight(document), ['Missing API paths']);
+});
+
 test('OpenAPI preflight rejects external references without echoing the target', () => {
   const document = cloneSpec();
   document.components.schemas.Draft = { $ref: './schema.json' };

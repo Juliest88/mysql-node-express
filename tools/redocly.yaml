@@ -1,3 +1,4 @@
+telemetry: off
 extends:
   - minimal
 plugins:
@@ -72,4 +73,19 @@ rules:
       property: schema
     assertions:
       defined: true
+    severity: error
+  rule/path-parameter-required:
+    where:
+      - subject:
+          type: Parameter
+          property: in
+        assertions:
+          defined: true
+          const: path
+    subject:
+      type: Parameter
+      property: required
+    assertions:
+      defined: true
+      const: true
     severity: error
