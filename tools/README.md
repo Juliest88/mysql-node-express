@@ -7,7 +7,7 @@ Run `make tools-install` to install the exact dependencies recorded in `tools/pa
 - `make architecture-deep`: Dependency Cruiser import graph and layer rules.
 - `make architecture-parity`: run Dependency Cruiser on the application and compare both scanners on focused fixtures.
 - `make api-lint-full`: alias for `make api-lint`: local preflight, then Redocly.
-- `make api-lint-parity`: regression fixtures for the local preflight and Redocly rules. Preflight rejects external or malformed references before Redocly can read their targets. Redocly owns operation metadata, deprecation, and authentication response rules.
+- `make api-lint-parity`: regression fixtures for the local preflight and Redocly rules. Preflight rejects external or malformed references before Redocly can read their targets. Redocly owns operation metadata, deprecation, authentication responses, path parameters, and request bodies. The preflight still rejects empty paths and broken reference chains.
 - `make api-html`: Redocly static API docs, generated under coverage/.
 - `make deprecated-static`: ESLint Node deprecated API rules.
 - `make types`: TypeScript diagnostics (no emit); also run in CI.
