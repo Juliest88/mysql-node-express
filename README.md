@@ -408,6 +408,25 @@ Set `NODE_ENV=production` and provide the standard `DB_*` environment/config
 `SELECT, DELETE` on `refresh_tokens`; it needs neither JWT nor Redis secrets.
 Do not schedule this command on each API replica.
 
+For a Docker-based deployment, configure the scheduler to run the following
+command at 03:00 UTC daily (`0 3 * * *` in a UTC cron scheduler), with overlapping
+runs disabled. Set `API_IMAGE`
+to the locally available release image. Store the dedicated database credentials
+in an owner-only env file (mode `0600`) and set `DB_TLS_CA=/run/secrets/mysql-ca.pem`
+there. Mount the CA certificate read-only:
+
+```sh
+docker run --rm --pull never \
+  --env-file /etc/mysql-node-express/cleanup.env \
+  --env NODE_ENV=production \
+  --mount type=bind,src=/etc/mysql-node-express/mysql-ca.pem,dst=/run/secrets/mysql-ca.pem,readonly \
+  "$API_IMAGE" node dist/scripts/cleanup-refresh-tokens.js
+```
+
+Use a runner that can reach the primary database. Alert on a nonzero exit and
+on repeated `limitReached: true`. Do not include the API's JWT or Redis
+credentials in the job's environment.
+
 ### Distributed rate limiting
 
 Local setup starts Redis alongside MySQL. Set `REDIS_URL=redis://127.0.0.1:6379` for local development; an empty URL uses process-local counters in development and test. Production requires `REDIS_URL` using `rediss://` with a trusted TLS endpoint. Only a deliberately single-instance deployment may set `REDIS_RATE_LIMIT_MODE=memory` and leave `REDIS_URL` unset. Configure Redis authentication and restrict network access separately. All replicas of this API must use the same Redis database; dedicate it to one deployment so rate-limit keys do not collide with other deployments.

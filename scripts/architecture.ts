@@ -136,7 +136,7 @@ const LAYER_POLICIES: Rules = freezePolicies({
   infrastructure: ['config', 'utils'],
   docs: ['config'],
   config: ['constants'],
-  utils: ['constants'],
+  utils: ['constants', 'errors'],
 });
 
 // Explicit contracts that may cross a boundary in the type system, never at runtime.

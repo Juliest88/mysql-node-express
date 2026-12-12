@@ -61,3 +61,18 @@ test('missing or nonstandard stacks and error property access failures are safe'
   });
   assert.deepEqual(safeErrorDiagnostics(error), unavailable);
 });
+
+test('Redis rate limiter outages retain the diagnostic code without logging dependency details', () => {
+  const cause = { code: 'ECONNREFUSED', message: 'private connection details' };
+  const failure = {
+    name: 'HttpException',
+    code: 'REDIS_RATE_LIMIT_UNAVAILABLE',
+    message: 'private outage details',
+    cause,
+  };
+  assert.deepEqual(safeErrorDiagnostics(failure), {
+    name: 'HttpException',
+    code: 'REDIS_RATE_LIMIT_UNAVAILABLE',
+    diagnostic: 'Redis-backed rate limiter is unavailable',
+  });
+});
