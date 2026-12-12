@@ -11,7 +11,7 @@ import { createRateLimiter } from '../src/middleware/rate-limit.js';
 import { main, registerShutdownHandlers } from '../src/server.js';
 import { startTestServer } from './helpers/start-test-server.js';
 
-function fakeRedis() {
+function createFakeRedis() {
   return {
     connect: async () => {},
     ready: async () => 'PONG',
@@ -29,6 +29,7 @@ test('Redis adapter forwards operations, bounds retries and closes open clients'
     destroy: t.mock.fn(),
   });
   client.withCommandOptions = t.mock.fn(() => client);
+
   const error = t.mock.fn();
   let reconnect;
   const redis = createRedis({
@@ -42,51 +43,60 @@ test('Redis adapter forwards operations, bounds retries and closes open clients'
       return client;
     },
   });
+
   assert.deepEqual(client.withCommandOptions.mock.calls[0].arguments, [
     { timeout: 1_000, rejectInFlight: true },
   ]);
+
   await redis.connect();
   assert.equal(reconnect(5), 3_200);
   assert.equal(reconnect(10), 5_000);
   assert.equal(await redis.ready(), 'PONG');
   assert.equal(await redis.sendCommand(['PING']), 'OK');
   assert.deepEqual(client.sendCommand.mock.calls[0].arguments, [['PING']]);
+
   client.emit('error', new Error('private details'));
   assert.deepEqual(error.mock.calls[0].arguments, ['Redis connection error', { name: 'Error' }]);
+
   await redis.close();
   assert.equal(client.destroy.mock.callCount(), 0);
+
   client.isOpen = true;
   await redis.close();
   assert.equal(client.destroy.mock.callCount(), 1);
 });
 
 test('Redis rate limiter forwards commands with a separate key prefix', async () => {
-  const redis = fakeRedis();
+  const redis = createFakeRedis();
   const commands = [];
   const sendCommand = redis.sendCommand;
   redis.sendCommand = async (args) => {
     commands.push(args);
     return sendCommand(args);
   };
+
   const app = express();
   app.use(createRateLimiter({ limit: 2, skip: () => false, prefix: 'test:login:', redis }));
   app.get('/', (_req, res) => res.sendStatus(200));
+
   await request(app).get('/').expect(200);
   assert.ok(commands.some((args) => args.some((arg) => arg.startsWith('test:login:'))));
 });
 
 test('startup connects Redis, checks readiness and closes both dependencies on failure', async (t) => {
-  const redis = fakeRedis();
+  const redis = createFakeRedis();
   redis.connect = t.mock.fn(async () => {});
   redis.ready = t.mock.fn(async () => {
     throw new Error('Redis unavailable');
   });
   redis.close = t.mock.fn(async () => {});
   const database = { ready: async () => {}, close: t.mock.fn(async () => {}) };
+
   await assert.rejects(
     main({ config: { redisUrl: 'redis://localhost' }, database, redisFactory: () => redis }),
     /Redis unavailable/,
   );
+
   assert.equal(redis.connect.mock.callCount(), 1);
   assert.equal(redis.ready.mock.callCount(), 1);
   assert.equal(redis.close.mock.callCount(), 1);
@@ -112,8 +122,10 @@ test('shutdown closes Redis even if database cleanup fails', async (t) => {
     processRef,
   });
   t.after(cleanup);
+
   processRef.emit('SIGTERM');
   await finish();
+
   assert.equal(redis.close.mock.callCount(), 1);
   assert.equal(processRef.exitCode, 1);
 });
@@ -134,21 +146,25 @@ test('Redis failures return a sanitized 503 through the real app and recover', a
     redis,
     logger: { error() {} },
   });
+
   await request(app).get('/openapi.json').expect(200);
+
   available = false;
   await request(app).get('/openapi.json').expect(503, {
     type: 'error',
     status: 503,
     message: 'Service unavailable',
   });
+
   available = true;
   await request(app).get('/openapi.json').expect(200);
 });
 
 test('main uses injected Redis for readiness and registers it for shutdown', async (t) => {
-  const redis = fakeRedis();
+  const redis = createFakeRedis();
   redis.ready = t.mock.fn(async () => 'PONG');
   const { server, registered } = await startTestServer(t, { redis });
+
   assert.equal(registered.redis, redis);
   await request(server).get('/health').expect(200);
   assert.equal(redis.ready.mock.callCount(), 2);

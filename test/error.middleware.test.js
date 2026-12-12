@@ -14,31 +14,33 @@ function invoke(error) {
       this.body = body;
     },
   };
-  createErrorMiddleware({ error: (...args) => logs.push(args) })(
-    error,
-    { method: 'GET', requestId: 'fixture' },
-    response,
-    assert.fail,
-  );
+  const middleware = createErrorMiddleware({ error: (...args) => logs.push(args) });
+
+  middleware(error, { method: 'GET', requestId: 'fixture' }, response, assert.fail);
+
   return { response, logs };
 }
 
 test('errors with sent headers are forwarded unchanged', () => {
   const error = new Error('fixture');
-  createErrorMiddleware({})(error, {}, { headersSent: true }, (actual) =>
-    assert.equal(actual, error),
-  );
+
+  createErrorMiddleware({})(error, {}, { headersSent: true }, (actual) => {
+    assert.equal(actual, error);
+  });
 });
 
 test('error middleware normalizes statuses and never exposes server error details', () => {
-  for (const error of [
+  const serverErrors = [
     null,
     { status: 200 },
     { status: 600 },
     { status: 400.5 },
     { status: 500, message: 'private', details: ['private'] },
-  ]) {
+  ];
+
+  for (const error of serverErrors) {
     const { response, logs } = invoke(error);
+
     assert.equal(response.code, 500);
     assert.deepEqual(response.body, {
       type: 'error',
@@ -51,13 +53,16 @@ test('error middleware normalizes statuses and never exposes server error detail
 });
 
 test('client errors keep safe details and map parser errors', () => {
-  for (const [error, message] of [
+  const clientCases = [
     [{ statusCode: 413, type: 'entity.too.large' }, 'Request payload too large'],
     [{ status: 400, type: 'unknown', message: '' }, 'Request failed'],
     [{ status: 400, message: 42 }, 'Request failed'],
     [{ status: 400, message: 'Invalid field', details: ['field'] }, 'Invalid field'],
-  ]) {
+  ];
+
+  for (const [error, message] of clientCases) {
     const { response, logs } = invoke(error);
+
     assert.equal(response.body.message, message);
     assert.equal(response.code, error.status ?? error.statusCode);
     assert.equal(logs.length, 0);

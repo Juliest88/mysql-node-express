@@ -9,13 +9,16 @@ import {
   validate,
 } from '../src/middleware/validators/userValidator.middleware.js';
 
+const DEFAULT_PAGINATION = Object.freeze({ limit: 100, after: 0 });
+
 test('controller supplies default pagination when query validation did not supply fields', async () => {
   const controller = createUserController({
     list: async (options) => {
-      assert.deepEqual(options, { limit: 100, after: 0 });
+      assert.deepEqual(options, DEFAULT_PAGINATION);
       return [];
     },
   });
+
   await controller.list({}, { json: (rows) => assert.deepEqual(rows, []) });
 });
 
@@ -28,6 +31,7 @@ test('validation handles missing bodies and does not persist undefined fields', 
 
 test('validation reports alternative validation errors against the request body', async () => {
   const req = { body: { username: 'x' } };
+
   await oneOf([body('username').isEmail(), body('username').isLength({ min: 10 })]).run(req);
 
   validate(req, {}, (error) => {
@@ -37,8 +41,9 @@ test('validation reports alternative validation errors against the request body'
 });
 
 test('validation rejects non-object bodies before accepting field values', async () => {
-  for (const body of [null, 'invalid', [], {}]) {
-    const req = { body };
+  for (const rawBody of [null, 'invalid', [], {}]) {
+    const req = { body: rawBody };
+
     await createUserSchema[0].run(req);
     validate(req, {}, (error) => assert.equal(error.status, 400));
   }

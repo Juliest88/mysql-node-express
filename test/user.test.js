@@ -5,15 +5,17 @@ import { createAuth } from '../src/middleware/auth.middleware.js';
 import { createUserRepository } from '../src/repositories/user.repository.js';
 import { createUserService } from '../src/services/user.service.js';
 
-const passwords = {
+const PASSWORD_ADAPTER = {
   hash: async (plain) => `hash:${plain}`,
   compare: async (plain, hash) => hash === `hash:${plain}`,
 };
 
-const tokens = {
+const TOKEN_ADAPTER = {
   sign: (id) => `token:${id}`,
   verify: () => ({ user_id: '1' }),
 };
+
+const bearerHeader = (value) => ({ headers: { authorization: value } });
 
 function runMiddleware(middleware, req) {
   return new Promise((resolve, reject) => {
@@ -35,8 +37,8 @@ describe('UserService', () => {
         },
         findById: async (id) => ({ id, username: saved.username, role: 'SuperUser' }),
       },
-      passwords,
-      tokens,
+      passwords: PASSWORD_ADAPTER,
+      tokens: TOKEN_ADAPTER,
     });
 
     const created = await service.register({
@@ -60,8 +62,8 @@ describe('UserService', () => {
       repository: {
         findCredentials: async () => ({ id: 1, username: 'alice', password: 'hash:secret' }),
       },
-      passwords,
-      tokens,
+      passwords: PASSWORD_ADAPTER,
+      tokens: TOKEN_ADAPTER,
     });
 
     assert.deepEqual(await service.login({ email: 'a@b.com', password: 'secret' }), {
@@ -79,8 +81,8 @@ describe('UserService', () => {
   test('missing user login returns identical 401 error', async () => {
     const service = createUserService({
       repository: { findCredentials: async () => null },
-      passwords,
-      tokens,
+      passwords: PASSWORD_ADAPTER,
+      tokens: TOKEN_ADAPTER,
     });
 
     await assert.rejects(service.login({ email: 'missing@b.com', password: 'wrong' }), {
@@ -95,8 +97,8 @@ describe('UserService', () => {
         update: async () => false,
         delete: async () => false,
       },
-      passwords,
-      tokens,
+      passwords: PASSWORD_ADAPTER,
+      tokens: TOKEN_ADAPTER,
     });
 
     await assert.rejects(service.update(1, { username: 'new' }), {
@@ -153,12 +155,12 @@ describe('Auth Middleware', () => {
   test('non-admin cannot bypass role check even on own account', async () => {
     const auth = createAuth({
       repository: { findAuthUser: async () => ({ id: 1, role: 'SuperUser', auth_version: 1 }) },
-      tokens,
+      tokens: TOKEN_ADAPTER,
     });
 
     await assert.rejects(
       runMiddleware(auth('Admin'), {
-        headers: { authorization: 'Bearer token' },
+        ...bearerHeader('Bearer token'),
         params: { id: '1' },
       }),
       { status: 403, message: 'Forbidden' },
@@ -172,13 +174,10 @@ describe('Auth Middleware', () => {
           throw new Error('database down');
         },
       },
-      tokens,
+      tokens: TOKEN_ADAPTER,
     });
 
-    await assert.rejects(
-      runMiddleware(auth(), { headers: { authorization: 'Bearer token' } }),
-      /database down/,
-    );
+    await assert.rejects(runMiddleware(auth(), bearerHeader('Bearer token')), /database down/);
   });
 });
 
@@ -193,9 +192,10 @@ test('service rejects empty updates and hashes changed passwords', async () => {
       findById: async () => ({ id: 1, password: 'hash:new-password' }),
       findByUsername: async () => null,
     },
-    passwords,
-    tokens,
+    passwords: PASSWORD_ADAPTER,
+    tokens: TOKEN_ADAPTER,
   });
+
   await assert.rejects(service.update(1, { age: undefined }), { status: 400 });
   await assert.rejects(service.byUsername('missing'), { status: 404 });
   assert.deepEqual(
@@ -210,9 +210,10 @@ test('service rejects empty updates and hashes changed passwords', async () => {
 
 test('authentication rejects malformed headers, expired tokens and invalid identities', async () => {
   for (const authorization of ['Basic token', 'Bearer token extra']) {
-    const auth = createAuth({ repository: {}, tokens });
-    await assert.rejects(runMiddleware(auth(), { headers: { authorization } }), { status: 401 });
+    const auth = createAuth({ repository: {}, tokens: TOKEN_ADAPTER });
+    await assert.rejects(runMiddleware(auth(), bearerHeader(authorization)), { status: 401 });
   }
+
   const expired = createAuth({
     repository: {},
     tokens: {
@@ -221,22 +222,24 @@ test('authentication rejects malformed headers, expired tokens and invalid ident
       },
     },
   });
-  await assert.rejects(runMiddleware(expired(), { headers: { authorization: 'Bearer token' } }), {
+  await assert.rejects(runMiddleware(expired(), bearerHeader('Bearer token')), {
     status: 401,
     message: 'Token expired',
   });
+
   for (const payload of [null, {}, { sub: '0' }, { id: '1.5' }, { user_id: 'invalid' }]) {
     const auth = createAuth({ repository: {}, tokens: { verify: () => payload } });
-    await assert.rejects(runMiddleware(auth(), { headers: { authorization: 'Bearer token' } }), {
+    await assert.rejects(runMiddleware(auth(), bearerHeader('Bearer token')), {
       status: 401,
       message: 'Invalid token',
     });
   }
+
   const missing = createAuth({
     repository: { findAuthUser: async () => null },
     tokens: { verify: () => ({ id: 1 }) },
   });
-  await assert.rejects(runMiddleware(missing(), { headers: { authorization: 'Bearer token' } }), {
+  await assert.rejects(runMiddleware(missing(), bearerHeader('Bearer token')), {
     status: 401,
   });
 });
@@ -258,13 +261,12 @@ test('authentication accepts each supported identity claim and normalizes bearer
         },
       },
     });
-    const req = await runMiddleware(auth('Admin'), {
-      headers: { authorization: ' bearer fixture ' },
-    });
+    const req = await runMiddleware(auth('Admin'), bearerHeader(' bearer fixture '));
     assert.deepEqual(req.currentUser, user);
   }
+
   const auth = createAuth({ repository: {}, tokens: { verify: () => Promise.reject(null) } });
-  await assert.rejects(runMiddleware(auth(), { headers: { authorization: 'Bearer fixture' } }), {
+  await assert.rejects(runMiddleware(auth(), bearerHeader('Bearer fixture')), {
     status: 401,
     message: 'Invalid token',
   });

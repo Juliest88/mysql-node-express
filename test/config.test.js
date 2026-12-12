@@ -17,40 +17,31 @@ const METRICS_TOKEN = 'a'.repeat(64);
 const CERTIFICATE = 'fixture certificate';
 const DB_PASSWORD = 'test-db-password';
 
-function createConfig(overrides = {}, options = {}) {
-  return loadConfig({ ...BASE_ENV, ...overrides }, options);
-}
+const createConfig = (overrides = {}, options = {}) =>
+  loadConfig({ ...BASE_ENV, ...overrides }, options);
 
-function createCertificate(t) {
+const createCertificate = (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'mysql-config-'));
-
-  t.after(() => {
-    rmSync(directory, {
-      recursive: true,
-      force: true,
-    });
-  });
-
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
   const certificate = join(directory, 'ca.pem');
-
   writeFileSync(certificate, CERTIFICATE);
-
   return certificate;
-}
+};
 
-function createProductionConfig(overrides = {}) {
-  return createConfig(
+const createProductionConfig = (overrides = {}) =>
+  createConfig(
     {
       NODE_ENV: 'production',
       DB_PASSWORD,
       DB_TLS_CA: 'fixture-ca.pem',
       ...overrides,
     },
-    {
-      readFile: () => CERTIFICATE,
-    },
+    { readFile: () => CERTIFICATE },
   );
-}
+
+const throwingReadFile = () => {
+  throw new Error('File not found');
+};
 
 describe('Configuration defaults', () => {
   test('loads default application configuration', () => {
@@ -85,7 +76,6 @@ describe('Configuration defaults', () => {
     const { jwt, dbOperationTimeoutMs } = createConfig();
 
     assert.equal(dbOperationTimeoutMs, 5_000);
-
     assert.equal(jwt.secret, BASE_ENV.SECRET_JWT);
     assert.equal(jwt.algorithm, 'HS256');
     assert.equal(jwt.expiresIn, '24h');
@@ -121,11 +111,7 @@ describe('Environment validation', () => {
 
   test('supports development and test environments', () => {
     for (const environment of ['development', 'test']) {
-      const config = createConfig({
-        NODE_ENV: environment,
-      });
-
-      assert.equal(config.enableDocs, true);
+      assert.equal(createConfig({ NODE_ENV: environment }).enableDocs, true);
     }
   });
 
@@ -195,29 +181,19 @@ describe('JWT configuration', () => {
 
     for (const [algorithm, minBytes] of algorithms) {
       assert.throws(
-        () =>
-          createConfig({
-            JWT_ALGORITHM: algorithm,
-            SECRET_JWT: 'a'.repeat(minBytes - 1),
-          }),
+        () => createConfig({ JWT_ALGORITHM: algorithm, SECRET_JWT: 'a'.repeat(minBytes - 1) }),
         new RegExp(`${minBytes} bytes`),
       );
-
-      const { jwt } = createConfig({
-        JWT_ALGORITHM: algorithm,
-        SECRET_JWT: 'a'.repeat(minBytes),
-      });
-
-      assert.equal(jwt.algorithm, algorithm);
+      assert.equal(
+        createConfig({ JWT_ALGORITHM: algorithm, SECRET_JWT: 'a'.repeat(minBytes) }).jwt.algorithm,
+        algorithm,
+      );
     }
   });
 
   test('measures JWT secret length in bytes', () => {
     const secret = 'é'.repeat(16);
-
-    const { jwt } = createConfig({
-      SECRET_JWT: secret,
-    });
+    const { jwt } = createConfig({ SECRET_JWT: secret });
 
     assert.equal(jwt.secret, secret);
     assert.equal(Buffer.byteLength(jwt.secret), 32);
@@ -225,33 +201,18 @@ describe('JWT configuration', () => {
 
   test('preserves secret whitespace without modifying credentials', () => {
     const secret = ` ${BASE_ENV.SECRET_JWT} `;
-
-    const { jwt } = createConfig({
-      SECRET_JWT: secret,
-    });
-
-    assert.equal(jwt.secret, secret);
+    assert.equal(createConfig({ SECRET_JWT: secret }).jwt.secret, secret);
   });
 
   test('accepts supported JWT expiration units', () => {
     for (const expiresIn of ['30s', '15m', '24h', '7d']) {
-      const { jwt } = createConfig({
-        JWT_EXPIRES_IN: expiresIn,
-      });
-
-      assert.equal(jwt.expiresIn, expiresIn);
+      assert.equal(createConfig({ JWT_EXPIRES_IN: expiresIn }).jwt.expiresIn, expiresIn);
     }
   });
 
   test('rejects invalid or ambiguous JWT expiration', () => {
     for (const expiresIn of ['1000', '0h', '-1h', '1.5h', '10x', '999999999999999999999999d']) {
-      assert.throws(
-        () =>
-          createConfig({
-            JWT_EXPIRES_IN: expiresIn,
-          }),
-        /positive duration/,
-      );
+      assert.throws(() => createConfig({ JWT_EXPIRES_IN: expiresIn }), /positive duration/);
     }
   });
 });
@@ -259,70 +220,43 @@ describe('JWT configuration', () => {
 describe('Database credentials', () => {
   test('preserves the configured database password', () => {
     const password = ' test-password ';
-
-    const { db } = createConfig({
-      DB_PASSWORD: password,
-    });
-
-    assert.equal(db.password, password);
+    assert.equal(createConfig({ DB_PASSWORD: password }).db.password, password);
   });
 
   test('production requires a database password', () => {
     for (const password of [undefined, '', ' ']) {
       assert.throws(
-        () =>
-          createProductionConfig({
-            DB_PASSWORD: password,
-          }),
+        () => createProductionConfig({ DB_PASSWORD: password }),
         /Missing or empty.*DB_PASSWORD/,
       );
     }
   });
 
   test('accepts explicitly configured production credentials', () => {
-    const { db } = createProductionConfig();
-
-    assert.equal(db.password, DB_PASSWORD);
+    assert.equal(createProductionConfig().db.password, DB_PASSWORD);
   });
 });
 
 describe('Database transport security', () => {
   test('requires TLS CA in production', () => {
-    assert.throws(
-      () =>
-        createConfig({
-          NODE_ENV: 'production',
-          DB_PASSWORD,
-        }),
-      /DB_TLS_CA/,
-    );
+    assert.throws(() => createConfig({ NODE_ENV: 'production', DB_PASSWORD }), /DB_TLS_CA/);
   });
 
   test('loads TLS CA without disabling verification', (t) => {
     const certificate = createCertificate(t);
-
-    const config = createConfig({
-      NODE_ENV: 'production',
-      DB_PASSWORD,
-      DB_TLS_CA: certificate,
-    });
+    const config = createConfig({ NODE_ENV: 'production', DB_PASSWORD, DB_TLS_CA: certificate });
 
     assert.deepEqual(config.db.ssl, {
       ca: CERTIFICATE,
       rejectUnauthorized: true,
       verifyIdentity: true,
     });
-
     assert.equal(config.enableDocs, false);
   });
 
   test('prioritizes TLS over the legacy public key', (t) => {
     const certificate = createCertificate(t);
-
-    const { db } = createConfig({
-      DB_TLS_CA: certificate,
-      DB_SERVER_PUBLIC_KEY: certificate,
-    });
+    const { db } = createConfig({ DB_TLS_CA: certificate, DB_SERVER_PUBLIC_KEY: certificate });
 
     assert.ok(db.ssl);
     assert.equal(db.serverPublicKey, undefined);
@@ -330,55 +264,28 @@ describe('Database transport security', () => {
 
   test('loads the legacy server public key in development', (t) => {
     const certificate = createCertificate(t);
-
-    const { db } = createConfig({
-      DB_SERVER_PUBLIC_KEY: certificate,
-    });
+    const { db } = createConfig({ DB_SERVER_PUBLIC_KEY: certificate });
 
     assert.equal(db.serverPublicKey, CERTIFICATE);
     assert.equal(db.ssl, undefined);
   });
 
-  test('rejects unreadable certificate files', () => {
-    assert.throws(
-      () =>
-        createConfig(
-          { DB_TLS_CA: 'missing.pem' },
-          {
-            readFile: () => {
-              throw new Error('File not found');
-            },
-          },
-        ),
-      /Unable to read DB_TLS_CA/,
-    );
-  });
-
-  test('rejects unreadable server public keys', () => {
-    assert.throws(
-      () =>
-        createConfig(
-          { DB_SERVER_PUBLIC_KEY: 'missing.pem' },
-          {
-            readFile: () => {
-              throw new Error('File not found');
-            },
-          },
-        ),
-      /Unable to read DB_SERVER_PUBLIC_KEY/,
-    );
+  test('rejects unreadable certificate files and public keys', () => {
+    for (const [key, pattern] of [
+      ['DB_TLS_CA', /Unable to read DB_TLS_CA/],
+      ['DB_SERVER_PUBLIC_KEY', /Unable to read DB_SERVER_PUBLIC_KEY/],
+    ]) {
+      assert.throws(
+        () => createConfig({ [key]: 'missing.pem' }, { readFile: throwingReadFile }),
+        pattern,
+      );
+    }
   });
 
   test('rejects empty or invalid certificate contents', () => {
     for (const content of ['', ' ', null]) {
       assert.throws(
-        () =>
-          createConfig(
-            { DB_TLS_CA: 'fixture.pem' },
-            {
-              readFile: () => content,
-            },
-          ),
+        () => createConfig({ DB_TLS_CA: 'fixture.pem' }, { readFile: () => content }),
         /DB_TLS_CA must not be empty/,
       );
     }
@@ -388,33 +295,20 @@ describe('Database transport security', () => {
 describe('CORS configuration', () => {
   test('parses, trims and deduplicates origins', () => {
     const { corsOrigins } = createConfig({
-      CORS_ORIGINS: [
-        ' https://example.com ',
-        '',
-        'https://other.example.com',
-        'https://example.com',
-      ].join(','),
+      CORS_ORIGINS: ' https://example.com ,,https://other.example.com,https://example.com',
     });
 
     assert.deepEqual(corsOrigins, ['https://example.com', 'https://other.example.com']);
   });
 
   test('accepts HTTP origins with explicit ports', () => {
-    const { corsOrigins } = createConfig({
-      CORS_ORIGINS: 'http://localhost:3000',
-    });
-
-    assert.deepEqual(corsOrigins, ['http://localhost:3000']);
+    assert.deepEqual(createConfig({ CORS_ORIGINS: 'http://localhost:3000' }).corsOrigins, [
+      'http://localhost:3000',
+    ]);
   });
 
   test('rejects malformed origins', () => {
-    assert.throws(
-      () =>
-        createConfig({
-          CORS_ORIGINS: 'not-a-url',
-        }),
-      /invalid URL/,
-    );
+    assert.throws(() => createConfig({ CORS_ORIGINS: 'not-a-url' }), /invalid URL/);
   });
 
   test('rejects unsupported protocols and non-origin URLs', () => {
@@ -433,20 +327,12 @@ describe('CORS configuration', () => {
 describe('Metrics configuration', () => {
   test('disables metrics authentication without a token', () => {
     for (const token of [undefined, '']) {
-      const config = createConfig({
-        METRICS_TOKEN: token,
-      });
-
-      assert.equal(config.metricsToken, undefined);
+      assert.equal(createConfig({ METRICS_TOKEN: token }).metricsToken, undefined);
     }
   });
 
   test('accepts a valid metrics token', () => {
-    const config = createConfig({
-      METRICS_TOKEN,
-    });
-
-    assert.equal(config.metricsToken, METRICS_TOKEN);
+    assert.equal(createConfig({ METRICS_TOKEN }).metricsToken, METRICS_TOKEN);
   });
 
   test('rejects short or unsafe metrics tokens', () => {
@@ -462,9 +348,9 @@ test('Redis configuration is optional and requires a valid URL and production TL
     createConfig({ REDIS_URL: 'redis://localhost:6379' }).redisUrl,
     'redis://localhost:6379',
   );
-  assert.throws(() => createConfig({ REDIS_URL: 'invalid' }), /REDIS_URL/);
-  assert.throws(() => createConfig({ REDIS_URL: 'https://localhost' }), /REDIS_URL/);
-  assert.throws(() => createConfig({ REDIS_URL: 'redis:///0' }), /REDIS_URL/);
+  for (const url of ['invalid', 'https://localhost', 'redis:///0']) {
+    assert.throws(() => createConfig({ REDIS_URL: url }), /REDIS_URL/);
+  }
   assert.throws(() => createProductionConfig({ REDIS_URL: 'redis://localhost' }), /rediss/);
   assert.equal(
     createProductionConfig({ REDIS_URL: 'rediss://localhost' }).redisUrl,
