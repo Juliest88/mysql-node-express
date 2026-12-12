@@ -4,7 +4,10 @@
 !src/
 !src/**
 !scripts/
-!scripts/migrate.js
+!scripts/migrate.ts
+!scripts/copy-runtime-assets.ts
+!tsconfig.json
+!tsconfig.build.json
 .local/
 tools/
 monitoring/

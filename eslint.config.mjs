@@ -2,6 +2,7 @@ import js from '@eslint/js';
 import prettier from 'eslint-config-prettier';
 import simpleImportSort from 'eslint-plugin-simple-import-sort';
 import globals from 'globals';
+import tseslint from 'typescript-eslint';
 
 export default [
   {
@@ -17,8 +18,9 @@ export default [
     ],
   },
   js.configs.recommended,
+  ...tseslint.configs.recommended,
   {
-    files: ['**/*.{js,mjs,cjs}'],
+    files: ['**/*.{ts,js,mjs,cjs}'],
     languageOptions: {
       ecmaVersion: 'latest',
       globals: globals.node,
@@ -42,7 +44,7 @@ export default [
       ],
       eqeqeq: ['error', 'always'],
       curly: ['error', 'all'],
-      'no-duplicate-imports': 'error',
+      'no-duplicate-imports': ['error', { allowSeparateTypeImports: true }],
       'no-return-await': 'off',
       'object-shorthand': 'error',
       'prefer-template': 'error',
@@ -51,6 +53,22 @@ export default [
       complexity: ['warn', 15],
       'max-depth': ['warn', 4],
       'no-new-wrappers': 'error',
+    },
+  },
+  {
+    files: ['**/*.ts'],
+    rules: {
+      'no-unused-vars': 'off',
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        {
+          argsIgnorePattern: '^_',
+          varsIgnorePattern: '^_',
+          caughtErrorsIgnorePattern: '^_',
+          ignoreRestSiblings: true,
+        },
+      ],
+      '@typescript-eslint/consistent-type-imports': 'error',
     },
   },
   prettier,
