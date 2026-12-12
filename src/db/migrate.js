@@ -89,7 +89,11 @@ export async function migrate(connection, database, { migrationDirectory = direc
     }
     for (const item of migrations.slice(history.length)) {
       if (item.version === '001-users') await baseline(connection, item.sql);
-      else await connection.query(item.sql);
+      else if (
+        item.version !== '002-auth-version' ||
+        !(await columns(connection)).has('auth_version')
+      )
+        await connection.query(item.sql);
       await connection.execute('INSERT INTO schema_migrations (version, checksum) VALUES (?, ?)', [
         item.version,
         item.checksum,
@@ -99,6 +103,11 @@ export async function migrate(connection, database, { migrationDirectory = direc
     const names = await columns(connection);
     if (!names.has('created_at') || !names.has('updated_at'))
       throw new Error('User schema timestamps missing');
+    if (
+      migrations.some(({ version }) => version === '002-auth-version') &&
+      !names.has('auth_version')
+    )
+      throw new Error('User schema auth_version missing');
   } finally {
     await connection.query('SELECT RELEASE_LOCK(?)', [lock]);
   }

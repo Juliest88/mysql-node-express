@@ -5,7 +5,8 @@ const PUBLIC_COLUMNS = USER_PUBLIC_FIELDS.join(', ');
 // All lookup statements are fixed SQL; only values are supplied at runtime.
 const FIND_BY_ID = `SELECT ${PUBLIC_COLUMNS} FROM user WHERE id = ? LIMIT 1`;
 const FIND_BY_USERNAME = `SELECT ${PUBLIC_COLUMNS} FROM user WHERE username = ? LIMIT 1`;
-const FIND_CREDENTIALS = `SELECT ${PUBLIC_COLUMNS}, password FROM user WHERE email = ? LIMIT 1`;
+const FIND_AUTH_USER = `SELECT ${PUBLIC_COLUMNS}, auth_version FROM user WHERE id = ? LIMIT 1`;
+const FIND_CREDENTIALS = `SELECT ${PUBLIC_COLUMNS}, password, auth_version FROM user WHERE email = ? LIMIT 1`;
 
 const MUTABLE_COLUMNS = new Set([
   'username',
@@ -34,6 +35,10 @@ export function createUserRepository(query) {
 
     findById(id) {
       return findBy(FIND_BY_ID, id);
+    },
+
+    findAuthUser(id) {
+      return findBy(FIND_AUTH_USER, id);
     },
 
     findByUsername(username) {
@@ -65,10 +70,16 @@ export function createUserRepository(query) {
         throw new TypeError('Invalid user role');
       }
 
-      const assignments = entries.map(([key]) => `${key} = ?`).join(', ');
+      const assignments = entries.map(([key]) => `${key} = ?`);
+      if (entries.some(([key]) => key === 'password' || key === 'email')) {
+        assignments.push('auth_version = auth_version + 1');
+      }
       const values = entries.map(([, value]) => value);
 
-      const result = await query(`UPDATE user SET ${assignments} WHERE id = ?`, [...values, id]);
+      const result = await query(`UPDATE user SET ${assignments.join(', ')} WHERE id = ?`, [
+        ...values,
+        id,
+      ]);
 
       return result.affectedRows > 0;
     },

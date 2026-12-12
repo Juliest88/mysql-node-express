@@ -8,7 +8,7 @@ function assertFound(user) {
   return user;
 }
 
-export function createUserService({ repository, passwords, tokens }) {
+export function createUserService({ repository, passwords, tokens, authMetrics = undefined }) {
   return {
     async list(options) {
       return (await repository.list(options)).map(toPublicUser);
@@ -33,6 +33,7 @@ export function createUserService({ repository, passwords, tokens }) {
         password: passwordHash,
       });
 
+      authMetrics?.registered();
       return toPublicUser(await repository.findById(id));
     },
 
@@ -69,11 +70,13 @@ export function createUserService({ repository, passwords, tokens }) {
       const isPasswordValid = await passwords.compare(password, userWithCredentials?.password);
 
       if (!userWithCredentials || !isPasswordValid) {
+        authMetrics?.loginRejected();
         throw new HttpException(401, 'Invalid credentials');
       }
 
-      const token = await tokens.sign(userWithCredentials.id);
+      const token = await tokens.sign(userWithCredentials.id, userWithCredentials.auth_version);
 
+      authMetrics?.loginSucceeded();
       return toUserSession(userWithCredentials, token);
     },
   };

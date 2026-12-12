@@ -12,6 +12,9 @@ import { migrate } from '../src/db/migrate.js';
 const checksum = createHash('sha256')
   .update(readFileSync(new URL('../src/db/migrations/001-users.sql', import.meta.url)))
   .digest('hex');
+const sessionChecksum = createHash('sha256')
+  .update(readFileSync(new URL('../src/db/migrations/002-auth-version.sql', import.meta.url)))
+  .digest('hex');
 function fixture(history = []) {
   const names = ['id', 'username', 'password', 'first_name', 'last_name', 'email', 'role', 'age'];
   const statements = [];
@@ -33,6 +36,7 @@ function fixture(history = []) {
       if (sql.startsWith('SELECT version')) return [history];
       if (sql.includes('ADD COLUMN created_at')) names.push('created_at');
       if (sql.includes('ADD COLUMN updated_at')) names.push('updated_at');
+      if (sql.includes('ADD COLUMN auth_version')) names.push('auth_version');
       return [[]];
     },
     async execute(sql, [version, hash]) {
@@ -40,14 +44,17 @@ function fixture(history = []) {
       history.push({ version, checksum: hash });
     },
   };
-  return { connection, statements, history };
+  return { connection, statements, history, names };
 }
 test('legacy migration adds missing timestamps and is repeatable', async () => {
   const { connection, statements, history } = fixture();
   await migrate(connection, 'test_db');
   await migrate(connection, 'test_db');
-  assert.deepEqual(history, [{ version: '001-users', checksum }]);
-  assert.equal(statements.filter((sql) => sql.startsWith('ALTER TABLE')).length, 2);
+  assert.deepEqual(history, [
+    { version: '001-users', checksum },
+    { version: '002-auth-version', checksum: sessionChecksum },
+  ]);
+  assert.equal(statements.filter((sql) => sql.startsWith('ALTER TABLE')).length, 3);
   assert.equal(statements.filter((sql) => sql.includes('RELEASE_LOCK')).length, 2);
 });
 test('migration refuses altered checksum and releases lock', async () => {
@@ -144,4 +151,21 @@ test('migration refuses unknown versions and incomplete applied schemas', async 
     await assert.rejects(migrate(connection, 'test_db'), /history mismatch|timestamps missing/);
     assert.match(statements.at(-1), /RELEASE_LOCK/);
   }
+});
+
+test('migration records a credential version column left by an interrupted prior run', async () => {
+  const { connection, statements, names, history } = fixture([{ version: '001-users', checksum }]);
+  names.push('created_at', 'updated_at', 'auth_version');
+  await migrate(connection, 'test_db');
+  assert.ok(!statements.some((sql) => sql.startsWith('ALTER TABLE')));
+  assert.deepEqual(history.at(-1), { version: '002-auth-version', checksum: sessionChecksum });
+});
+
+test('migration detects a missing recorded credential version column', async () => {
+  const { connection, names } = fixture([
+    { version: '001-users', checksum },
+    { version: '002-auth-version', checksum: sessionChecksum },
+  ]);
+  names.push('created_at', 'updated_at');
+  await assert.rejects(migrate(connection, 'test_db'), /User schema auth_version missing/);
 });

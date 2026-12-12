@@ -342,6 +342,12 @@ Coverage does not include scripts, test files or integration tests. The local ru
 
 The application uses Helmet, configurable CORS, request body limits, rate limits, parameterized SQL, bcrypt, JWT algorithm restrictions, role-based authorization, safe DTOs and centralized error handling. Login compares against a runtime-generated dummy hash when the account is absent. Public registration cannot assign an administrative role.
 
+### Session invalidation
+
+Apply the database migration with `make migrate` before starting this version. Roll out the updated application to all replicas before relying on session invalidation; do not leave old workers serving protected traffic.
+
+Admin updates that include a password or email invalidate all earlier tokens for that account. Other profile edits do not invalidate sessions. Tokens issued before this update retain their original expiration and become invalid on the first credential update. Account deletion already prevents further authenticated requests for that account. This does not add a per-device logout or email ownership verification flow.
+
 ### Distributed rate limiting
 
 Local setup starts Redis alongside MySQL. Set `REDIS_URL=redis://127.0.0.1:6379` for local development; an empty URL keeps the existing single-process memory store. Production Redis URLs must use `rediss://` with a trusted TLS endpoint. Configure Redis authentication and restrict network access separately. All replicas of this API must use the same Redis database; dedicate it to one deployment so rate-limit keys do not collide with other deployments.
@@ -396,7 +402,7 @@ flowchart LR
     Grafana[Grafana] -->|Queries| Prometheus
 ```
 
-Request IDs, status codes and durations are logged without URLs, query strings or credentials. Metrics are process-local and reset on restart.
+Request IDs, status codes and durations are logged without URLs, query strings or credentials. Metrics are process-local and reset on restart. The protected `/metrics` endpoint also exposes `users_registered_total`, `login_success_total`, and `login_failure_total`. Login failures count invalid credentials, not malformed requests, rate limits or dependency errors. The counters have no user-level labels.
 
 ```bash
 make monitoring

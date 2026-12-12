@@ -4,6 +4,12 @@ import { performance } from 'node:perf_hooks';
 export function createObservability(logger) {
   const counts = new Map();
   const buckets = [5, 10, 25, 50, 100, 250, 500, 1000, 5000];
+  const authEvents = { registrations: 0, loginSuccesses: 0, loginFailures: 0 };
+  const authMetrics = {
+    registered: () => authEvents.registrations++,
+    loginSucceeded: () => authEvents.loginSuccesses++,
+    loginRejected: () => authEvents.loginFailures++,
+  };
   function middleware(req, res, next) {
     const requestId = randomUUID();
     const started = performance.now();
@@ -35,7 +41,15 @@ export function createObservability(logger) {
     next();
   }
   function metrics() {
-    const lines = ['# TYPE http_request_duration_seconds histogram'];
+    const lines = [
+      '# TYPE users_registered_total counter',
+      `users_registered_total ${authEvents.registrations}`,
+      '# TYPE login_success_total counter',
+      `login_success_total ${authEvents.loginSuccesses}`,
+      '# TYPE login_failure_total counter',
+      `login_failure_total ${authEvents.loginFailures}`,
+      '# TYPE http_request_duration_seconds histogram',
+    ];
     for (const [status, entry] of counts) {
       const name = 'http_request_duration_seconds';
       buckets.forEach((limit, index) =>
@@ -51,5 +65,5 @@ export function createObservability(logger) {
     }
     return `${lines.join('\n')}\n`;
   }
-  return { middleware, metrics };
+  return { middleware, metrics, authMetrics };
 }

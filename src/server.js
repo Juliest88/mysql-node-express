@@ -24,8 +24,9 @@ export async function createPasswordService(rounds) {
 
 export function createTokenService({ secret, algorithm, expiresIn }) {
   return {
-    sign: (id) =>
-      jwt.sign({ sub: String(id), user_id: String(id) }, secret, {
+    /** @param {number} id @param {number} authVersion */
+    sign: (id, authVersion) =>
+      jwt.sign({ sub: String(id), user_id: String(id), av: authVersion }, secret, {
         algorithm,
         expiresIn,
       }),

@@ -39,9 +39,15 @@ export function createAuth({ repository, tokens }) {
           throw new HttpException(401, 'Invalid token');
         }
 
-        const user = await repository.findById(userId);
+        const user = await repository.findAuthUser(userId);
         if (!user) {
           throw new HttpException(401, 'Authentication required');
+        }
+
+        // Tokens from before auth-versioning are valid only until the first credential change.
+        const issuedVersion = payload.av === undefined ? 1 : payload.av;
+        if (user.auth_version !== issuedVersion) {
+          throw new HttpException(401, 'Invalid token');
         }
 
         if (!hasAnyRole(user, allowedRoles)) {

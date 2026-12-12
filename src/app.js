@@ -107,7 +107,12 @@ export function createApp({
   }
 
   // Domain routes
-  const userService = createUserService({ repository, passwords, tokens });
+  const userService = createUserService({
+    repository,
+    passwords,
+    tokens,
+    authMetrics: observability.authMetrics,
+  });
   const userController = createUserController(userService);
   const auth = createAuth({ repository, tokens });
 
