@@ -1,78 +1,105 @@
-.PHONY: help install setup dev start test coverage lint format fix check validate audit outdated db-up db-down db-logs db-status db-key
-
+SHELL := /bin/sh
 .DEFAULT_GOAL := help
 
-help:
-	@echo "make setup      - Initialize project"
-	@echo "make dev        - Start development"
-	@echo "make start      - Start server"
-	@echo "make fix        - Fix lint and formatting"
-	@echo "make format     - Format all files"
-	@echo "make lint       - Check code quality"
-	@echo "make test       - Run tests"
-	@echo "make coverage   - Run coverage"
-	@echo "make validate   - Run all checks"
-	@echo "make audit      - Security audit"
-	@echo "make outdated   - Check dependencies"
-	@echo "make db-up      - Start MySQL"
-	@echo "make redis-up / redis-down / redis-status - Manage local Redis"
-	@echo "make db-down    - Stop MySQL"
-	@echo "make db-logs    - Database logs"
-	@echo "make db-status  - Database status"
-	@echo "make coverage-report - Export LCOV and HTML"
-	@echo "make integration - Run MySQL tests"
-	@echo "make migrate - Apply schema migrations"
-	@echo "make benchmark - Local HTTP benchmark"
-	@echo "make explain - SQL execution plans"
-	@echo "make image - Build production image"
-	@echo "make quality - Enforce coverage thresholds"
-	@echo "make architecture / api-lint / deprecated - Built-in quality checks"
-	@echo "make tools-install - Install locked analysis tools (see tools/README.md)"
-	@echo "make security / sbom / image-scan - Security checks"
-	@echo "make monitoring / monitoring-down - Optional local dashboards"
-	@echo "make scalar - Optional modern API reference"
-	@echo "make doctor - Runtime and Docker checks"
+# --- Paths and names ---
 
-install:
+TOOLS_BIN        := tools/node_modules/.bin
+OPENAPI_SPEC     := src/config/openapi.json
+COVERAGE_DIR     := coverage
+IMAGE_TAG        := mysql-node-express:local
+DEFAULT_BASE_REF := v2.0.0
+
+# --- Commands ---
+
+COMPOSE            := docker compose
+MONITORING_COMPOSE := $(COMPOSE) -p mysql-express-monitoring -f monitoring/compose.yaml
+REDOCLY            := $(TOOLS_BIN)/redocly
+REDOCLY_FLAGS      := --config tools/redocly.yaml
+TRIVY_GATE         := --severity HIGH,CRITICAL --exit-code 1
+
+.PHONY: help
+help: ## Show available targets
+	@grep -E '^[a-zA-Z0-9_-]+:.*##' $(MAKEFILE_LIST) \
+		| awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2}'
+
+# --- Lifecycle ---
+
+.PHONY: install infra-up setup dev start
+
+install: ## Install runtime dependencies
 	npm ci
 
-setup: install
-	node scripts/setup.js
+infra-up: ## Start MySQL, Redis, keys, and migrations in order
 	$(MAKE) db-up
 	$(MAKE) redis-up
 	$(MAKE) db-key
 	$(MAKE) migrate
 
-dev:
-	$(MAKE) db-up
-	$(MAKE) redis-up
-	$(MAKE) db-key
-	$(MAKE) migrate
+setup: install ## Initialize project and local infrastructure
+	node scripts/setup.js
+	$(MAKE) infra-up
+
+dev: ## Start infrastructure and development server
+	$(MAKE) infra-up
 	npm run dev
 
-start:
+start: ## Start production server
 	npm start
 
-test:
-	npm test
+# --- Formatting & Static Checks ---
 
-coverage:
-	npm run test:coverage
+.PHONY: fix format lint check architecture api-lint deprecated types
 
-lint:
-	npm run lint
-
-format:
-	npm run format
-
-fix:
+fix: ## Auto-fix lint and formatting
 	npm run lint:fix
 	npm run format
 
-check:
+format: ## Format all files
+	npm run format
+
+lint: ## Check ESLint rules
+	npm run lint
+
+check: ## Check syntax across source and test files
 	npm run check
 
-validate:
+architecture: ## Validate module layer boundaries
+	npm run architecture
+
+api-lint: ## Validate OpenAPI contract rules
+	npm run api:lint
+
+deprecated: ## Run tests with deprecation errors enabled
+	npm run test:deprecated
+
+types: ## Check JavaScript types with JSDoc
+	$(TOOLS_BIN)/tsc --project jsconfig.json
+
+# --- Testing & Gates ---
+
+.PHONY: test coverage coverage-report quality integration coverage-integration \
+	validate verify verify-integration
+
+test: ## Run unit test suite
+	npm test
+
+coverage: ## Run test coverage
+	npm run test:coverage
+
+coverage-report: ## Export LCOV and HTML coverage reports
+	npm run test:coverage:html
+	@echo "Reports: $(COVERAGE_DIR)/index.html and $(COVERAGE_DIR)/lcov.info"
+
+quality: ## Enforce 100% coverage quality gate
+	npm run test:quality
+
+integration: ## Run MySQL and Redis integration tests
+	npm run test:integration
+
+coverage-integration: ## Run integration test coverage
+	npm run test:coverage:integration
+
+validate: ## Run format, lint, syntax, architecture, OpenAPI, tests, and audit
 	npm run format:check
 	npm run lint
 	npm run check
@@ -81,139 +108,129 @@ validate:
 	npm run test:deprecated
 	npm audit
 
-audit:
-	npm audit
+verify: validate quality types ## Run local validation, coverage, and type checks
 
-outdated:
-	npm outdated
+verify-integration: ## Run local verification followed by integration tests
+	$(MAKE) verify
+	$(MAKE) integration
 
-db-up:
-	docker compose up -d --wait mysql
+# --- Database & Redis ---
 
-db-down:
+.PHONY: db-up db-down db-logs db-status db-key migrate explain \
+	redis-up redis-down redis-status
+
+db-up: ## Start MySQL container
+	$(COMPOSE) up -d --wait mysql
+
+db-down: ## Stop MySQL container
 	npm run db:down
 
-.PHONY: redis-up redis-down redis-status
-redis-up:
-	docker compose up -d --wait redis
-
-redis-down:
-	docker compose stop redis
-
-redis-status:
-	docker compose exec -T redis redis-cli ping
-
-db-logs:
+db-logs: ## Tail database logs
 	npm run db:logs
 
-db-status:
+db-status: ## Show database container status
 	npm run db:status
 
-db-key:
+db-key: ## Export MySQL RSA public key for local caching_sha2_password auth
 	mkdir -p certs
-	docker compose cp mysql:/var/lib/mysql/public_key.pem ./certs/mysql-public-key.pem
+	$(COMPOSE) cp mysql:/var/lib/mysql/public_key.pem ./certs/mysql-public-key.pem
 
-.PHONY: coverage-report integration migrate
-coverage-report:
-	npm run test:coverage:html
-	@echo "Reports: coverage/index.html and coverage/lcov.info"
-
-integration:
-	npm run test:integration
-
-migrate:
+migrate: ## Apply schema migrations
 	npm run db:migrate
 
-.PHONY: benchmark explain image quality
-benchmark:
-	npm run benchmark
-
-explain:
+explain: ## Inspect SQL execution plans
 	npm run db:explain
 
-image:
-	docker build -t mysql-node-express:local .
+redis-up: ## Start Redis container
+	$(COMPOSE) up -d --wait redis
 
-.PHONY: image-smoke
-image-smoke:
-	node --env-file=.env scripts/smoke-container.js
+redis-down: ## Stop Redis container
+	$(COMPOSE) stop redis
 
-quality:
-	npm run test:quality
+redis-status: ## Ping Redis container
+	$(COMPOSE) exec -T redis redis-cli ping
 
-.PHONY: coverage-integration
-coverage-integration:
-	npm run test:coverage:integration
+# --- Deep Analysis Tools ---
 
-.PHONY: architecture api-lint deprecated tools-install dead-code duplicates architecture-deep api-lint-full api-html deprecated-static types api-breaking security image-scan sbom
-architecture:
-	npm run architecture
+.PHONY: tools-install dead-code duplicates architecture-deep api-lint-full \
+	api-html deprecated-static api-breaking
 
-api-lint:
-	npm run api:lint
-
-deprecated:
-	npm run test:deprecated
-
-tools-install:
+tools-install: ## Install locked analysis tools (see tools/README.md)
 	npm ci --prefix tools
 
-dead-code:
-	tools/node_modules/.bin/knip --config tools/knip.json
+dead-code: ## Check unused files and exports with knip
+	$(TOOLS_BIN)/knip --config tools/knip.json
 
-duplicates:
-	tools/node_modules/.bin/jscpd src scripts test integration
+duplicates: ## Check code duplication with jscpd
+	$(TOOLS_BIN)/jscpd src scripts test integration
 
-architecture-deep:
-	tools/node_modules/.bin/depcruise --config tools/depcruise.cjs src
+architecture-deep: ## Validate dependency graph with dependency-cruiser
+	$(TOOLS_BIN)/depcruise --config tools/depcruise.cjs src
 
-api-lint-full:
-	tools/node_modules/.bin/redocly lint --config tools/redocly.yaml src/config/openapi.json
+api-lint-full: ## Lint OpenAPI spec with Redocly
+	$(REDOCLY) lint $(REDOCLY_FLAGS) $(OPENAPI_SPEC)
 
-api-html:
-	mkdir -p coverage
-	tools/node_modules/.bin/redocly build-docs --config tools/redocly.yaml src/config/openapi.json -o coverage/api.html
+api-html: ## Build static OpenAPI HTML docs
+	mkdir -p $(COVERAGE_DIR)
+	$(REDOCLY) build-docs $(REDOCLY_FLAGS) $(OPENAPI_SPEC) -o $(COVERAGE_DIR)/api.html
 
-deprecated-static:
-	tools/node_modules/.bin/eslint --config tools/deprecated.config.mjs src scripts
+deprecated-static: ## Run static deprecation ESLint rules
+	$(TOOLS_BIN)/eslint --config tools/deprecated.config.mjs src scripts
 
-types:
-	tools/node_modules/.bin/tsc --project jsconfig.json
+api-breaking: ## Check OpenAPI breaking changes against BASE_REF
+	BASE_REF="$(or $(BASE_REF),$(DEFAULT_BASE_REF))" sh scripts/api-breaking.sh
 
-api-breaking:
-	BASE_REF="$(or $(BASE_REF),v2.0.0)" sh scripts/api-breaking.sh
+# --- Security, Containers & Ops ---
 
-security:
+.PHONY: audit outdated security image image-smoke image-scan sbom benchmark \
+	monitoring monitoring-down monitoring-logs doctor scalar
+
+audit: ## Run npm dependency audit
 	npm audit
+
+outdated: ## Check outdated npm dependencies
+	npm outdated
+
+security: audit ## Run audit, Semgrep, Gitleaks, and Trivy filesystem scan
 	semgrep scan --config p/default --config p/owasp-top-ten --error src
 	gitleaks git --redact .
-	trivy fs --severity HIGH,CRITICAL --exit-code 1 --skip-dirs node_modules --skip-dirs tools/node_modules --skip-dirs .local --skip-dirs certs --skip-files .env --skip-files ".env.*" .
+	trivy fs $(TRIVY_GATE) \
+		--skip-dirs node_modules --skip-dirs tools/node_modules \
+		--skip-dirs .local --skip-dirs certs \
+		--skip-files .env --skip-files ".env.*" .
 
-image-scan: image
-	trivy image --severity HIGH,CRITICAL --exit-code 1 mysql-node-express:local
+image: ## Build production Docker image
+	docker build -t $(IMAGE_TAG) .
 
-sbom:
-	mkdir -p coverage
-	npm sbom --sbom-format=cyclonedx --omit=dev > coverage/sbom.json
+image-smoke: ## Run smoke tests against built container
+	node --env-file=.env scripts/smoke-container.js
 
-.PHONY: monitoring monitoring-down monitoring-logs doctor
-monitoring:
+image-scan: image ## Scan Docker image for HIGH/CRITICAL vulnerabilities
+	trivy image $(TRIVY_GATE) $(IMAGE_TAG)
+
+sbom: ## Generate CycloneDX SBOM
+	mkdir -p $(COVERAGE_DIR)
+	npm sbom --sbom-format=cyclonedx --omit=dev > $(COVERAGE_DIR)/sbom.json
+
+benchmark: ## Run local HTTP benchmark
+	npm run benchmark
+
+monitoring: ## Start local Prometheus and Grafana stack
 	node scripts/monitoring-setup.js
-	docker compose -p mysql-express-monitoring -f monitoring/compose.yaml up -d
+	$(MONITORING_COMPOSE) up -d
 	@echo "Grafana: http://localhost:3002 | Prometheus: http://localhost:9090"
 
-monitoring-down:
-	docker compose -p mysql-express-monitoring -f monitoring/compose.yaml down
+monitoring-down: ## Stop monitoring stack
+	$(MONITORING_COMPOSE) down
 
-monitoring-logs:
-	docker compose -p mysql-express-monitoring -f monitoring/compose.yaml logs -f
+monitoring-logs: ## Tail monitoring stack logs
+	$(MONITORING_COMPOSE) logs -f
 
-doctor:
+doctor: ## Check local Node, npm, and Docker versions
 	node --version
 	npm --version
-	docker compose version
+	$(COMPOSE) version
 	docker info --format '{{.ServerVersion}}'
 
-.PHONY: scalar
-scalar: tools-install
+scalar: tools-install ## Install Scalar API reference bundle
 	@echo "Restart API, then visit http://localhost:3331/reference"
