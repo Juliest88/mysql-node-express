@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+
 import { inspectApi } from '../scripts/api-lint.js';
 import { checkGraph } from '../scripts/architecture.js';
 

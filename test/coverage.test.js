@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { analyzeCoverage, parseLcov } from '../scripts/coverage-html.js';
+
 import { findMissingSourceFiles, parseCliArgs, runCoverage } from '../scripts/coverage.js';
+import { analyzeCoverage, parseLcov } from '../scripts/coverage-html.js';
 import { QUALITY_THRESHOLDS } from '../scripts/coverage-policy.js';
 
 function fixture(t) {

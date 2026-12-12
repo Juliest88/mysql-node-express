@@ -1,12 +1,14 @@
-import { pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+
+import { createApp } from './app.js';
 import { loadConfig } from './config/index.js';
 import { createDatabase } from './db/index.js';
 import { createRedis } from './infrastructure/redis.js';
 import { createUserRepository } from './repositories/user.repository.js';
-import { createApp } from './app.js';
 import logger from './utils/logger.utils.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;

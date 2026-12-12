@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
+
 import { createAuth } from '../src/middleware/auth.middleware.js';
 import { createUserRepository } from '../src/repositories/user.repository.js';
 import { createUserService } from '../src/services/user.service.js';

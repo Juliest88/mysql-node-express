@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, relative, resolve, isAbsolute } from 'node:path';
+import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
 import { QUALITY_THRESHOLDS } from './coverage-policy.js';
 
 const PROJECT_ROOT = fileURLToPath(new URL('../', import.meta.url));

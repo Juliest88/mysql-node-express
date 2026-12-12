@@ -1,8 +1,6 @@
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-
 import { createRequire } from 'node:module';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const require = createRequire(new URL('../tools/package.json', import.meta.url));

@@ -1,4 +1,4 @@
-import { USER_PUBLIC_FIELDS, isUserRole, registrationRole } from '../models/user.model.js';
+import { isUserRole, registrationRole, USER_PUBLIC_FIELDS } from '../models/user.model.js';
 
 const PUBLIC_COLUMNS = USER_PUBLIC_FIELDS.join(', ');
 

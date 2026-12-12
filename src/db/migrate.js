@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 
 const directory = new URL('./migrations/', import.meta.url);
 const digest = (value) => createHash('sha256').update(value).digest('hex');

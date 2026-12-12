@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+
 import { loadConfig } from '../src/config/index.js';
 import { createDatabase } from '../src/db/index.js';
 import { createUserRepository } from '../src/repositories/user.repository.js';
