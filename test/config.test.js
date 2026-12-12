@@ -78,7 +78,7 @@ describe('Configuration defaults', () => {
     assert.equal(dbOperationTimeoutMs, 5_000);
     assert.equal(jwt.secret, BASE_ENV.SECRET_JWT);
     assert.equal(jwt.algorithm, 'HS256');
-    assert.equal(jwt.expiresIn, '24h');
+    assert.equal(jwt.expiresIn, '15m');
   });
 
   test('freezes configuration and nested objects', () => {
@@ -99,7 +99,7 @@ describe('Configuration defaults', () => {
 
     assert.equal(config.port, 3331);
     assert.equal(config.jwt.algorithm, 'HS256');
-    assert.equal(config.jwt.expiresIn, '24h');
+    assert.equal(config.jwt.expiresIn, '15m');
     assert.deepEqual(config.corsOrigins, []);
   });
 });

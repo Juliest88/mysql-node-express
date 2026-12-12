@@ -4,6 +4,7 @@ import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
 
+import { createRefreshController } from './controllers/refresh-token.controller.js';
 import { createUserController } from './controllers/user.controller.js';
 import { mountApiDocs } from './docs/api-docs.js';
 import { createAuth } from './middleware/auth.middleware.js';
@@ -36,6 +37,7 @@ import HttpException from './utils/HttpException.utils.js';
  * @property {AppUserRepository} repository
  * @property {AppPasswordHasher} passwords
  * @property {AppTokenService} tokens
+ * @property {ReturnType<typeof import('./services/refresh-token.service.js').createRefreshTokenService>} [refreshSessions]
  * @property {AppLogger} [logger]
  * @property {readonly string[]} [corsOrigins]
  * @property {boolean | number | string | readonly string[]} [trustProxy]
@@ -50,6 +52,7 @@ import HttpException from './utils/HttpException.utils.js';
 const JSON_BODY_LIMIT = '32kb';
 const LOGIN_RATE_LIMIT = 10;
 const REGISTER_RATE_LIMIT = 5;
+const REFRESH_RATE_LIMIT = 20;
 const USERS_PATH = '/api/v1/users';
 
 /** @satisfies {import('express').RequestHandler} */
@@ -120,15 +123,40 @@ function mountProbes(app, { observability, logger, metricsToken, checkHealth }) 
  * @param {AppUserRepository} options.repository
  * @param {AppPasswordHasher} options.passwords
  * @param {AppTokenService} options.tokens
+ * @param {CreateAppOptions['refreshSessions']} [options.refreshSessions]
+ * @param {ReturnType<typeof createRateLimiter>} options.refreshLimiter
  * @param {ReturnType<typeof createObservability>['authMetrics']} options.authMetrics
  * @param {ReturnType<typeof createRateLimiter>} options.loginLimiter
  * @param {ReturnType<typeof createRateLimiter>} options.registerLimiter
  */
 function mountUserApi(
   app,
-  { repository, passwords, tokens, authMetrics, loginLimiter, registerLimiter },
+  {
+    repository,
+    passwords,
+    tokens,
+    refreshSessions,
+    authMetrics,
+    loginLimiter,
+    registerLimiter,
+    refreshLimiter,
+  },
 ) {
-  const service = createUserService({ repository, passwords, tokens, authMetrics });
+  const service = createUserService({
+    repository,
+    passwords,
+    tokens,
+    refreshSessions,
+    authMetrics,
+  });
+  if (refreshSessions) {
+    app.post(
+      `${USERS_PATH}/refresh`,
+      noStore,
+      refreshLimiter,
+      createRefreshController(refreshSessions),
+    );
+  }
   const router = createUserRouter({
     controller: createUserController(service),
     auth: createAuth({ repository, tokens }),
@@ -149,6 +177,7 @@ export function createApp({
   repository,
   passwords,
   tokens,
+  refreshSessions,
   logger = /** @type {AppLogger} */ (console),
   corsOrigins = [],
   trustProxy = /** @type {boolean | number | string | readonly string[]} */ (false),
@@ -198,9 +227,11 @@ export function createApp({
     repository,
     passwords,
     tokens,
+    refreshSessions,
     authMetrics: observability.authMetrics,
     loginLimiter: createLimiter('login', LOGIN_RATE_LIMIT),
     registerLimiter: createLimiter('register', REGISTER_RATE_LIMIT),
+    refreshLimiter: createLimiter('refresh', REFRESH_RATE_LIMIT),
   });
 
   app.use((_req, _res, next) => next(new HttpException(404, 'Endpoint Not Found')));

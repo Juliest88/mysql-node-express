@@ -17,13 +17,14 @@ test('OpenAPI contains explicit operations, security and valid local references'
 });
 
 test('OpenAPI user and session responses match the public user fields', () => {
-  const { User, Session } = spec.components.schemas;
+  const { User, Session, TokenPair } = spec.components.schemas;
   const publicFields = [...USER_PUBLIC_FIELDS].sort();
 
   assert.deepEqual(Object.keys(User.properties).sort(), publicFields);
   assert.deepEqual([...User.required].sort(), publicFields);
-  assert.deepEqual(Session.properties, { ...User.properties, token: { type: 'string' } });
-  assert.deepEqual([...Session.required].sort(), [...publicFields, 'token'].sort());
+  assert.deepEqual(Session.properties, { ...User.properties, ...TokenPair.properties });
+  assert.deepEqual(Object.keys(TokenPair.properties).sort(), ['refresh_token', 'token']);
+  assert.deepEqual([...Session.required].sort(), [...publicFields, ...TokenPair.required].sort());
 
   for (const schema of [User, Session]) {
     assert.equal(schema.additionalProperties, false);

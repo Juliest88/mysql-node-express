@@ -3,16 +3,22 @@ import mysql from 'mysql2/promise';
 import { DEFAULT_DB_OPERATION_TIMEOUT_MS } from '../config/index.js';
 import HttpException from '../utils/HttpException.utils.js';
 
-/** @typedef {import('mysql2/promise').PoolOptions} PoolOptions */
-/** @typedef {import('mysql2/promise').Pool} Pool */
+/**
+ * @typedef {import('mysql2/promise').PoolOptions} PoolOptions
+ * @typedef {import('mysql2/promise').Pool} Pool
+ * @typedef {import('mysql2/promise').PoolConnection} PoolConnection
+ * @typedef {import('mysql2/promise').QueryResult} QueryResult
+ * @typedef {import('mysql2/promise').ExecuteValues} ExecuteValues
+ * @typedef {(sql: string, params?: unknown[]) => Promise<QueryResult>} QueryFn
+ */
+
 export const DB_SCHEMA_NOT_READY = 'DB_SCHEMA_NOT_READY';
 const DB_ACQUIRE_TIMEOUT = 'DB_ACQUIRE_TIMEOUT';
 const DB_COMMAND_TIMEOUT = 'DB_COMMAND_TIMEOUT';
-const SCHEMA_PROBE = 'SELECT auth_version FROM user LIMIT 0';
-/** @typedef {import('mysql2/promise').PoolConnection} PoolConnection */
-/** @typedef {import('mysql2/promise').QueryResult} QueryResult */
-/** @typedef {import('mysql2/promise').ExecuteValues} ExecuteValues */
-/** @typedef {(sql: string, params?: unknown[]) => Promise<QueryResult>} QueryFn */
+const SCHEMA_PROBE =
+  'SELECT user.auth_version, refresh_tokens.token_hash FROM user CROSS JOIN refresh_tokens LIMIT 0';
+/** @type {ReadonlySet<unknown>} */
+const SCHEMA_ERROR_CODES = new Set(['ER_BAD_FIELD_ERROR', 'ER_NO_SUCH_TABLE']);
 
 const DUPLICATE_KEY_MESSAGES = Object.freeze({
   uq_user_email: 'Email is already registered',
@@ -50,6 +56,14 @@ function mapDatabaseError(error) {
  */
 function unavailable(code, message = 'Service unavailable', cause) {
   return Object.assign(new HttpException(503, message, undefined, { cause }), { code });
+}
+
+/** @param {unknown} error */
+function mapSchemaError(error) {
+  const code = /** @type {{ code?: unknown } | null} */ (error)?.code;
+  if (!SCHEMA_ERROR_CODES.has(code)) return error;
+
+  return unavailable(DB_SCHEMA_NOT_READY, 'Database schema is not ready; run make migrate', error);
 }
 
 /**
@@ -141,6 +155,27 @@ function createLease(connection, timeoutMs) {
 }
 
 /**
+ * @template T
+ * @param {PoolConnection} connection
+ * @param {ReturnType<typeof createLease>} lease
+ * @param {(tx: { query: QueryFn }) => Promise<T>} callback
+ * @returns {Promise<T>}
+ */
+async function runTransaction(connection, lease, callback) {
+  try {
+    await lease.run(() => connection.beginTransaction());
+    const result = await callback({ query: lease.query });
+    // A commit timeout leaves the outcome unknown. Do not retry the transaction here.
+    await lease.run(() => connection.commit());
+    return result;
+  } catch (error) {
+    // If rollback fails, never reuse a connection with unknown state.
+    await lease.run(() => connection.rollback()).catch(() => lease.discard());
+    throw mapDatabaseError(error);
+  }
+}
+
+/**
  * @param {PoolOptions} config
  * @param {{ createPool?: (options: PoolOptions) => Pool, timeoutMs?: number }} [options]
  */
@@ -169,14 +204,7 @@ export function createDatabase(
       try {
         await withConnection((_connection, lease) => lease.query(SCHEMA_PROBE));
       } catch (error) {
-        if (['ER_BAD_FIELD_ERROR', 'ER_NO_SUCH_TABLE'].includes(error?.code)) {
-          throw unavailable(
-            DB_SCHEMA_NOT_READY,
-            'Database schema is not ready; run make migrate',
-            error,
-          );
-        }
-        throw error;
+        throw mapSchemaError(error);
       }
     },
 
@@ -195,22 +223,7 @@ export function createDatabase(
      * @returns {Promise<T>}
      */
     withTransaction(callback) {
-      return withConnection(async (connection, lease) => {
-        try {
-          await lease.run(() => connection.beginTransaction());
-          const result = await callback({ query: lease.query });
-          await lease.run(() => connection.commit());
-          return result;
-        } catch (error) {
-          try {
-            await lease.run(() => connection.rollback());
-          } catch {
-            // Preserve the original error, but never reuse a connection with unknown state.
-            lease.discard();
-          }
-          throw mapDatabaseError(error);
-        }
-      });
+      return withConnection((connection, lease) => runTransaction(connection, lease, callback));
     },
 
     close() {
