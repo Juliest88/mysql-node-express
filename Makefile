@@ -51,7 +51,7 @@ start: build ## Build and start the production server
 
 # --- Formatting & Static Checks ---
 
-.PHONY: fix format lint check architecture api-lint deprecated types
+.PHONY: fix format lint architecture api-lint deprecated types
 
 fix: ## Auto-fix lint and formatting
 	npm run lint:fix
@@ -63,9 +63,6 @@ format: ## Format all files
 lint: ## Check ESLint rules
 	npm run lint
 
-check: ## Check syntax across source and test files
-	npm run check
-
 architecture: ## Validate module layer boundaries
 	npm run architecture
 
@@ -75,7 +72,7 @@ api-lint: ## Validate OpenAPI contract rules
 deprecated: ## Run tests with deprecation errors enabled
 	npm run test:deprecated
 
-types: ## Check TypeScript contracts for the app, tools, and integration tests
+types: ## Check TypeScript across the app, tools, and tests
 	npm run typecheck
 
 # --- Testing & Gates ---
@@ -102,16 +99,15 @@ integration: ## Run MySQL and Redis integration tests
 coverage-integration: ## Run integration test coverage
 	npm run test:coverage:integration
 
-validate: ## Run format, lint, syntax, architecture, OpenAPI, tests, and audit
+validate: types ## Run TypeScript, format, lint, architecture, OpenAPI, tests, and audit
 	npm run format:check
 	npm run lint
-	npm run check
 	npm run architecture
 	npm run api:lint
 	npm run test:deprecated
 	npm audit
 
-verify: validate quality types ## Run local validation, coverage, and type checks
+verify: validate quality ## Run local validation and enforce coverage
 
 verify-integration: ## Run local verification followed by integration tests
 	$(MAKE) verify
