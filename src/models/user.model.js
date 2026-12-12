@@ -2,6 +2,19 @@ import { USER_ROLE, USER_ROLES } from '../constants/user-role.js';
 
 /** @typedef {import('../constants/user-role.js').UserRole} UserRole */
 
+/**
+ * @typedef {object} PublicUser
+ * @property {number} id
+ * @property {string} username
+ * @property {string} first_name
+ * @property {string} last_name
+ * @property {string} email
+ * @property {UserRole} role
+ * @property {number} age
+ * @property {Date | string} [created_at]
+ * @property {Date | string} [updated_at]
+ */
+
 export const USER_PUBLIC_FIELDS = Object.freeze([
   'id',
   'username',
