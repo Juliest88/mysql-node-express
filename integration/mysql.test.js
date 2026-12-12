@@ -44,3 +44,14 @@ test('MySQL repository lifecycle', async () => {
     }
   }
 });
+
+test('MySQL command deadline discards the stalled connection and allows recovery', async () => {
+  const db = createDatabase(loadConfig().db, { timeoutMs: 500 });
+  try {
+    await db.ready();
+    await assert.rejects(db.query('SELECT SLEEP(2)'), { status: 503, code: 'DB_COMMAND_TIMEOUT' });
+    assert.deepEqual(await db.query('SELECT 1 AS result'), [{ result: 1 }]);
+  } finally {
+    await db.close();
+  }
+});

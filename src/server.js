@@ -6,7 +6,7 @@ import jwt from 'jsonwebtoken';
 
 import { createApp } from './app.js';
 import { loadConfig } from './config/index.js';
-import { createDatabase } from './db/index.js';
+import { createDatabase, DB_SCHEMA_NOT_READY } from './db/index.js';
 import { createRedis } from './infrastructure/redis.js';
 import { createUserRepository } from './repositories/user.repository.js';
 import logger from './utils/logger.utils.js';
@@ -28,6 +28,7 @@ import logger from './utils/logger.utils.js';
  * @property {number} bcryptRounds
  * @property {JwtOptions} jwt
  * @property {Parameters<typeof createDatabase>[0]} db
+ * @property {number} [dbOperationTimeoutMs]
  * @property {string} [redisUrl]
  * @property {readonly string[]} [corsOrigins]
  * @property {boolean | number | string | readonly string[]} [trustProxy]
@@ -55,6 +56,9 @@ import logger from './utils/logger.utils.js';
  */
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
+const STARTUP_ACTIONS = Object.freeze({
+  [DB_SCHEMA_NOT_READY]: 'Run make migrate before deploying',
+});
 const SHUTDOWN_SIGNALS = /** @type {const} */ (['SIGINT', 'SIGTERM']);
 
 /** @param {unknown} error */
@@ -255,7 +259,7 @@ async function buildApp(config, database, redis) {
  */
 export async function main({
   config = loadConfig(),
-  database = createDatabase(config.db),
+  database = createDatabase(config.db, { timeoutMs: config.dbOperationTimeoutMs }),
   registerShutdown = registerShutdownHandlers,
   redis = undefined,
   redisFactory = createRedis,
@@ -287,6 +291,7 @@ function logStartupError(error) {
   logger.error('Startup failed', {
     name: err?.name,
     code: err?.code,
+    action: STARTUP_ACTIONS[/** @type {string} */ (err?.code)],
     ...(process.env.NODE_ENV !== 'production' && { message: errorMessage(error) }),
   });
 }
