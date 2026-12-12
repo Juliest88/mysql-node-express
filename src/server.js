@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { loadConfig } from './config/index.js';
 import { createDatabase } from './db/index.js';
+import { createRedis } from './infrastructure/redis.js';
 import { createUserRepository } from './repositories/user.repository.js';
 import { createApp } from './app.js';
 import logger from './utils/logger.utils.js';
@@ -43,9 +44,24 @@ export function startHttpServer(app, port) {
   });
 }
 
+async function closeDependencies(database, redis) {
+  const results = await Promise.allSettled([
+    Promise.resolve().then(() => database.close()),
+    Promise.resolve().then(() => redis?.close()),
+  ]);
+  const failed = results.find((result) => result.status === 'rejected');
+  if (failed?.status === 'rejected') throw failed.reason;
+}
+
+async function checkReadiness(database, redis) {
+  await database.ready();
+  await redis?.ready();
+}
+
 export function registerShutdownHandlers({
   server,
   database,
+  redis = undefined,
   processRef = process,
   timeoutMs = SHUTDOWN_TIMEOUT_MS,
 }) {
@@ -72,10 +88,10 @@ export function registerShutdownHandlers({
           logger.error('Error closing HTTP server', { message: serverError.message });
           processRef.exitCode = 1;
         }
-        await database.close();
+        await closeDependencies(database, redis);
         logger.info('Shutdown complete');
       } catch (dbError) {
-        logger.error('Error closing database pool', { message: dbError.message });
+        logger.error('Error closing dependencies', { message: dbError.message });
         processRef.exitCode = 1;
       } finally {
         clearTimeout(forceExitTimer);
@@ -98,9 +114,13 @@ export async function main({
   config = loadConfig(),
   database = createDatabase(config.db),
   registerShutdown = registerShutdownHandlers,
+  redis = undefined,
+  redisFactory = createRedis,
 } = {}) {
   try {
-    await database.ready();
+    redis ??= config.redisUrl ? redisFactory({ url: config.redisUrl, logger }) : undefined;
+    await redis?.connect();
+    await checkReadiness(database, redis);
 
     const passwords = await createPasswordService(config.bcryptRounds);
     const tokens = createTokenService(config.jwt);
@@ -112,7 +132,8 @@ export async function main({
       tokens,
       logger,
       corsOrigins: config.corsOrigins,
-      checkHealth: database.ready,
+      checkHealth: () => checkReadiness(database, redis),
+      redis,
       enableDocs: config.enableDocs,
       metricsToken: config.metricsToken,
       requestLimit: config.requestLimit,
@@ -121,10 +142,10 @@ export async function main({
     const server = await startHttpServer(app, config.port);
     logger.info(`Server running on port ${config.port}`);
 
-    registerShutdown({ server, database });
+    registerShutdown({ server, database, redis });
     return server;
   } catch (error) {
-    await database.close().catch(() => {});
+    await closeDependencies(database, redis).catch(() => {});
     throw error;
   }
 }

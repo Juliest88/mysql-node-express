@@ -291,6 +291,26 @@ function loadMetricsToken(env) {
   return token;
 }
 
+function loadRedisUrl(read, production) {
+  const value = read.optional('REDIS_URL');
+  if (!value) return undefined;
+
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new ConfigError('REDIS_URL must be a valid Redis URL');
+  }
+
+  if (!['redis:', 'rediss:'].includes(url.protocol) || !url.hostname) {
+    throw new ConfigError('REDIS_URL must use redis:// or rediss:// with a hostname');
+  }
+  if (production && url.protocol !== 'rediss:') {
+    throw new ConfigError('Production REDIS_URL must use rediss://');
+  }
+  return value;
+}
+
 /**
  * Public configuration API.
  *
@@ -311,6 +331,8 @@ export function loadConfig(env = process.env, { readFile = readFileSync } = {}) 
     db: loadDbConfig(read, production, readFile),
 
     jwt: loadJwtConfig(read),
+
+    redisUrl: loadRedisUrl(read, production),
 
     corsOrigins: loadCorsOrigins(read),
 

@@ -20,7 +20,7 @@ function freezePolicies(policies) {
 }
 
 const LAYER_POLICIES = freezePolicies({
-  'server.js': ['app.js', 'config', 'db', 'repositories', 'services', 'utils'],
+  'server.js': ['app.js', 'config', 'db', 'infrastructure', 'repositories', 'services', 'utils'],
 
   'app.js': [
     'config',
@@ -42,6 +42,7 @@ const LAYER_POLICIES = freezePolicies({
   routes: ['middleware', 'constants'],
   middleware: ['models', 'dtos', 'constants', 'config', 'utils'],
   db: ['config', 'utils'],
+  infrastructure: ['config', 'utils'],
   docs: ['config'],
   config: ['constants'],
   utils: ['constants'],
