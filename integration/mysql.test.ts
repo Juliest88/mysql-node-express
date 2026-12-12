@@ -6,7 +6,7 @@ import { loadConfig } from '../src/config/index.ts';
 import { USER_ROLE } from '../src/modules/users/constants/user-role.ts';
 import { createUserRepository } from '../src/modules/users/repositories/user.repository.ts';
 import { createDatabase } from '../src/shared/db/index.ts';
-import { DomainError } from '../src/shared/models/domain-error.ts';
+import { InfrastructureError } from '../src/shared/errors/infrastructure-error.ts';
 
 // Stand-ins for password hashes.
 const INITIAL_HASH = 'x'.repeat(60);
@@ -203,7 +203,7 @@ test('a MySQL deadlock rolls back one transaction without replaying either callb
       assert.equal(results.filter(({ status }) => status === 'fulfilled').length, 1);
       const victim = results.find(({ status }) => status === 'rejected');
       assert.ok(victim?.status === 'rejected');
-      assert.ok(victim.reason instanceof DomainError);
+      assert.ok(victim.reason instanceof InfrastructureError);
       assert.equal(victim.reason.code, 'DB_DEADLOCK');
       assert.equal(
         (victim.reason.cause as { code?: unknown } | undefined)?.code,

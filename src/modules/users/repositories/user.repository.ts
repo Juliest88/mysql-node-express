@@ -1,3 +1,4 @@
+import { InfrastructureError } from '../../../shared/errors/infrastructure-error.ts';
 import { DomainError } from '../../../shared/models/domain-error.ts';
 import type { AuthUserReader, CredentialReader } from '../../auth/services/auth.ports.ts';
 import type { AuthUserRecord, UserCredentialsRecord } from '../../auth/services/auth.types.ts';
@@ -5,7 +6,7 @@ import { isUserRole, USER_ROLE } from '../constants/user-role.ts';
 import { registrationRole, USER_MUTABLE_FIELDS, USER_PUBLIC_FIELDS } from '../models/user.model.ts';
 import type { CreateUserInput, PublicUser, UpdateUserInput } from '../models/user.types.ts';
 import type { UserRepository } from '../services/user.ports.ts';
-import type { UserId, UserPage } from '../services/user.types.ts';
+import type { PasswordSnapshot, UserId, UserPage } from '../services/user.types.ts';
 
 type QueryResultHeader = { insertId: number; affectedRows: number };
 
@@ -83,7 +84,7 @@ async function translateUserConflict<T>(operation: () => Promise<T>): Promise<T>
   try {
     return await operation();
   } catch (error) {
-    if (!(error instanceof DomainError) || error.code !== 'DATABASE_CONFLICT') throw error;
+    if (!(error instanceof InfrastructureError) || error.code !== 'DATABASE_CONFLICT') throw error;
     const detail = error.cause instanceof Error ? error.cause.message : '';
     const conflict = UNIQUE_CONFLICTS.find(
       ([index]) =>
@@ -120,6 +121,18 @@ export function createUserRepository(
 
     findAuthUser(id: UserId): Promise<AuthUserRecord | null> {
       return findBy(FIND_AUTH_USER, id);
+    },
+
+    findPasswordById(id: UserId): Promise<PasswordSnapshot | null> {
+      return findBy('SELECT password, auth_version FROM user WHERE id = ? LIMIT 1', id);
+    },
+
+    async replacePassword(id: UserId, version: number, hash: string): Promise<boolean> {
+      const result = (await query(
+        'UPDATE user SET password = ?, auth_version = auth_version + 1 WHERE id = ? AND auth_version = ?',
+        [hash, id, version],
+      )) as QueryResultHeader;
+      return result.affectedRows === 1;
     },
 
     findByUsername(username: string): Promise<PublicUser | null> {

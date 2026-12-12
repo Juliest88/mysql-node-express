@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { connect, createServer, type Socket } from 'node:net';
 import { test } from 'node:test';
@@ -48,6 +48,58 @@ test('Redis shares rate limits across independent API instances and isolates pre
 
     const isolatedApp = buildLimitedApp(second, `${prefix}other:`);
     await request(isolatedApp).get('/').expect(200);
+  } finally {
+    await Promise.all([first.close(), second.close()]);
+  }
+});
+
+test('login account quota is shared across API instances and caller IPs', async () => {
+  const url = requireRedisUrl();
+  const logger = { error() {}, info() {}, warn() {} };
+  const first = createRedis({ url, logger });
+  const second = createRedis({ url, logger });
+  const loginAccountKeySecret = randomUUID();
+  const email = `${randomUUID()}@example.com`;
+  const unused = async (): Promise<never> => assert.fail('Unexpected user dependency call');
+  const dummyCompare = async () => false;
+  const randomNetwork = [...randomBytes(3)].join('.');
+  const buildApp = (redis: ReturnType<typeof createRedis>) =>
+    request(
+      createApp({
+        repository: {
+          list: unused,
+          findById: unused,
+          findByUsername: unused,
+          findAuthUser: unused,
+          findCredentials: async () => null,
+          findPasswordById: unused,
+          replacePassword: unused,
+          create: unused,
+          update: unused,
+          delete: unused,
+        },
+        passwords: { compare: dummyCompare, hash: unused },
+        tokens: { sign: unused, verify: unused },
+        logger,
+        trustProxy: ['loopback'],
+        loginAccountKeySecret,
+        redis,
+      }),
+    );
+  const login = (api: ReturnType<typeof request>, user: string, host: number) =>
+    api
+      .post('/api/v1/users/login')
+      .set('X-Forwarded-For', `${randomNetwork}.${host}`)
+      .send({ email: user, password: 'password123' });
+
+  try {
+    await Promise.all([first.connect(), second.connect()]);
+    const firstApi = buildApp(first);
+    const secondApi = buildApp(second);
+    for (let host = 1; host <= 4; host++) await login(firstApi, email, host).expect(401);
+    await login(secondApi, email.toUpperCase(), 5).expect(401);
+    await login(secondApi, email, 6).expect(429);
+    await login(secondApi, `other-${email}`, 6).expect(401);
   } finally {
     await Promise.all([first.close(), second.close()]);
   }
@@ -153,6 +205,8 @@ test(
             findByUsername: unused,
             findAuthUser: unused,
             findCredentials: unused,
+            findPasswordById: unused,
+            replacePassword: unused,
             create: unused,
             update: unused,
             delete: unused,

@@ -1,4 +1,4 @@
-import type { PublicUser, UpdateUserInput } from '../models/user.types.ts';
+import type { UpdateUserInput } from '../models/user.types.ts';
 
 export type UserId = number;
 
@@ -9,8 +9,7 @@ export interface UserPage {
 
 export type UserChanges = UpdateUserInput & { confirm_password?: unknown };
 
-export interface RegistrationMessage {
-  message: string;
+export interface PasswordSnapshot {
+  password: string;
+  auth_version: number;
 }
-
-export type RegistrationResult = PublicUser | RegistrationMessage;

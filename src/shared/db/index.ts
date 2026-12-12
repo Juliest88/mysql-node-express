@@ -2,8 +2,10 @@ import type { ExecuteValues, Pool, PoolConnection, PoolOptions, QueryResult } fr
 import mysql from 'mysql2/promise';
 
 import { DEFAULT_DB_OPERATION_TIMEOUT_MS } from '../../config/index.ts';
-import type { DomainErrorCode } from '../models/domain-error.ts';
-import { DomainError } from '../models/domain-error.ts';
+import {
+  InfrastructureError,
+  type InfrastructureErrorCode,
+} from '../errors/infrastructure-error.ts';
 
 type QueryFn = (sql: string, params?: unknown[]) => Promise<QueryResult>;
 
@@ -32,7 +34,7 @@ const SCHEMA_ERROR_CODES: ReadonlySet<unknown> = new Set([
   'ER_NO_SUCH_TABLE',
 ]);
 
-const MYSQL_ERROR_MAPPERS: Readonly<Partial<Record<string, [DomainErrorCode, string]>>> = {
+const MYSQL_ERROR_MAPPERS: Readonly<Partial<Record<string, [InfrastructureErrorCode, string]>>> = {
   ER_LOCK_DEADLOCK: ['DB_DEADLOCK', 'Database deadlock'],
   ER_DUP_ENTRY: ['DATABASE_CONFLICT', 'Resource already exists'],
   ER_TRUNCATED_WRONG_VALUE_FOR_FIELD: ['DATABASE_INVALID_VALUE', 'Invalid field value'],
@@ -47,11 +49,15 @@ const getErrorCode = (error: unknown): unknown => (error as { code?: unknown } |
 function mapDatabaseError(error: unknown): unknown {
   const code = getErrorCode(error);
   const mapper = typeof code === 'string' ? MYSQL_ERROR_MAPPERS[code] : undefined;
-  return mapper ? new DomainError(...mapper, { cause: error }) : error;
+  return mapper ? new InfrastructureError(...mapper, { cause: error }) : error;
 }
 
-function unavailable(code: DomainErrorCode, message = 'Service unavailable', cause?: unknown) {
-  return new DomainError(code, message, { cause });
+function unavailable(
+  code: InfrastructureErrorCode,
+  message = 'Service unavailable',
+  cause?: unknown,
+) {
+  return new InfrastructureError(code, message, { cause });
 }
 
 function mapSchemaError(error: unknown) {
@@ -67,7 +73,7 @@ function mapSchemaError(error: unknown) {
 async function withDeadline<T>(
   operation: Promise<T>,
   timeoutMs: number,
-  code: DomainErrorCode,
+  code: InfrastructureErrorCode,
 ): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {

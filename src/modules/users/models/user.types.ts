@@ -30,3 +30,10 @@ export interface UpdateUserInput {
   age?: number;
   password?: string;
 }
+
+export type UpdateProfileInput = Partial<Pick<PublicUser, 'first_name' | 'last_name' | 'age'>>;
+
+export interface ChangePasswordInput {
+  current_password: string;
+  password: string;
+}

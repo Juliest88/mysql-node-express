@@ -1,7 +1,8 @@
 import { DomainError } from '../../../shared/models/domain-error.ts';
-import type { AuthMetrics } from '../../users/services/user.ports.ts';
+import type { AuthMetrics } from '../../../shared/ports/auth-metrics.port.ts';
+import type { PasswordHasher } from '../../../shared/ports/password-hasher.port.ts';
 import { toUserSession } from '../dtos/auth.dto.ts';
-import type { AuthUseCases, CredentialReader, PasswordHasher, TokenSigner } from './auth.ports.ts';
+import type { AuthUseCases, CredentialReader, TokenSigner } from './auth.ports.ts';
 import type { LoginInput, LoginResult } from './auth.types.ts';
 import type { RefreshSessions } from './refresh-token.ports.ts';
 

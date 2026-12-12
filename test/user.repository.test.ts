@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { USER_ROLE } from '../src/modules/users/constants/user-role.ts';
 import { createUserRepository } from '../src/modules/users/repositories/user.repository.ts';
-import { DomainError } from '../src/shared/models/domain-error.ts';
+import { InfrastructureError } from '../src/shared/errors/infrastructure-error.ts';
 
 type UserRepoQueryFn = Parameters<typeof createUserRepository>[0]['query'];
 type UserCreateInput = Parameters<ReturnType<typeof createUserRepository>['create']>[0];
@@ -24,7 +24,7 @@ const NEW_USER_INPUT: UserCreateInput = Object.freeze({
   email: 'bob@example.com',
 });
 
-test('lookup statements bind values and expose credentials only for email lookup', async () => {
+test('lookup statements bind values and expose credentials only to credential readers', async () => {
   const calls: QueryCall[] = [];
   const query = (async (sql: string, params?: unknown[]): Promise<unknown> => {
     calls.push({ sql, params });
@@ -172,7 +172,7 @@ test('user duplicate errors are translated at the repository boundary', async ()
     ['', 'Resource already exists'],
   ] as const;
   for (const [driverMessage, message] of examples) {
-    const original = new DomainError('DATABASE_CONFLICT', 'Resource already exists', {
+    const original = new InfrastructureError('DATABASE_CONFLICT', 'Resource already exists', {
       cause: driverMessage ? new Error(driverMessage) : undefined,
     });
     const query: UserRepoQueryFn = async () => {
@@ -191,4 +191,29 @@ test('user duplicate errors are translated at the repository boundary', async ()
   };
   const repository = createUserRepository({ query, withTransaction: (work) => work({ query }) });
   await assert.rejects(repository.create(NEW_USER_INPUT), (error) => error === unexpected);
+});
+
+test('password changes are bound atomic writes guarded by the verified version', async () => {
+  const calls: QueryCall[] = [];
+  const credential = { password: 'old-hash', auth_version: 7 };
+  const query: UserRepoQueryFn = async (sql, params) => {
+    calls.push({ sql, params });
+    if (sql.startsWith('SELECT')) return [credential];
+    return { affectedRows: params?.[2] === 7 ? 1 : 0 };
+  };
+  const repository = createUserRepository({ query, withTransaction: (work) => work({ query }) });
+  assert.deepEqual(await repository.findPasswordById(2), credential);
+  assert.equal(await repository.replacePassword(2, 7, 'new-hash'), true);
+  assert.equal(await repository.replacePassword(2, 6, 'different-hash'), false);
+  assert.deepEqual(calls, [
+    { sql: 'SELECT password, auth_version FROM user WHERE id = ? LIMIT 1', params: [2] },
+    {
+      sql: 'UPDATE user SET password = ?, auth_version = auth_version + 1 WHERE id = ? AND auth_version = ?',
+      params: ['new-hash', 2, 7],
+    },
+    {
+      sql: 'UPDATE user SET password = ?, auth_version = auth_version + 1 WHERE id = ? AND auth_version = ?',
+      params: ['different-hash', 2, 6],
+    },
+  ]);
 });

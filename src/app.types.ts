@@ -3,13 +3,13 @@ import type {
   AuthUseCases,
   AuthUserReader,
   CredentialReader,
-  PasswordHasher,
   TokenSigner,
   TokenVerifier,
 } from './modules/auth/services/auth.ports.ts';
 import type { UserRepository, UserUseCases } from './modules/users/services/user.ports.ts';
 import type { Observability } from './shared/middleware/observability.types.ts';
 import type { RedisClient } from './shared/middleware/rate-limit.types.ts';
+import type { PasswordHasher } from './shared/ports/password-hasher.port.ts';
 
 type AppLogger = Pick<Console, 'info' | 'warn' | 'error'>;
 
@@ -23,6 +23,7 @@ export interface CreateAppOptions {
   users: UserUseCases;
   authentication: AuthUseCases;
   sessionAuth: AuthDependencies;
+  loginAccountKeySecret: string;
   observability: Observability;
   logger?: AppLogger;
   corsOrigins?: readonly string[];
