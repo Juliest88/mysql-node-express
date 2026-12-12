@@ -25,7 +25,7 @@ import HttpException from '../utils/HttpException.utils.js';
 
 /**
  * @typedef {object} TokenSigner
- * @property {(userId: number, authVersion: number) => Promise<string>} sign
+ * @property {(userId: number, authVersion?: number) => string | Promise<string>} sign
  */
 
 /**

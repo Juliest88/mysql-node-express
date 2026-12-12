@@ -21,7 +21,7 @@ import HttpException from '../utils/HttpException.utils.js';
 /**
  * @typedef {object} AuthDependencies
  * @property {{ findAuthUser: (id: number) => Promise<AuthUser | null> }} repository
- * @property {{ verify: (token: string) => Promise<TokenPayload> }} tokens
+ * @property {{ verify: (token: string) => TokenPayload | Promise<TokenPayload> }} tokens
  */
 
 /** @typedef {import('express').Request & { currentUser?: AuthUser }} AuthenticatedRequest */
