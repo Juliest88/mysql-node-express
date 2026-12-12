@@ -20,6 +20,7 @@ const SAFE_NAMES: ReadonlySet<unknown> = new Set([
 ]);
 
 const DIAGNOSTICS = new Map<string, string>([
+  ['DB_DEADLOCK', 'Database deadlock'],
   ['DB_ACQUIRE_TIMEOUT', 'Database connection acquisition timed out'],
   ['DB_COMMAND_TIMEOUT', 'Database operation timed out'],
   ['DB_SCHEMA_NOT_READY', 'Database schema is not ready'],
