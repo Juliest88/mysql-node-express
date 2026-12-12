@@ -10,6 +10,8 @@ const spec = JSON.parse(
   readFileSync(new URL('../src/config/openapi.json', import.meta.url), 'utf8'),
 );
 
+const cloneSpec = () => structuredClone(spec);
+
 test('OpenAPI contains explicit operations, security and valid local references', () => {
   assert.deepEqual(inspectApi(spec), []);
 });
@@ -31,7 +33,7 @@ test('OpenAPI user and session responses match the public user fields', () => {
 });
 
 test('API gate catches broken references and undocumented deprecations', () => {
-  const broken = structuredClone(spec);
+  const broken = cloneSpec();
   broken.paths['/health'].get.deprecated = true;
   broken.paths['/health'].get.responses['200'].content['application/json'].schema.$ref =
     '#/missing';
@@ -46,7 +48,7 @@ test('API gate catches broken references and undocumented deprecations', () => {
 });
 
 test('API gate reports unresolved references without cascading contract errors', () => {
-  const broken = structuredClone(spec);
+  const broken = cloneSpec();
   broken.paths['/health'] = { $ref: '#/components/pathItems/Missing' };
   broken.paths['/api/v1/users'].post.requestBody = {
     $ref: '#/components/requestBodies/Missing',
@@ -66,7 +68,7 @@ test('API gate reports unresolved references without cascading contract errors',
 });
 
 test('API gate reports circular reference chains without rejecting recursive schemas', () => {
-  const circular = structuredClone(spec);
+  const circular = cloneSpec();
   circular.paths['/health'] = { $ref: '#/components/pathItems/A' };
   circular.components.pathItems = {
     A: { $ref: '#/components/pathItems/B' },
@@ -77,7 +79,7 @@ test('API gate reports circular reference chains without rejecting recursive sch
     'Circular reference chain: #/components/pathItems/A, #/components/pathItems/B',
   ]);
 
-  const recursive = structuredClone(spec);
+  const recursive = cloneSpec();
   recursive.components.schemas.Node = {
     type: 'object',
     properties: {
@@ -89,7 +91,7 @@ test('API gate reports circular reference chains without rejecting recursive sch
 });
 
 test('API gate reports malformed references directly', () => {
-  const malformed = structuredClone(spec);
+  const malformed = cloneSpec();
   malformed.paths['/health'].get.responses['200'].content['application/json'].schema.$ref = 42;
 
   assert.deepEqual(inspectApi(malformed), ['Invalid $ref: expected a string']);
@@ -101,6 +103,7 @@ test('architecture gate catches forbidden dependencies and cycles', () => {
     ['controllers/user.js', ['models/user.js']],
   ]);
   const issues = checkGraph(graph);
+
   assert.ok(issues.some((issue) => issue.startsWith('Forbidden dependency')));
   assert.ok(issues.some((issue) => issue.startsWith('Circular dependency')));
 });

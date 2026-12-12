@@ -3,20 +3,28 @@ import { test } from 'node:test';
 
 import { createAppLogger } from '../src/utils/logger.utils.js';
 
-const renderedMessage = Symbol.for('message');
-const levelSymbol = Symbol.for('level');
+const RENDERED_MESSAGE = Symbol.for('message');
+const LEVEL_SYMBOL = Symbol.for('level');
+
+const transformInfo = (logger, info) =>
+  logger.format.transform(
+    { level: 'info', [LEVEL_SYMBOL]: 'info', ...info },
+    logger.format.options,
+  );
 
 test('development logger formats messages, metadata and stack traces', (t) => {
   const logger = createAppLogger({ nodeEnv: 'development', level: 'debug' });
   t.after(() => logger.close());
-  const transform = (info) =>
-    logger.format.transform(
-      { level: 'info', [levelSymbol]: 'info', ...info },
-      logger.format.options,
-    )[renderedMessage];
-  assert.match(transform({ message: 'plain' }), /plain/);
-  assert.match(transform({ message: 'metadata', requestId: 'fixture' }), /"requestId":"fixture"/);
-  assert.match(transform({ message: 'failure', stack: 'fixture stack' }), /fixture stack/);
+
+  assert.match(transformInfo(logger, { message: 'plain' })[RENDERED_MESSAGE], /plain/);
+  assert.match(
+    transformInfo(logger, { message: 'metadata', requestId: 'fixture' })[RENDERED_MESSAGE],
+    /"requestId":"fixture"/,
+  );
+  assert.match(
+    transformInfo(logger, { message: 'failure', stack: 'fixture stack' })[RENDERED_MESSAGE],
+    /fixture stack/,
+  );
   assert.equal(logger.level, 'debug');
 });
 
@@ -27,10 +35,9 @@ test('test logger is silent and production logger emits JSON', (t) => {
     silent.close();
     production.close();
   });
+
   assert.equal(silent.silent, true);
-  const info = production.format.transform(
-    { level: 'info', [levelSymbol]: 'info', message: 'fixture' },
-    production.format.options,
-  );
-  assert.equal(JSON.parse(info[renderedMessage]).message, 'fixture');
+
+  const info = transformInfo(production, { message: 'fixture' });
+  assert.equal(JSON.parse(info[RENDERED_MESSAGE]).message, 'fixture');
 });

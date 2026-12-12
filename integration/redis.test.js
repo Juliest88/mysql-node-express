@@ -12,7 +12,18 @@ import { createApp } from '../src/app.js';
 import { createRedis } from '../src/infrastructure/redis.js';
 import { createRateLimiter } from '../src/middleware/rate-limit.js';
 
-function buildApp(redis, prefix) {
+const REQUEST_DEADLINE_MS = 2_000;
+const OUTAGE_MS = 5_000;
+const RECOVERY_TIMEOUT_MS = 10_000;
+const RECOVERY_POLL_MS = 100;
+
+function requireRedisUrl() {
+  const url = process.env.REDIS_URL;
+  assert.ok(url, 'Set REDIS_URL and start Redis before integration tests');
+  return url;
+}
+
+function buildLimitedApp(redis, prefix) {
   const app = express();
   app.use(createRateLimiter({ limit: 2, skip: () => false, prefix, redis, windowMs: 10_000 }));
   app.get('/', (_req, res) => res.sendStatus(200));
@@ -20,22 +31,23 @@ function buildApp(redis, prefix) {
 }
 
 test('Redis shares rate limits across independent API instances and isolates prefixes', async () => {
-  const url = process.env.REDIS_URL;
-  assert.ok(url, 'Set REDIS_URL and start Redis before integration tests');
+  const url = requireRedisUrl();
   const first = createRedis({ url, logger: console });
   const second = createRedis({ url, logger: console });
   const prefix = `integration:${randomUUID()}:`;
+
   try {
     await Promise.all([first.connect(), second.connect()]);
     assert.equal(await first.ready(), 'PONG');
-    const app1 = buildApp(first, prefix);
-    const app2 = buildApp(second, prefix);
+
+    const app1 = buildLimitedApp(first, prefix);
+    const app2 = buildLimitedApp(second, prefix);
     await request(app1).get('/').expect(200);
     await request(app2).get('/').expect(200);
     await request(app1).get('/').expect(429);
-    await request(buildApp(second, `${prefix}other:`))
-      .get('/')
-      .expect(200);
+
+    const isolatedApp = buildLimitedApp(second, `${prefix}other:`);
+    await request(isolatedApp).get('/').expect(200);
   } finally {
     await Promise.all([first.close(), second.close()]);
   }
@@ -45,12 +57,18 @@ test('Redis shares rate limits across independent API instances and isolates pre
 async function createRedisProxy(target) {
   const pairs = new Map();
   let online = true;
+
+  const dropConnections = () => {
+    for (const downstream of pairs.keys()) downstream.destroy();
+  };
+
   const server = createServer((downstream) => {
     downstream.on('error', () => downstream.destroy());
     if (!online) {
       downstream.destroy();
       return;
     }
+
     const upstream = connect({
       host: target.hostname.replace(/^\[|\]$/g, ''),
       port: Number(target.port || 6379),
@@ -64,8 +82,10 @@ async function createRedisProxy(target) {
     });
     downstream.pipe(upstream).pipe(downstream);
   });
+
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
+
   const url = new URL(target);
   url.hostname = '127.0.0.1';
   url.port = String(server.address().port);
@@ -75,65 +95,88 @@ async function createRedisProxy(target) {
     holdReplies() {
       for (const upstream of pairs.values()) upstream.pause();
     },
-    setOnline(value) {
-      online = value;
-      if (!online) for (const downstream of pairs.keys()) downstream.destroy();
+    goOffline() {
+      online = false;
+      dropConnections();
+    },
+    goOnline() {
+      online = true;
     },
     close() {
-      for (const downstream of pairs.keys()) downstream.destroy();
+      dropConnections();
       return new Promise((resolve) => server.close(resolve));
     },
   };
+}
+
+const getWithDeadline = (api, path) => api.get(path).timeout({ deadline: REQUEST_DEADLINE_MS });
+
+/** Polls readiness until it stops returning 503 or time runs out, then returns the status. */
+async function waitForRecovery(api) {
+  const deadline = Date.now() + RECOVERY_TIMEOUT_MS;
+  let status;
+
+  do {
+    ({ status } = await getWithDeadline(api, '/health'));
+    if (status !== 503) break;
+    await delay(RECOVERY_POLL_MS);
+  } while (Date.now() < deadline);
+
+  return status;
 }
 
 test(
   'the API bounds Redis reply waits and recovers from a sustained disconnect',
   { timeout: 25_000 },
   async (t) => {
-    const target = new URL(process.env.REDIS_URL);
+    const target = new URL(requireRedisUrl());
     if (target.protocol !== 'redis:') {
       t.skip('The TCP fault-injection test requires a local non-TLS Redis service');
       return;
     }
+
     const proxy = await createRedisProxy(target);
     const logger = { error() {} };
     const redis = createRedis({ url: proxy.url, logger, commandTimeoutMs: 250 });
+
     try {
       await redis.connect();
-      const app = createApp({
-        repository: {},
-        passwords: {},
-        tokens: {},
-        logger,
-        checkHealth: () => redis.ready(),
-        redis,
-      });
-      const api = request(app);
+      const api = request(
+        createApp({
+          repository: {},
+          passwords: {},
+          tokens: {},
+          logger,
+          checkHealth: () => redis.ready(),
+          redis,
+        }),
+      );
       await api.get('/openapi.json').expect(200);
       await api.get('/health').expect(200);
 
       // TCP stays open, but the client receives no Redis replies.
       proxy.holdReplies();
-      await api.get('/openapi.json').timeout({ deadline: 2_000 }).expect(503);
-      await api.get('/health').timeout({ deadline: 2_000 }).expect(503);
+      await getWithDeadline(api, '/openapi.json').expect(503);
+      await getWithDeadline(api, '/health').expect(503);
 
-      proxy.setOnline(false);
-      await api.get('/openapi.json').timeout({ deadline: 2_000 }).expect(503);
-      await delay(5_000);
-      proxy.setOnline(true);
+      proxy.goOffline();
+      await getWithDeadline(api, '/openapi.json').expect(503);
+      await delay(OUTAGE_MS);
+      proxy.goOnline();
 
       // Allow capped reconnect backoff, but do not restart the app or the client.
-      let status = 503;
-      const deadline = Date.now() + 10_000;
-      while (status === 503 && Date.now() < deadline) {
-        status = (await api.get('/health').timeout({ deadline: 2_000 })).status;
-        if (status === 503) await delay(100);
-      }
-      assert.equal(status, 200, 'readiness should recover after Redis becomes reachable');
+      assert.equal(
+        await waitForRecovery(api),
+        200,
+        'readiness should recover after Redis becomes reachable',
+      );
       await api.get('/openapi.json').expect(200);
     } finally {
-      await redis.close();
-      await proxy.close();
+      try {
+        await redis.close();
+      } finally {
+        await proxy.close();
+      }
     }
   },
 );
