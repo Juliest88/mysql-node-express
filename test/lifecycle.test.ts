@@ -9,7 +9,10 @@ import { promisify } from 'node:util';
 
 import express from 'express';
 
-import { createPasswordService, createTokenService } from '../src/infrastructure/auth.adapters.ts';
+import {
+  createPasswordService,
+  createTokenService,
+} from '../src/modules/auth/infrastructure/auth.adapters.ts';
 import {
   main,
   registerShutdownHandlers,

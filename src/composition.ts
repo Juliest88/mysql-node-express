@@ -1,8 +1,8 @@
 import type { AppPasswordHasher, AppTokenService, AppUserRepository } from './app.types.ts';
-import { createObservability } from './middleware/observability.ts';
-import { AuthService } from './services/auth.service.ts';
-import type { RefreshSessions } from './services/refresh-token.ports.ts';
-import { UserService } from './services/user.service.ts';
+import { AuthService } from './modules/auth/services/auth.service.ts';
+import type { RefreshSessions } from './modules/auth/services/refresh-token.ports.ts';
+import { UserService } from './modules/users/services/user.service.ts';
+import { createObservability } from './shared/middleware/observability.ts';
 
 interface Dependencies {
   repository: AppUserRepository;

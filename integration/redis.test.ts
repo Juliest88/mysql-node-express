@@ -8,8 +8,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
 import request from 'supertest';
 
-import { createRedis } from '../src/infrastructure/redis.ts';
-import { createRateLimiter } from '../src/middleware/rate-limit.ts';
+import { createRedis } from '../src/shared/infrastructure/redis.ts';
+import { createRateLimiter } from '../src/shared/middleware/rate-limit.ts';
 import { createApp } from '../test/helpers/create-app.ts';
 
 const REQUEST_DEADLINE_MS = 2_000;

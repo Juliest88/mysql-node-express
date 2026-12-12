@@ -7,9 +7,9 @@ import type { Request, Response } from 'express';
 import express from 'express';
 import request from 'supertest';
 
-import { createRedis } from '../src/infrastructure/redis.ts';
-import { createRateLimiter } from '../src/middleware/rate-limit.ts';
 import { main, registerShutdownHandlers } from '../src/server.ts';
+import { createRedis } from '../src/shared/infrastructure/redis.ts';
+import { createRateLimiter } from '../src/shared/middleware/rate-limit.ts';
 import { createApp } from './helpers/create-app.ts';
 import { startTestServer } from './helpers/start-test-server.ts';
 

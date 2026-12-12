@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import express from 'express';
 import request from 'supertest';
 
-import { createObservability } from '../src/middleware/observability.ts';
+import { createObservability } from '../src/shared/middleware/observability.ts';
 
 type ObservabilityInstance = ReturnType<typeof createObservability>;
 type ObservabilityMiddleware = ObservabilityInstance['middleware'];

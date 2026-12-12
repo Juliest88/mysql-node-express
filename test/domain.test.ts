@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { isUserRole } from '../src/constants/user-role.ts';
-import { toPublicUser, toUserSession } from '../src/dtos/user.dto.ts';
-import { hasAnyRole, registrationRole } from '../src/models/user.model.ts';
-import type { PublicUser } from '../src/models/user.types.ts';
-import { createUserRepository } from '../src/repositories/user.repository.ts';
-import type { UserRepository } from '../src/services/user.ports.ts';
-import { UserService } from '../src/services/user.service.ts';
-import type { UserPage } from '../src/services/user.types.ts';
+import { toUserSession } from '../src/modules/auth/dtos/auth.dto.ts';
+import { isUserRole } from '../src/modules/users/constants/user-role.ts';
+import { toPublicUser } from '../src/modules/users/dtos/user.dto.ts';
+import { hasAnyRole, registrationRole } from '../src/modules/users/models/user.model.ts';
+import type { PublicUser } from '../src/modules/users/models/user.types.ts';
+import { createUserRepository } from '../src/modules/users/repositories/user.repository.ts';
+import type { UserRepository } from '../src/modules/users/services/user.ports.ts';
+import { UserService } from '../src/modules/users/services/user.service.ts';
+import type { UserPage } from '../src/modules/users/services/user.types.ts';
 
 type UserRow = Record<string, unknown>;
 type QueryExecutor = Parameters<typeof createUserRepository>[0]['query'];
