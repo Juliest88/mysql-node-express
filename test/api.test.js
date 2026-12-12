@@ -328,3 +328,40 @@ test('credential updates revoke prior sessions and expose aggregate auth metrics
   assert.match(metrics.text, /^login_failure_total 1$/m);
   assert.doesNotMatch(metrics.text, /example\.com|replacement-secret|auth_version/);
 });
+
+test('normalizes international email domains consistently across registration, update and login', async () => {
+  const emails = [];
+  const email = 'Alice@café.example';
+  const normalized = 'alice@xn--caf-dma.example';
+  const app = appWith({
+    create: async (user) => {
+      emails.push(user.email);
+      return member.id;
+    },
+    update: async (_id, user) => {
+      emails.push(user.email);
+      return true;
+    },
+    findCredentials: async (value) => {
+      emails.push(value);
+      return { ...member, auth_version: 1, password: 'hash:password123' };
+    },
+  });
+  await request(app)
+    .post(base)
+    .send({ ...valid, email })
+    .expect(201);
+  await auth(request(app).patch(`${base}/id/2`))
+    .send({ email })
+    .expect(200);
+  await request(app).post(`${base}/login`).send({ email, password: valid.password }).expect(200);
+  await request(app)
+    .post(base)
+    .send({ ...valid, email: 'álîce@example.com' })
+    .expect(400);
+  await request(app)
+    .post(base)
+    .send({ ...valid, email: 'alice@a\u200c.example' })
+    .expect(400);
+  assert.deepEqual(emails, [normalized, normalized, normalized]);
+});

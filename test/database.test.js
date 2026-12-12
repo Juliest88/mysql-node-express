@@ -3,10 +3,10 @@ import { test } from 'node:test';
 
 import { createDatabase } from '../src/db/index.js';
 
-function fixture(overrides = {}) {
+function fixture(overrides = {}, options = {}) {
   const calls = [];
   const connection = {
-    ping: async () => calls.push('ping'),
+    destroy: () => calls.push('destroy'),
     release: () => calls.push('release'),
     beginTransaction: async () => calls.push('begin'),
     commit: async () => calls.push('commit'),
@@ -15,16 +15,18 @@ function fixture(overrides = {}) {
     ...overrides,
   };
   const pool = {
-    getConnection: async () => connection,
-    execute: connection.execute,
+    getConnection: options.acquire ?? (async () => connection),
     end: async () => calls.push('end'),
   };
-  return { db: createDatabase({}, { createPool: () => pool }), calls };
+  return {
+    db: createDatabase({}, { createPool: () => pool, timeoutMs: options.timeoutMs }),
+    calls,
+  };
 }
 
 test('database readiness releases its connection even on failure', async () => {
   const { db, calls } = fixture({
-    ping: async () => {
+    execute: async () => {
       throw new Error('offline');
     },
   });
@@ -96,7 +98,7 @@ test('database preserves original failure even if rollback fails', async () => {
     }),
     /original/,
   );
-  assert.deepEqual(calls, ['begin', 'release']);
+  assert.deepEqual(calls, ['begin', 'destroy']);
 });
 
 test('duplicate SQL errors map to safe HTTP conflict', async () => {
@@ -111,13 +113,14 @@ test('duplicate SQL errors map to safe HTTP conflict', async () => {
 test('database readiness and query succeed with explicit bound parameters', async () => {
   const { db, calls } = fixture({
     execute: async (sql, params) => {
+      if (sql === 'SELECT auth_version FROM user LIMIT 0') return [[]];
       assert.equal(sql, 'SELECT ?');
       assert.deepEqual(params, [7]);
       return [[{ id: 7 }]];
     },
   });
   await db.ready();
-  assert.deepEqual(calls, ['ping', 'release']);
+  assert.deepEqual(calls, ['release']);
   assert.deepEqual(await db.query('SELECT ?', [7]), [{ id: 7 }]);
   assert.deepEqual(await db.withTransaction(({ query }) => query('SELECT ?', [7])), [{ id: 7 }]);
 });
@@ -149,10 +152,80 @@ test('database maps known errors and preserves unknown failures', async () => {
     db.withTransaction(({ query }) => query('SELECT')),
     (actual) => actual === error,
   );
-  assert.deepEqual(calls, ['begin', 'rollback', 'release']);
+  assert.deepEqual(calls, ['release', 'begin', 'rollback', 'release']);
 });
 
 test('default pool can be created and closed without opening a connection', async () => {
   const db = createDatabase({ host: '127.0.0.1', user: 'fixture' });
   await db.close();
+});
+
+test('readiness refuses a missing user schema or credential migration', async () => {
+  for (const code of ['ER_NO_SUCH_TABLE', 'ER_BAD_FIELD_ERROR']) {
+    const { db, calls } = fixture({
+      execute: async (sql) => {
+        assert.equal(sql, 'SELECT auth_version FROM user LIMIT 0');
+        throw Object.assign(new Error('missing schema'), { code });
+      },
+    });
+    await assert.rejects(db.ready(), { status: 503, code: 'DB_SCHEMA_NOT_READY' });
+    assert.deepEqual(calls, ['release']);
+  }
+});
+
+test('acquire deadline releases a connection that arrives after the deadline', async () => {
+  const events = [];
+  const pending = Promise.withResolvers();
+  const { db } = fixture({}, { timeoutMs: 15, acquire: () => pending.promise });
+  await assert.rejects(db.query('SELECT 1'), { status: 503, code: 'DB_ACQUIRE_TIMEOUT' });
+  pending.resolve({ release: () => events.push('late release') });
+  await pending.promise;
+  assert.deepEqual(events, ['late release']);
+});
+
+test('acquire errors before the deadline are preserved', async () => {
+  const error = new Error('pool disconnected');
+  const { db } = fixture(
+    {},
+    {
+      acquire: async () => {
+        throw error;
+      },
+    },
+  );
+  await assert.rejects(db.query('SELECT 1'), (actual) => actual === error);
+});
+
+test('a stalled MySQL command discards its connection and the next query can succeed', async () => {
+  const stalled = Promise.withResolvers();
+  let commands = 0;
+  const { db, calls } = fixture(
+    {
+      execute: () => (++commands === 1 ? stalled.promise : Promise.resolve([[{ id: 1 }]])),
+    },
+    { timeoutMs: 15 },
+  );
+  await assert.rejects(db.query('SELECT 1'), { status: 503, code: 'DB_COMMAND_TIMEOUT' });
+  assert.deepEqual(calls, ['destroy']);
+  assert.deepEqual(await db.query('SELECT 1'), [{ id: 1 }]);
+  stalled.reject(new Error('closed'));
+  assert.deepEqual(calls, ['destroy', 'release']);
+});
+
+test('a command timeout in a transaction prevents reuse and further commands', async () => {
+  const stalled = Promise.withResolvers();
+  const { db, calls } = fixture({ execute: () => stalled.promise }, { timeoutMs: 15 });
+  await assert.rejects(
+    db.withTransaction(({ query }) => query('SELECT 1')),
+    { status: 503, code: 'DB_COMMAND_TIMEOUT' },
+  );
+  assert.deepEqual(calls, ['begin', 'destroy']);
+});
+
+test('a pool request that rejects after its deadline is handled', async () => {
+  const pending = Promise.withResolvers();
+  const { db } = fixture({}, { timeoutMs: 15, acquire: () => pending.promise });
+  await assert.rejects(db.query('SELECT 1'), { status: 503, code: 'DB_ACQUIRE_TIMEOUT' });
+  pending.reject(new Error('late pool failure'));
+  await new Promise((resolve) => setImmediate(resolve));
 });

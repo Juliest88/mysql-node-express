@@ -82,7 +82,9 @@ describe('Configuration defaults', () => {
   });
 
   test('loads default JWT configuration', () => {
-    const { jwt } = createConfig();
+    const { jwt, dbOperationTimeoutMs } = createConfig();
+
+    assert.equal(dbOperationTimeoutMs, 5_000);
 
     assert.equal(jwt.secret, BASE_ENV.SECRET_JWT);
     assert.equal(jwt.algorithm, 'HS256');
