@@ -19,7 +19,7 @@ type UserDatabase = {
 };
 
 const LOCK_ADMINISTRATORS =
-  'SELECT id = ? AS is_target FROM user FORCE INDEX (PRIMARY) WHERE role = ? ORDER BY id LIMIT 2 FOR UPDATE';
+  'SELECT id = ? AS is_target FROM user WHERE role = ? ORDER BY id LIMIT 2 FOR UPDATE';
 const UNIQUE_CONFLICTS = [
   ['uq_user_email', 'Email is already registered'],
   ['uq_user_username', 'Username is already taken'],
@@ -68,7 +68,7 @@ async function protectedMutation(
 ): Promise<boolean> {
   return database.withTransaction(async ({ query }) => {
     // A locking read observes committed changes even with REPEATABLE READ. Taking
-    // locks in primary-key order before touching the target serializes competing removals.
+    // admin locks in ID order via the role index, before touching the target, serializes removals.
     const administrators = (await query(LOCK_ADMINISTRATORS, [id, USER_ROLE.ADMIN])) as {
       is_target: number;
     }[];
