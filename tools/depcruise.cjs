@@ -1,22 +1,173 @@
-const layerRoot = '^src/(?:(?:modules/(?:auth|users)|shared)/)?';
+// Shadow policy: keep scripts/architecture.ts in CI until parity is verified.
+const featureRoot = '^src/(?:(?:shared|modules/(?:auth|users))/)?';
+const file = (path) => `^src/${path.replaceAll('.', '\\.')}$`;
+const layer = (name) => (name.endsWith('.ts') ? file(name) : `${featureRoot}${name}/`);
+
+const policies = {
+  'server.ts': [
+    'app.ts',
+    'composition.ts',
+    'config',
+    'db',
+    'infrastructure',
+    'repositories',
+    'services',
+    'utils',
+  ],
+
+  'app.types.ts': [],
+  'composition.ts': ['services', 'middleware'],
+  'app.ts': [
+    'config',
+    'controllers',
+    'services',
+    'routes',
+    'middleware',
+    'docs',
+    'constants',
+    'utils',
+  ],
+
+  models: ['constants'],
+  constants: [],
+  dtos: ['models', 'constants'],
+  repositories: ['models', 'constants', 'utils'],
+  services: ['models', 'dtos', 'constants', 'utils'],
+  controllers: ['dtos', 'constants', 'config', 'utils'],
+  routes: ['middleware', 'constants'],
+  middleware: ['models', 'dtos', 'constants', 'config', 'utils'],
+  db: ['config', 'models', 'utils'],
+  infrastructure: ['config', 'utils'],
+  docs: ['config'],
+  config: ['constants'],
+  utils: ['constants'],
+};
+
+// Explicit contracts that may cross a boundary in the type system, never at runtime.
+const typeExceptions = {
+  'app.ts': ['app.types.ts'],
+  'app.types.ts': [
+    'modules/auth/middleware/auth.middleware.types.ts',
+    'shared/middleware/observability.types.ts',
+    'shared/middleware/rate-limit.types.ts',
+    'modules/auth/services/auth.ports.ts',
+    'modules/users/services/user.ports.ts',
+  ],
+  'composition.ts': ['app.types.ts'],
+  dtos: ['modules/auth/services/auth.types.ts'],
+  controllers: [
+    'modules/auth/middleware/auth.middleware.types.ts',
+    'modules/users/middleware/validators/user-validator.types.ts',
+    'modules/users/models/user.types.ts',
+    'modules/auth/services/auth.ports.ts',
+    'modules/auth/services/auth.types.ts',
+    'modules/users/services/user.ports.ts',
+    'modules/users/services/user.types.ts',
+  ],
+  routes: [
+    'modules/users/controllers/user.controller.types.ts',
+    'modules/auth/controllers/auth.controller.ts',
+  ],
+  middleware: [
+    'modules/auth/services/auth.ports.ts',
+    'modules/auth/services/auth.types.ts',
+    'modules/users/services/user.ports.ts',
+  ],
+  infrastructure: ['modules/auth/services/auth.ports.ts', 'modules/auth/services/auth.types.ts'],
+  repositories: [
+    'shared/db/index.ts',
+    'modules/auth/services/auth.ports.ts',
+    'modules/auth/services/auth.types.ts',
+    'modules/auth/services/refresh-token.ports.ts',
+    'modules/auth/services/refresh-token.types.ts',
+    'modules/users/services/user.ports.ts',
+    'modules/users/services/user.types.ts',
+  ],
+};
+
+const forbiddenPackages = {
+  constants: ['express', 'mysql2', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
+
+  models: ['express', 'mysql2', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
+
+  dtos: ['express', 'mysql2', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
+
+  services: ['express', 'mysql2', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
+
+  controllers: ['mysql2', 'bcryptjs', 'jsonwebtoken'],
+};
+
+// Dependency Cruiser distinguishes type declarations and import()-style type queries.
+const typeDependencies = ['type-only', 'type-import'];
+
+function layerRules([name, allowed]) {
+  const slug = name.replaceAll('.', '-');
+  const permitted = [name, ...allowed].map(layer);
+  const exceptions = (typeExceptions[name] ?? []).map(file);
+  const from = { path: layer(name) };
+  return [
+    {
+      name: `layer-${slug}`,
+      severity: 'error',
+      from,
+      to: { path: '^src/', pathNot: permitted, dependencyTypesNot: typeDependencies },
+    },
+    {
+      name: `layer-${slug}-types`,
+      severity: 'error',
+      from,
+      to: {
+        path: '^src/',
+        pathNot: [...permitted, ...exceptions],
+        dependencyTypes: typeDependencies,
+      },
+    },
+  ];
+}
+
+const packageRules = Object.entries(forbiddenPackages).map(([name, packages]) => ({
+  name: `packages-${name}`,
+  severity: 'error',
+  from: { path: layer(name) },
+  to: {
+    path: packages.map((pkg) =>
+      pkg === 'node:fs' ? '^(node:)?fs(?:/promises)?$' : `(^|node_modules/)(@types/)?${pkg}($|/)`,
+    ),
+  },
+}));
 
 module.exports = {
   forbidden: [
-    { name: 'no-cycles', severity: 'error', from: {}, to: { circular: true } },
     {
-      name: 'domain-independent',
+      name: 'no-runtime-cycles',
       severity: 'error',
-      from: { path: `${layerRoot}(models|constants)/` },
-      to: {
-        path: `${layerRoot}(controllers|routes|middleware|services|repositories|db|infrastructure)/`,
-      },
+      from: { path: '^src/' },
+      to: { circular: true, viaOnly: { dependencyTypesNot: typeDependencies } },
     },
     {
-      name: 'controller-no-db',
+      name: 'no-unresolved',
       severity: 'error',
-      from: { path: `${layerRoot}controllers/` },
-      to: { path: `${layerRoot}(db|repositories|infrastructure)/` },
+      from: { path: '^src/' },
+      to: { couldNotResolve: true },
     },
+    {
+      name: 'no-imports-outside-src',
+      severity: 'error',
+      from: { path: '^src/' },
+      to: { dependencyTypes: ['local'], pathNot: '^src/' },
+    },
+    {
+      name: 'unregistered-layer',
+      severity: 'error',
+      from: { path: '^src/', pathNot: Object.keys(policies).map(layer) },
+      to: {},
+    },
+    ...Object.entries(policies).flatMap(layerRules),
+    ...packageRules,
   ],
-  options: { doNotFollow: { path: 'node_modules' } },
+  options: {
+    doNotFollow: { path: 'node_modules' },
+    tsPreCompilationDeps: 'specify',
+    tsConfig: { fileName: 'tsconfig.json' },
+  },
 };
