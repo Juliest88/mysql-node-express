@@ -2,8 +2,7 @@ import type { RequestHandler } from 'express';
 import { body, validationResult } from 'express-validator';
 
 import HttpException from '../../../shared/utils/HttpException.utils.ts';
-
-const REFRESH_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+import { REFRESH_TOKEN_PATTERN } from '../constants/refresh-token-format.ts';
 
 export const validateRefreshToken: RequestHandler[] = [
   body('refresh_token')

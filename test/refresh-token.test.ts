@@ -4,6 +4,11 @@ import { test } from 'node:test';
 
 import request from 'supertest';
 
+import spec from '../src/config/openapi.json' with { type: 'json' };
+import {
+  REFRESH_TOKEN_BYTES,
+  REFRESH_TOKEN_PATTERN,
+} from '../src/modules/auth/constants/refresh-token-format.ts';
 import { createTokenService } from '../src/modules/auth/infrastructure/auth.adapters.ts';
 import { createRefreshTokenRepository } from '../src/modules/auth/repositories/refresh-token.repository.ts';
 import { RefreshTokenService } from '../src/modules/auth/services/refresh-token.service.ts';
@@ -291,4 +296,29 @@ test('refresh and logout return the same safe validation error for malformed tok
       assert.ok(!text.includes('fixture-secret'));
     }
   }
+});
+
+test('issued refresh tokens match the OpenAPI format and extra fields remain accepted', async () => {
+  const schema = spec.components.schemas.RefreshRequest.properties.refresh_token;
+  assert.equal(schema.pattern, REFRESH_TOKEN_PATTERN.source);
+
+  const { api, user } = makeSessionApp();
+  const { body: login } = await api
+    .post('/api/v1/users/login')
+    .send({ email: user.email, password: 'fixture' })
+    .expect(200);
+  const token: unknown = login.refresh_token;
+  assert.ok(typeof token === 'string');
+  assert.match(token, REFRESH_TOKEN_PATTERN);
+  assert.equal(Buffer.from(token, 'base64url').length, REFRESH_TOKEN_BYTES);
+
+  const { body: refresh } = await api
+    .post('/api/v1/users/refresh')
+    .send({ refresh_token: login.refresh_token, client_metadata: 'fixture' })
+    .expect(200);
+  assert.match(refresh.refresh_token, REFRESH_TOKEN_PATTERN);
+  await api
+    .post('/api/v1/users/logout')
+    .send({ refresh_token: refresh.refresh_token, client_metadata: 'fixture' })
+    .expect(204);
 });
