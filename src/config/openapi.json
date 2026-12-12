@@ -1152,7 +1152,7 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "description": "Login rate limit exceeded for this IP address or account"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
@@ -1235,7 +1235,7 @@
             }
           },
           "429": {
-            "description": "Login rate limit exceeded for this IP address or account"
+            "description": "Refresh rate limit exceeded"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"

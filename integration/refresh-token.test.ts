@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import { test } from 'node:test';
 
 import request from 'supertest';
 
 import { loadConfig } from '../src/config/index.ts';
+import { createRefreshTokenRepository } from '../src/modules/auth/repositories/refresh-token.repository.ts';
 import { createUserRepository } from '../src/modules/users/repositories/user.repository.ts';
 import { main } from '../src/server.ts';
 import { createDatabase } from '../src/shared/db/index.ts';
@@ -123,3 +124,46 @@ test('MySQL-backed refresh sessions', { timeout: 20_000 }, async (t) => {
     });
   });
 });
+
+test('rotation rejects a refresh token that expires between its locking read and insert', async () =>
+  withRegisteredUser(async ({ api, database, email }) => {
+    const { body } = await api
+      .post('/api/v1/users/login')
+      .send({ email, password: PASSWORD })
+      .expect(200);
+    const original = createHash('sha256')
+      .update(body.refresh_token as string)
+      .digest();
+    const replacement = randomBytes(32);
+
+    const repository = createRefreshTokenRepository({
+      query: database.query,
+      withTransaction: (work) =>
+        database.withTransaction(({ query }) =>
+          work({
+            async query(sql, params) {
+              const rows = await query(sql, params);
+              if (sql.includes('expires_at > UTC_TIMESTAMP(6) FOR UPDATE')) {
+                assert.ok(Array.isArray(rows) && rows.length === 1);
+                // Move the test fixture's deadline into the past between the two statements.
+                await query(
+                  'UPDATE refresh_tokens SET expires_at = UTC_TIMESTAMP(6) WHERE token_hash = ?',
+                  [original],
+                );
+              }
+              return rows;
+            },
+          }),
+        ),
+    });
+
+    assert.equal(await repository.rotate(original, replacement), null);
+    assert.deepEqual(
+      await database.query('SELECT used FROM refresh_tokens WHERE token_hash = ?', [original]),
+      [{ used: 0 }],
+    );
+    assert.deepEqual(
+      await database.query('SELECT used FROM refresh_tokens WHERE token_hash = ?', [replacement]),
+      [],
+    );
+  }));
