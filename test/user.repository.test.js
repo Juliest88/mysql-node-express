@@ -12,17 +12,19 @@ test('lookup statements bind values and expose credentials only for email lookup
   });
 
   assert.deepEqual(await repository.findById(1), row);
+  assert.deepEqual(await repository.findAuthUser(1), row);
   assert.deepEqual(await repository.findByUsername('alice'), row);
   assert.deepEqual(await repository.findCredentials('alice@example.com'), row);
   assert.equal(await repository.findByUsername('missing'), null);
   assert.match(calls[0].sql, /WHERE id = \? LIMIT 1$/);
-  assert.match(calls[1].sql, /WHERE username = \? LIMIT 1$/);
-  assert.doesNotMatch(calls[0].sql, /password|SELECT \*/i);
+  assert.match(calls[1].sql, /, auth_version FROM user WHERE id = \? LIMIT 1$/);
+  assert.match(calls[2].sql, /WHERE username = \? LIMIT 1$/);
+  assert.doesNotMatch(calls[0].sql, /password|auth_version|SELECT \*/i);
   assert.doesNotMatch(calls[1].sql, /password|SELECT \*/i);
-  assert.match(calls[2].sql, /, password FROM user WHERE email = \? LIMIT 1$/);
+  assert.match(calls[3].sql, /, password, auth_version FROM user WHERE email = \? LIMIT 1$/);
   assert.deepEqual(
     calls.map(({ params }) => params),
-    [[1], ['alice'], ['alice@example.com'], ['missing']],
+    [[1], [1], ['alice'], ['alice@example.com'], ['missing']],
   );
 });
 
@@ -52,9 +54,19 @@ test('update filters undefined values and reports whether a row changed', async 
   });
   assert.equal(await repository.update(1, { first_name: 'Ana', age: undefined }), true);
   assert.equal(await repository.update(999, { role: 'Admin' }), false);
+  assert.equal(await repository.update(1, { password: 'hash', email: 'next@example.com' }), true);
+  assert.equal(await repository.update(1, { email: 'next@example.com' }), true);
   assert.deepEqual(calls, [
     { sql: 'UPDATE user SET first_name = ? WHERE id = ?', params: ['Ana', 1] },
     { sql: 'UPDATE user SET role = ? WHERE id = ?', params: ['Admin', 999] },
+    {
+      sql: 'UPDATE user SET password = ?, email = ?, auth_version = auth_version + 1 WHERE id = ?',
+      params: ['hash', 'next@example.com', 1],
+    },
+    {
+      sql: 'UPDATE user SET email = ?, auth_version = auth_version + 1 WHERE id = ?',
+      params: ['next@example.com', 1],
+    },
   ]);
 });
 

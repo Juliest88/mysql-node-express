@@ -61,8 +61,9 @@ test('token service signs and verifies the user identity', () => {
     algorithm: 'HS256',
     expiresIn: '1h',
   });
-  const token = tokens.sign(42);
+  const token = tokens.sign(42, 7);
   const claims = tokens.verify(token);
+  assert.equal(claims.av, 7);
   assert.equal(claims.sub, '42');
   assert.equal(claims.user_id, '42');
   assert.throws(() => tokens.verify('invalid'));
