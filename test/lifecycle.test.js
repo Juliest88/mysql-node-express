@@ -10,6 +10,7 @@ import {
   startHttpServer,
   main,
 } from '../src/server.js';
+import { startTestServer } from './helpers/start-test-server.js';
 
 test('HTTP server starts on an ephemeral port and serves requests', async () => {
   const server = await startHttpServer(
@@ -165,32 +166,13 @@ test('shutdown timeout forces exit without waiting in real time', async (t) => {
   assert.equal(clear.mock.callCount(), 1);
 });
 
-test('main starts a real HTTP server with injected database and shutdown registration', async () => {
-  const database = { ready: async () => {}, query: async () => [], close: async () => {} };
-  let registered;
-  const server = await main({
-    config: {
-      port: 0,
-      bcryptRounds: 4,
-      jwt: { secret: 'test-only-secret-material'.repeat(2), algorithm: 'HS256', expiresIn: '1h' },
-      corsOrigins: [],
-      enableDocs: false,
-      requestLimit: 100,
-    },
-    database,
-    registerShutdown: (args) => {
-      registered = args;
-    },
-  });
-  try {
-    assert.equal(registered.server, server);
-    assert.equal(registered.database, database);
-    const response = await fetch(`http://127.0.0.1:${server.address().port}/health`);
-    assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { status: 'ok' });
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
+test('main starts a real HTTP server with injected database and shutdown registration', async (t) => {
+  const { server, database, registered } = await startTestServer(t);
+  assert.equal(registered.server, server);
+  assert.equal(registered.database, database);
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/health`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { status: 'ok' });
 });
 
 test('startup preserves the original failure when database cleanup also fails', async () => {

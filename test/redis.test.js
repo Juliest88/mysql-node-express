@@ -7,6 +7,7 @@ import { createApp } from '../src/app.js';
 import { createRedis } from '../src/infrastructure/redis.js';
 import { createRateLimiter } from '../src/middleware/rate-limit.js';
 import { main, registerShutdownHandlers } from '../src/server.js';
+import { startTestServer } from './helpers/start-test-server.js';
 
 function fakeRedis() {
   return {
@@ -145,28 +146,8 @@ test('Redis failures return a sanitized 503 through the real app and recover', a
 test('main uses injected Redis for readiness and registers it for shutdown', async (t) => {
   const redis = fakeRedis();
   redis.ready = t.mock.fn(async () => 'PONG');
-  const database = { ready: async () => {}, query: async () => [], close: async () => {} };
-  let registered;
-  const server = await main({
-    config: {
-      port: 0,
-      bcryptRounds: 4,
-      jwt: { secret: 'test-only-secret-material'.repeat(2), algorithm: 'HS256', expiresIn: '1h' },
-      corsOrigins: [],
-      enableDocs: false,
-      requestLimit: 100,
-    },
-    database,
-    redis,
-    registerShutdown: (args) => {
-      registered = args;
-    },
-  });
-  try {
-    assert.equal(registered.redis, redis);
-    await request(server).get('/health').expect(200);
-    assert.equal(redis.ready.mock.callCount(), 2);
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
+  const { server, registered } = await startTestServer(t, { redis });
+  assert.equal(registered.redis, redis);
+  await request(server).get('/health').expect(200);
+  assert.equal(redis.ready.mock.callCount(), 2);
 });
