@@ -215,3 +215,45 @@ test('a MySQL deadlock rolls back one transaction without replaying either callb
       await Promise.all(created.map((id) => repository.delete(id)));
     }
   }));
+
+test('concurrent password changes from the same version commit only once in MySQL', () =>
+  withDatabase(async (firstDb) => {
+    const first = createUserRepository(firstDb);
+    const secondDb = createDatabase(loadConfig().db);
+    const second = createUserRepository(secondDb);
+    const username = `it_${randomUUID().slice(0, 16)}`;
+    let id: number | undefined;
+
+    try {
+      const userId = await first.create({
+        username,
+        email: `${username}@example.com`,
+        first_name: 'Password',
+        last_name: 'Concurrency',
+        password: INITIAL_HASH,
+      });
+      id = userId;
+      const [left, right] = await Promise.all([
+        first.findPasswordById(userId),
+        second.findPasswordById(userId),
+      ]);
+      assert.ok(left);
+      assert.deepEqual(left, right);
+      assert.equal(left.password, INITIAL_HASH);
+
+      const otherHash = 'z'.repeat(60);
+      const [firstWon, secondWon] = await Promise.all([
+        first.replacePassword(userId, left.auth_version, CHANGED_HASH),
+        second.replacePassword(userId, left.auth_version, otherHash),
+      ]);
+      assert.notEqual(firstWon, secondWon, 'Exactly one database write must succeed');
+      const result = {
+        password: firstWon ? CHANGED_HASH : otherHash,
+        auth_version: left.auth_version + 1,
+      };
+      assert.deepEqual(await first.findPasswordById(userId), result);
+      assert.deepEqual(await second.findPasswordById(userId), result);
+    } finally {
+      await Promise.all([secondDb.close(), id === undefined ? undefined : first.delete(id)]);
+    }
+  }));

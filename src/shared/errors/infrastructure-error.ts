@@ -1,3 +1,5 @@
+export const REDIS_RATE_LIMIT_UNAVAILABLE = 'REDIS_RATE_LIMIT_UNAVAILABLE';
+
 export type InfrastructureErrorCode =
   | 'DATABASE_CONFLICT'
   | 'DATABASE_INVALID_VALUE'
