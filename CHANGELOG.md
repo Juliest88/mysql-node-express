@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Authenticated self-service profile and password updates, with existing tokens revoked after a password change.
+- Per-account login throttling in addition to the IP limit.
+- A bounded refresh-token cleanup command for an external production scheduler.
+
+### Changed
+
+- **API compatibility:** `POST /api/v1/users` returns `202 Accepted` with a fixed acknowledgement for both new and duplicate registrations. Clients must not depend on the previous `201` user body or `409` duplicate response; log in separately to receive a session.
+
 ## [2.1.0]
 
 ### Added

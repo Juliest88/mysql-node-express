@@ -5,7 +5,9 @@ import type { RequireAuthMiddleware } from '../../auth/middleware/auth.middlewar
 import { USER_ROLE } from '../constants/user-role.ts';
 import type { UserController } from '../controllers/user.controller.types.ts';
 import {
+  changePasswordSchema,
   createUserSchema,
+  updateProfileSchema,
   updateUserSchema,
   validate,
   validateId,
@@ -37,6 +39,14 @@ export function createUserRouter({
 
   // Authenticated static routes (defined before parameterized routes)
   router.get('/whoami', requireAuth, controller.current);
+  router.patch('/me', requireAuth, updateProfileSchema, validate, controller.updateProfile);
+  router.patch(
+    '/me/password',
+    requireAuth,
+    changePasswordSchema,
+    validate,
+    controller.changePassword,
+  );
   router.get('/', requireAdmin, validateList, validate, controller.list);
 
   // Authenticated lookup & admin mutation routes

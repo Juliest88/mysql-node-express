@@ -13,6 +13,7 @@ const REQUIRED_DB_ENV = ['DB_USER', 'DB_PASSWORD', 'DB_DATABASE'] as const;
 const DB_KEY = '/tmp/mysql-public-key.pem';
 
 interface JsonRequestOptions {
+  method?: 'GET' | 'POST' | 'PATCH';
   body?: Record<string, unknown>;
   token?: string;
 }
@@ -21,9 +22,8 @@ interface HealthResponse {
   status?: unknown;
 }
 
-interface RegisteredUserResponse {
-  id?: unknown;
-  email?: unknown;
+interface RegistrationResponse {
+  message?: unknown;
 }
 
 interface SessionResponse {
@@ -34,6 +34,7 @@ interface SessionResponse {
 interface WhoAmIResponse {
   id?: unknown;
   email?: unknown;
+  first_name?: unknown;
 }
 
 function docker(args: string[], options: Pick<ExecFileSyncOptions, 'stdio' | 'env'> = {}): string {
@@ -113,10 +114,10 @@ async function httpRequest(
   baseUrl: string,
   path: string,
   expectedStatus: number,
-  { body, token }: JsonRequestOptions = {},
+  { body, token, method = body === undefined ? 'GET' : 'POST' }: JsonRequestOptions = {},
 ): Promise<Response> {
   const response = await fetch(`${baseUrl}${path}`, {
-    method: body === undefined ? 'GET' : 'POST',
+    method,
     headers: {
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -138,21 +139,68 @@ async function jsonRequest<T>(
   return (await response.json()) as T;
 }
 
+async function smokeSelfService(
+  baseUrl: string,
+  credentials: { email: string; password: string },
+  token: string,
+  refreshToken: string,
+): Promise<string> {
+  const profile = await jsonRequest<WhoAmIResponse>(baseUrl, '/api/v1/users/me', 200, {
+    method: 'PATCH',
+    token,
+    body: { first_name: 'Updated' },
+  });
+  assert.equal(profile.first_name, 'Updated');
+  assert.equal(profile.email, credentials.email);
+
+  const replacement = `Updated1!${randomBytes(12).toString('hex')}`;
+  await httpRequest(baseUrl, '/api/v1/users/me/password', 204, {
+    method: 'PATCH',
+    token,
+    body: {
+      current_password: credentials.password,
+      password: replacement,
+      confirm_password: replacement,
+    },
+  });
+  await httpRequest(baseUrl, '/api/v1/users/whoami', 401, { token });
+  await httpRequest(baseUrl, '/api/v1/users/refresh', 401, {
+    body: { refresh_token: refreshToken },
+  });
+  await httpRequest(baseUrl, '/api/v1/users/login', 401, { body: credentials });
+
+  const session = await jsonRequest<SessionResponse>(baseUrl, '/api/v1/users/login', 200, {
+    body: { email: credentials.email, password: replacement },
+  });
+  assert.ok(typeof session.refresh_token === 'string');
+  return session.refresh_token;
+}
+
 async function smokeAuth(baseUrl: string, suffix: string): Promise<void> {
   const username = `smoke-${suffix}`;
   const email = `${username}@example.com`;
   const password = `Smoke1!${randomBytes(12).toString('hex')}`;
-  const registered = await jsonRequest<RegisteredUserResponse>(baseUrl, '/api/v1/users', 201, {
+  const registration = {
+    username,
+    email,
+    first_name: 'Container',
+    last_name: 'Smoke',
+    password,
+    confirm_password: password,
+  };
+  const registered = await jsonRequest<RegistrationResponse>(baseUrl, '/api/v1/users', 202, {
+    body: registration,
+  });
+  assert.deepEqual(registered, { message: 'Registration request accepted' });
+  const differentPassword = `${password}X`;
+  const duplicate = await jsonRequest<RegistrationResponse>(baseUrl, '/api/v1/users', 202, {
     body: {
-      username,
-      email,
-      first_name: 'Container',
-      last_name: 'Smoke',
-      password,
-      confirm_password: password,
+      ...registration,
+      password: differentPassword,
+      confirm_password: differentPassword,
     },
   });
-  assert.equal(registered.email, email);
+  assert.deepEqual(duplicate, registered);
   const session = await jsonRequest<SessionResponse>(baseUrl, '/api/v1/users/login', 200, {
     body: { email, password },
   });
@@ -165,18 +213,25 @@ async function smokeAuth(baseUrl: string, suffix: string): Promise<void> {
     body: { refresh_token: session.refresh_token },
   });
   assert.ok(typeof refreshed.token === 'string', 'Refresh must return an access token');
+  assert.ok(typeof refreshed.refresh_token === 'string');
   assert.notEqual(refreshed.refresh_token, session.refresh_token);
   const current = await jsonRequest<WhoAmIResponse>(baseUrl, '/api/v1/users/whoami', 200, {
     token: refreshed.token,
   });
-  assert.equal(current.id, registered.id);
+  assert.equal(typeof current.id, 'number');
   assert.equal(current.email, email);
+  const logoutToken = await smokeSelfService(
+    baseUrl,
+    { email, password },
+    refreshed.token,
+    refreshed.refresh_token,
+  );
   const logout = await httpRequest(baseUrl, '/api/v1/users/logout', 204, {
-    body: { refresh_token: refreshed.refresh_token },
+    body: { refresh_token: logoutToken },
   });
   assert.equal(logout.headers.get('cache-control'), 'no-store');
   await jsonRequest<unknown>(baseUrl, '/api/v1/users/refresh', 401, {
-    body: { refresh_token: refreshed.refresh_token },
+    body: { refresh_token: logoutToken },
   });
 }
 
@@ -209,9 +264,16 @@ async function main(): Promise<void> {
     const baseUrl = `http://127.0.0.1:${published[1]}`;
     await waitForHealth(baseUrl);
     await smokeAuth(baseUrl, suffix);
-    console.log(
-      'Container smoke passed: readiness, registration, login, refresh, authenticated whoami and logout.',
-    );
+    const cleanup = docker([
+      'exec',
+      name,
+      'node',
+      'dist/scripts/cleanup-refresh-tokens.js',
+      '--max-batches',
+      '1',
+    ]);
+    assert.match(cleanup, /"job":"refresh-token-cleanup"/);
+    console.log('Container smoke passed: readiness, auth lifecycle, self-service and cleanup CLI.');
   } catch (error) {
     try {
       console.error(docker(['logs', '--tail', '40', name]));

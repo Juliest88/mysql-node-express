@@ -70,16 +70,11 @@ describe('UserService', () => {
           saved = data as Record<string, unknown>;
           return 1;
         },
-        findById: async (id: number) => ({
-          id,
-          username: saved.username as string,
-          role: 'Member',
-        }),
       } as unknown as UserServiceRepo,
       passwords: PASSWORD_ADAPTER,
     });
 
-    const created = (await service.register({
+    await service.register({
       username: 'test',
       first_name: 'Test',
       last_name: 'User',
@@ -87,12 +82,11 @@ describe('UserService', () => {
       password: 'secret',
       role: 'Admin',
       confirm_password: 'secret',
-    } as unknown as RegisterInput)) as unknown as { id?: unknown };
+    } as unknown as RegisterInput);
 
     assert.equal(saved.password, 'hash:secret');
     assert.equal(saved.role, undefined);
     assert.equal(saved.confirm_password, undefined);
-    assert.equal(created.id, 1);
   });
 
   test('login strips password hash and signs token', async () => {

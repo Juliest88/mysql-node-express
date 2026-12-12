@@ -10,12 +10,13 @@ import type { RefreshSessions } from '../../src/modules/auth/services/refresh-to
 
 export interface CreateAppOptions extends Omit<
   HttpAppOptions,
-  'users' | 'authentication' | 'sessionAuth' | 'observability'
+  'users' | 'authentication' | 'sessionAuth' | 'observability' | 'loginAccountKeySecret'
 > {
   repository: AppUserRepository;
   passwords: AppPasswordHasher;
   tokens: AppTokenService;
   refreshSessions?: RefreshSessions;
+  loginAccountKeySecret?: string;
 }
 
 const fixtureRefreshSessions: RefreshSessions = {
@@ -33,6 +34,7 @@ export function createApp({
   passwords,
   tokens,
   refreshSessions = fixtureRefreshSessions,
+  loginAccountKeySecret = 'test-login-account-key-secret',
   ...options
 }: CreateAppOptions) {
   const services = composeApplication({
@@ -42,5 +44,5 @@ export function createApp({
     refreshSessions,
     logger: options.logger,
   });
-  return createHttpApp({ ...services, ...options });
+  return createHttpApp({ ...services, loginAccountKeySecret, ...options });
 }

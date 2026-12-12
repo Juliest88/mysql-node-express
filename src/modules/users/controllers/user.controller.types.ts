@@ -9,5 +9,7 @@ export interface UserController {
   current(req: AuthenticatedRequest, res: Response): void;
   register(req: AuthenticatedRequest, res: Response): Promise<void>;
   update(req: AuthenticatedRequest, res: Response): Promise<void>;
+  updateProfile(req: AuthenticatedRequest, res: Response): Promise<void>;
+  changePassword(req: AuthenticatedRequest, res: Response): Promise<void>;
   remove(req: AuthenticatedRequest, res: Response): Promise<void>;
 }

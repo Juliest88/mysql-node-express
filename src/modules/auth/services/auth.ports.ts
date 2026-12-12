@@ -7,11 +7,6 @@ import type {
 } from './auth.types.ts';
 import type { RefreshResponse } from './refresh-token.types.ts';
 
-export interface PasswordHasher {
-  hash(password: string): Promise<string>;
-  compare(password: string, hash: string | undefined): Promise<boolean>;
-}
-
 export interface AuthUserReader {
   findAuthUser(id: number): Promise<AuthUserRecord | null>;
 }

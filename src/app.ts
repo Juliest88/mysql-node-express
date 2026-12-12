@@ -8,6 +8,7 @@ import type { CreateAppOptions } from './app.types.ts';
 import { mountApiDocs } from './docs/api-docs.ts';
 import { createAuthController } from './modules/auth/controllers/auth.controller.ts';
 import { createAuth } from './modules/auth/middleware/auth.middleware.ts';
+import { createLoginAccountLimiter } from './modules/auth/middleware/login-account-limit.ts';
 import { mountAuthRoutes } from './modules/auth/routes/auth.route.ts';
 import { createUserController } from './modules/users/controllers/user.controller.ts';
 import { createUserRouter } from './modules/users/routes/user.route.ts';
@@ -30,6 +31,7 @@ interface UserApiOptions extends Pick<
   'users' | 'authentication' | 'sessionAuth'
 > {
   loginLimiter: RequestHandler;
+  loginAccountLimiter: RequestHandler;
   registerLimiter: RequestHandler;
   refreshLimiter: RequestHandler;
   logoutLimiter: RequestHandler;
@@ -103,6 +105,7 @@ function mountUserApi(
     authentication,
     sessionAuth,
     loginLimiter,
+    loginAccountLimiter,
     registerLimiter,
     refreshLimiter,
     logoutLimiter,
@@ -112,6 +115,7 @@ function mountUserApi(
     controller: createAuthController(authentication),
     noStore,
     loginLimiter,
+    loginAccountLimiter,
     refreshLimiter,
     logoutLimiter,
   });
@@ -135,6 +139,7 @@ export function createApp({
   users,
   authentication,
   sessionAuth,
+  loginAccountKeySecret,
   observability,
   logger = console,
   corsOrigins = [],
@@ -181,6 +186,11 @@ export function createApp({
     authentication,
     sessionAuth,
     loginLimiter: createLimiter('login', LOGIN_RATE_LIMIT),
+    loginAccountLimiter: createLoginAccountLimiter({
+      secret: loginAccountKeySecret,
+      redis,
+      skip: () => disableRateLimit,
+    }),
     registerLimiter: createLimiter('register', REGISTER_RATE_LIMIT),
     refreshLimiter: createLimiter('refresh', REFRESH_RATE_LIMIT),
     logoutLimiter: createLimiter('logout', LOGOUT_RATE_LIMIT),

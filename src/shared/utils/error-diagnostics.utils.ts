@@ -16,6 +16,7 @@ const SAFE_NAMES: ReadonlySet<unknown> = new Set([
   'AggregateError',
   'HttpException',
   'DomainError',
+  'InfrastructureError',
   'ConfigError',
 ]);
 

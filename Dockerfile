@@ -9,7 +9,7 @@ FROM base AS build
 COPY package.json package-lock.json tsconfig.json tsconfig.build.json ./
 RUN npm ci --ignore-scripts --no-audit
 COPY src ./src
-COPY scripts/migrate.ts scripts/copy-runtime-assets.ts ./scripts/
+COPY scripts/migrate.ts scripts/cleanup-refresh-tokens.ts scripts/copy-runtime-assets.ts ./scripts/
 RUN npm run build
 
 FROM base AS runtime

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { InfrastructureError } from '../src/shared/errors/infrastructure-error.ts';
 import {
   createErrorMiddleware,
   MAX_ERROR_DETAILS,
 } from '../src/shared/middleware/error.middleware.ts';
-import { DomainError } from '../src/shared/models/domain-error.ts';
 
 type ErrorMiddleware = ReturnType<typeof createErrorMiddleware>;
 type ErrorArg = Parameters<ErrorMiddleware>[0];
@@ -121,7 +121,7 @@ test('client error details are bounded without changing their order', () => {
 });
 
 test('database deadlines become a safe HTTP 503 only at the HTTP boundary', () => {
-  const failure = new DomainError('DB_COMMAND_TIMEOUT', 'private dependency diagnostics');
+  const failure = new InfrastructureError('DB_COMMAND_TIMEOUT', 'private dependency diagnostics');
   assert.equal(Object.hasOwn(failure, 'status'), false);
   const { response, logs } = invoke(failure);
   assert.equal(response.code, 503);
@@ -130,12 +130,13 @@ test('database deadlines become a safe HTTP 503 only at the HTTP boundary', () =
 });
 
 test('a database deadlock is logged without exposing the driver message', () => {
-  const failure = new DomainError('DB_DEADLOCK', 'Database deadlock', {
+  const failure = new InfrastructureError('DB_DEADLOCK', 'Database deadlock', {
     cause: new Error('private SQL and lock details'),
   });
   const { response, logs } = invoke(failure);
   assert.equal(response.code, 503);
   assert.deepEqual(response.body, { type: 'error', status: 503, message: 'Service unavailable' });
   assert.match(JSON.stringify(logs), /DB_DEADLOCK/);
+  assert.match(JSON.stringify(logs), /InfrastructureError/);
   assert.doesNotMatch(JSON.stringify(logs), /private SQL and lock details/);
 });

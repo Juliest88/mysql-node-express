@@ -11,9 +11,11 @@ import {
   createTokenService,
 } from '../src/modules/auth/infrastructure/auth.adapters.ts';
 import type { JwtOptions } from '../src/modules/auth/infrastructure/auth.adapters.types.ts';
+import { createUserController } from '../src/modules/users/controllers/user.controller.ts';
 import type { PublicUser } from '../src/modules/users/models/user.types.ts';
+import type { UserUseCases } from '../src/modules/users/services/user.ports.ts';
 import type { UserPage } from '../src/modules/users/services/user.types.ts';
-import HttpException from '../src/shared/utils/HttpException.utils.ts';
+import { DomainError } from '../src/shared/models/domain-error.ts';
 import { createApp, type CreateAppOptions } from './helpers/create-app.ts';
 
 interface TestAccount extends PublicUser {
@@ -79,6 +81,8 @@ function createTestApp(
       password: 'hash:password123',
       auth_version: 1,
     }),
+    findPasswordById: async () => ({ password: 'hash:password123', auth_version: 1 }),
+    replacePassword: async () => true,
     create: async () => 2,
     update: async () => true,
     delete: async () => true,
@@ -109,6 +113,91 @@ function createTestApp(
     ...appOptions,
   });
 }
+
+test('login limits a normalized account across IPs after validation, including unknown accounts', async () => {
+  const lookups: string[] = [];
+  const app = createTestApp(
+    {
+      findCredentials: async (email) => {
+        lookups.push(email);
+        return null;
+      },
+    },
+    { disableRateLimit: false, trustProxy: ['loopback'] },
+  );
+  const api = supertest(app);
+  const login = (email: string, address: string) =>
+    api
+      .post(`${USERS_BASE}/login`)
+      .set('X-Forwarded-For', address)
+      .send({ email, password: 'password123' });
+
+  await api.post(`${USERS_BASE}/login`).send({ email: 'missing@example.com' }).expect(400);
+  for (let index = 1; index <= 5; index++) {
+    await login('  MISSING@EXAMPLE.COM  ', `192.0.2.${index}`).expect(401);
+  }
+
+  const limited = await login('missing@example.com', '192.0.2.6').expect(429);
+  assert.match(limited.headers['ratelimit-policy'] ?? '', /"login-account"; q=5; w=300/);
+  const retryAfter = Number(limited.headers['retry-after']);
+  assert.ok(retryAfter > 0 && retryAfter <= 300);
+
+  await login('other@example.com', '192.0.2.6').expect(401);
+  assert.deepEqual(lookups, [...Array<string>(5).fill('missing@example.com'), 'other@example.com']);
+});
+
+test('login retains the IP quota when every request targets a different account', async () => {
+  const app = createTestApp({ findCredentials: async () => null }, { disableRateLimit: false });
+  const api = supertest(app);
+  const login = (index: number) =>
+    api
+      .post(`${USERS_BASE}/login`)
+      .send({ email: `account-${index}@example.com`, password: 'password123' });
+
+  for (let index = 1; index <= 10; index++) await login(index).expect(401);
+  await login(11).expect(429);
+});
+
+test('login account keys are digests and a store failure stops authentication', async () => {
+  const accountKeys: string[] = [];
+  const app = createTestApp(
+    {
+      findCredentials: async () => assert.fail('account limiter must run before authentication'),
+    },
+    {
+      disableRateLimit: false,
+      redis: {
+        async sendCommand(args) {
+          if (args[0] === 'SCRIPT') return 'fake-sha';
+          const key = args[3];
+          if (key?.startsWith('ratelimit:login-account:')) {
+            accountKeys.push(key);
+            throw new Error('private store failure');
+          }
+          return [1, 1000];
+        },
+      },
+    },
+  );
+
+  const api = supertest(app);
+  const login = (email: string) =>
+    api.post(`${USERS_BASE}/login`).send({ email, password: 'password123' });
+  await login(' Alice@Example.com ').expect(503, {
+    type: 'error',
+    status: 503,
+    message: 'Service unavailable',
+  });
+  await login('alice@example.com').expect(503);
+  await login('different@example.com').expect(503);
+
+  assert.equal(accountKeys.length, 3);
+  const [first, normalized, other] = accountKeys;
+  assert.ok(first && normalized && other);
+  assert.match(first, /^ratelimit:login-account:[a-f0-9]{64}$/);
+  assert.equal(first, normalized);
+  assert.notEqual(first, other);
+});
 
 test('health checks readiness, hides errors and returns 503', async () => {
   await supertest(createTestApp()).get('/health').expect(200, { status: 'ok' });
@@ -155,7 +244,7 @@ test('registration rejects role injection and password mismatch', async () => {
     .post(USERS_BASE)
     .send({ ...VALID_REGISTRATION, confirm_password: 'wrong' })
     .expect(400);
-  await supertest(app).post(USERS_BASE).send(VALID_REGISTRATION).expect(201);
+  await supertest(app).post(USERS_BASE).send(VALID_REGISTRATION).expect(202);
 });
 
 test('authentication and admin-only directory access', async () => {
@@ -219,20 +308,38 @@ test('admin mutations and lookups return documented status codes', async () => {
   await withBearer(supertest(app).delete(`${USERS_BASE}/id/2`)).expect(204);
 });
 
-test('invalid JSON and duplicate registration return safe responses', async () => {
-  const app = createTestApp({
-    create: async () => {
-      throw new HttpException(409, 'Resource already exists');
-    },
-  });
+test('registration responds identically for new accounts and duplicate identities', async () => {
+  const expected = { message: 'Registration request accepted' };
+  const app = createTestApp();
+  await supertest(app).post(USERS_BASE).send(VALID_REGISTRATION).expect(202, expected);
+
+  for (const message of ['Email is already registered', 'Username is already taken']) {
+    const duplicate = createTestApp({
+      create: async () => {
+        throw new DomainError('USER_CONFLICT', message);
+      },
+    });
+    await supertest(duplicate).post(USERS_BASE).send(VALID_REGISTRATION).expect(202, expected);
+  }
 
   await supertest(app)
     .post(USERS_BASE)
     .set('Content-Type', 'application/json')
     .send('{')
     .expect(400);
-  await supertest(app).post(USERS_BASE).send(VALID_REGISTRATION).expect(409);
   await supertest(app).get('/missing').expect(404);
+});
+
+test('registration does not swallow infrastructure failures', async () => {
+  const app = createTestApp({
+    create: async () => {
+      throw new Error('private database error');
+    },
+  });
+  await supertest(app)
+    .post(USERS_BASE)
+    .send(VALID_REGISTRATION)
+    .expect(500, { type: 'error', status: 500, message: 'Internal server error' });
 });
 
 test('real password and JWT adapters support authentication', async () => {
@@ -346,14 +453,16 @@ test('metrics reject same-length incorrect credentials', async () => {
   ).expect(401);
 });
 
-test('registration handles a missing post-insert lookup and rejects malformed bodies', async () => {
-  const app = createTestApp({ findById: async () => null });
+test('registration never reads an account back and rejects malformed bodies', async () => {
+  const app = createTestApp({
+    findById: async () => assert.fail('Registration must not read an account back'),
+  });
   const oversizedPassword = 'é'.repeat(37);
 
   await supertest(app)
     .post(USERS_BASE)
     .send(VALID_REGISTRATION)
-    .expect(201, { message: 'User created' });
+    .expect(202, { message: 'Registration request accepted' });
   await supertest(app).post(USERS_BASE).send([]).expect(400);
   await supertest(app).post(USERS_BASE).send({}).expect(400);
   await supertest(app)
@@ -453,7 +562,7 @@ test('credential updates revoke prior sessions and expose aggregate auth metrics
   const update = (body: Record<string, unknown>): request.Test =>
     withBearer(supertest(app).patch(`${USERS_BASE}/id/2`), adminToken).send(body);
 
-  await supertest(app).post(USERS_BASE).send(VALID_REGISTRATION).expect(201);
+  await supertest(app).post(USERS_BASE).send(VALID_REGISTRATION).expect(202);
   await whoami(legacyToken).expect(200);
   const first = await login(VALID_REGISTRATION.email, VALID_REGISTRATION.password).expect(200);
 
@@ -508,7 +617,7 @@ test('normalizes international email domains consistently across registration, u
   await supertest(app)
     .post(USERS_BASE)
     .send({ ...VALID_REGISTRATION, email })
-    .expect(201);
+    .expect(202);
   await withBearer(supertest(app).patch(`${USERS_BASE}/id/2`))
     .send({ email })
     .expect(200);
@@ -549,4 +658,133 @@ test('admin cannot delete or demote their own account; old ordinary roles normal
     .send({ role: 'SuperUser' })
     .expect(200);
   assert.deepEqual(updates, { role: 'Member' });
+});
+
+test('members update only their own public profile fields', async () => {
+  let updated = MEMBER_USER;
+  let writes = 0;
+  const app = createTestApp({
+    findById: async (id) => (id === MEMBER_USER.id ? updated : null),
+    update: async (id, changes) => {
+      assert.equal(id, MEMBER_USER.id);
+      assert.deepEqual(changes, { age: 41, first_name: 'Updated' });
+      writes++;
+      updated = { ...updated, first_name: 'Updated', age: 41 };
+      return true;
+    },
+  });
+
+  await supertest(app).patch(`${USERS_BASE}/me`).send({ age: 41 }).expect(401);
+  for (const invalid of [
+    { id: ADMIN_USER.id, first_name: 'Updated' },
+    { role: 'Admin' },
+    { email: 'changed@example.com' },
+    { password: 'wrongtarget' },
+    { age: [41] },
+    {},
+  ]) {
+    await withBearer(supertest(app).patch(`${USERS_BASE}/me`), 'member')
+      .send(invalid)
+      .expect(400);
+  }
+  await withBearer(supertest(app).patch(`${USERS_BASE}/me`), 'member')
+    .send({ first_name: ' Updated ', age: 41 })
+    .expect('Cache-Control', 'no-store')
+    .expect(200, { ...MEMBER_USER, first_name: 'Updated', age: 41 });
+  assert.equal(writes, 1);
+});
+
+test('self-service password change validates the current password and invalidates the old access token', async () => {
+  let credential = { password: 'hash:password123', auth_version: 1 };
+  let writes = 0;
+  const app = createTestApp({
+    findAuthUser: async (id) =>
+      id === MEMBER_USER.id ? { ...MEMBER_USER, auth_version: credential.auth_version } : null,
+    findPasswordById: async (id) => {
+      assert.equal(id, MEMBER_USER.id);
+      return credential;
+    },
+    replacePassword: async (id, version, password) => {
+      assert.equal(id, MEMBER_USER.id);
+      assert.equal(version, credential.auth_version);
+      assert.equal(password, 'hash:new-password123');
+      writes++;
+      credential = { password, auth_version: version + 1 };
+      return true;
+    },
+  });
+  const sendPassword = (body: object) =>
+    withBearer(supertest(app).patch(`${USERS_BASE}/me/password`), 'member').send(body);
+  const input = {
+    current_password: 'password123',
+    password: 'new-password123',
+    confirm_password: 'new-password123',
+  };
+
+  await supertest(app).patch(`${USERS_BASE}/me/password`).send(input).expect(401);
+  for (const invalid of [
+    { ...input, current_password: undefined },
+    { ...input, password: undefined, confirm_password: undefined },
+    { ...input, confirm_password: 'wrong' },
+    { ...input, current_password: 'é'.repeat(37) },
+    { ...input, password: 'é'.repeat(37), confirm_password: 'é'.repeat(37) },
+  ]) {
+    await sendPassword(invalid).expect(400);
+  }
+  await sendPassword({ ...input, current_password: 'wrong' }).expect(401);
+  await sendPassword(input).expect(204).expect('Cache-Control', 'no-store');
+  await withBearer(supertest(app).get(`${USERS_BASE}/whoami`), 'member').expect(401);
+  assert.equal(writes, 1);
+});
+
+test('simultaneous self-service password changes never overwrite the committed winner', async () => {
+  let authVersion = 1;
+  let compareReads = 0;
+  const readTogether = Promise.withResolvers<void>();
+  const app = createTestApp({
+    findPasswordById: async () => {
+      if (++compareReads === 2) readTogether.resolve();
+      await readTogether.promise;
+      return { password: 'hash:password123', auth_version: 1 };
+    },
+    replacePassword: async (_id, expectedVersion) => {
+      if (expectedVersion !== authVersion) return false;
+      authVersion++;
+      return true;
+    },
+  });
+  const changeTo = (password: string) =>
+    withBearer(supertest(app).patch(`${USERS_BASE}/me/password`), 'member').send({
+      current_password: 'password123',
+      password,
+      confirm_password: password,
+    });
+  const results = await Promise.all([changeTo('updatedPassword1'), changeTo('updatedPassword2')]);
+  assert.deepEqual(results.map(({ status }) => status).sort(), [204, 401]);
+  assert.equal(authVersion, 2);
+});
+
+test('a credential change during password snapshot loading requires signing in again', async () => {
+  const app = createTestApp({
+    findPasswordById: async () => ({ password: 'hash:password123', auth_version: 2 }),
+    replacePassword: async () => assert.fail('must not write with a stale session'),
+  });
+  await withBearer(supertest(app).patch(`${USERS_BASE}/me/password`), 'member')
+    .send({
+      current_password: 'password123',
+      password: 'new-password123',
+      confirm_password: 'new-password123',
+    })
+    .expect(401);
+});
+
+test('self-service controllers require authenticated account state independently of input', async () => {
+  const controller = createUserController({} as UserUseCases);
+  const invoke = (method: typeof controller.updateProfile) =>
+    method(
+      { body: { id: MEMBER_USER.id } } as Parameters<typeof method>[0],
+      {} as Parameters<typeof method>[1],
+    );
+  await assert.rejects(invoke(controller.updateProfile), { status: 401 });
+  await assert.rejects(invoke(controller.changePassword), { status: 401 });
 });
