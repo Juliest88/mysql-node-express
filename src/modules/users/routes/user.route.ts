@@ -1,6 +1,7 @@
 import type { RequestHandler } from 'express';
 import { Router } from 'express';
 
+import { requireValidRequest } from '../../../shared/middleware/request-validation.ts';
 import type { RequireAuthMiddleware } from '../../auth/middleware/auth.middleware.types.ts';
 import { USER_ROLE } from '../constants/user-role.ts';
 import type { UserController } from '../controllers/user.controller.types.ts';
@@ -9,7 +10,6 @@ import {
   createUserSchema,
   updateProfileSchema,
   updateUserSchema,
-  validate,
   validateId,
   validateList,
   validateUsername,
@@ -35,31 +35,44 @@ export function createUserRouter({
   const requireAdmin = auth(USER_ROLE.ADMIN);
 
   // Public authentication & onboarding routes
-  router.post('/', registerLimiter, createUserSchema, validate, controller.register);
+  router.post('/', registerLimiter, createUserSchema, requireValidRequest, controller.register);
 
   // Authenticated static routes (defined before parameterized routes)
   router.get('/whoami', requireAuth, controller.current);
-  router.patch('/me', requireAuth, updateProfileSchema, validate, controller.updateProfile);
+  router.patch(
+    '/me',
+    requireAuth,
+    updateProfileSchema,
+    requireValidRequest,
+    controller.updateProfile,
+  );
   router.patch(
     '/me/password',
     requireAuth,
     changePasswordSchema,
-    validate,
+    requireValidRequest,
     controller.changePassword,
   );
-  router.get('/', requireAdmin, validateList, validate, controller.list);
+  router.get('/', requireAdmin, validateList, requireValidRequest, controller.list);
 
   // Authenticated lookup & admin mutation routes
-  router.get('/id/:id', requireAdmin, validateId, validate, controller.byId);
+  router.get('/id/:id', requireAdmin, validateId, requireValidRequest, controller.byId);
   router.get(
     '/username/:username',
     requireAdmin,
     validateUsername,
-    validate,
+    requireValidRequest,
     controller.byUsername,
   );
-  router.patch('/id/:id', requireAdmin, validateId, updateUserSchema, validate, controller.update);
-  router.delete('/id/:id', requireAdmin, validateId, validate, controller.remove);
+  router.patch(
+    '/id/:id',
+    requireAdmin,
+    validateId,
+    updateUserSchema,
+    requireValidRequest,
+    controller.update,
+  );
+  router.delete('/id/:id', requireAdmin, validateId, requireValidRequest, controller.remove);
 
   return router;
 }

@@ -74,7 +74,13 @@ const MIGRATION_HANDLERS: Partial<Record<string, MigrationHandler>> = {
   '004-expand-user-role': (connection, sql) =>
     applyRoleColumnMigration(connection, sql, LEGACY_ROLE_COLUMN, EXPANDED_ROLE_COLUMN),
   [FINAL_ROLE_MIGRATION]: (connection, sql) =>
-    applyRoleColumnMigration(connection, sql, EXPANDED_ROLE_COLUMN, FINAL_ROLE_COLUMN),
+    applyRoleColumnMigration(
+      connection,
+      sql,
+      EXPANDED_ROLE_COLUMN,
+      FINAL_ROLE_COLUMN,
+      assertRoleContractionSafe,
+    ),
   [ROLE_INDEX_MIGRATION]: applyRoleIndexMigration,
 };
 
@@ -275,6 +281,7 @@ async function applyRoleColumnMigration(
   sql: string,
   before: Pick<RoleColumnRow, 'type' | 'defaultValue'>,
   after: Pick<RoleColumnRow, 'type' | 'defaultValue'>,
+  validateBeforeAlter?: (connection: DbConnection) => Promise<void>,
 ) {
   const column = await getRoleColumn(connection);
   // DDL can succeed before its history entry is written. Resume without repeating it.
@@ -282,7 +289,7 @@ async function applyRoleColumnMigration(
   if (!matchesRoleColumn(column, before)) {
     throw new Error('Unsupported user role column definition');
   }
-  if (after === FINAL_ROLE_COLUMN) await assertRoleContractionSafe(connection);
+  await validateBeforeAlter?.(connection);
   await connection.query(sql);
 }
 

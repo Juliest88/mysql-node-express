@@ -61,7 +61,6 @@ const typeExceptions = {
   services: ['shared/ports/auth-metrics.port.ts', 'shared/ports/password-hasher.port.ts'],
   controllers: [
     'modules/auth/middleware/auth.middleware.types.ts',
-    'modules/users/middleware/validators/user-validator.types.ts',
     'modules/users/models/user.types.ts',
     'modules/auth/services/auth.ports.ts',
     'modules/auth/services/auth.types.ts',

@@ -7,7 +7,7 @@ import {
   applyEmailRules,
   requireAllowedKeys,
 } from '../../../shared/middleware/field-rules.ts';
-import { requestValidationError } from '../../../shared/middleware/request-validation.ts';
+import { requireValidRequest } from '../../../shared/middleware/request-validation.ts';
 import type { LoginInput } from '../services/auth.types.ts';
 
 const loginFields = {
@@ -18,5 +18,5 @@ const loginFields = {
 export const validateLogin: RequestHandler[] = [
   requireAllowedKeys(Object.keys(loginFields)),
   ...Object.values(loginFields),
-  (req, _res, next) => next(requestValidationError(req)),
+  requireValidRequest,
 ];
