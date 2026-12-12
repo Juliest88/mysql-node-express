@@ -1,4 +1,64 @@
 extends:
   - minimal
 rules:
+  no-unresolved-refs: error
   operation-operationId: error
+  operation-operationId-unique: error
+  operation-2xx-response: error
+  path-parameters-defined: error
+  rule/operation-summary:
+    subject:
+      type: Operation
+      property: summary
+    assertions:
+      defined: true
+      pattern: /\S/
+    severity: error
+  rule/operation-tags:
+    subject:
+      type: Operation
+      property: tags
+    assertions:
+      defined: true
+      minLength: 1
+    severity: error
+  rule/operation-explicit-security:
+    subject:
+      type: Operation
+      property: security
+    assertions:
+      defined: true
+    severity: error
+  rule/deprecated-operation-replacement:
+    where:
+      - subject:
+          type: Operation
+          property: deprecated
+        assertions:
+          defined: true
+          const: true
+    subject:
+      type: Operation
+      property: x-replacement
+    assertions:
+      defined: true
+      pattern: /\S/
+    severity: error
+  rule/json-request-schema:
+    where:
+      - subject:
+          type: Operation
+          matchParentKeys: /^(post|put|patch)$/
+        assertions:
+          defined: true
+      - subject:
+          type: RequestBody
+        assertions:
+          defined: true
+    subject:
+      type: MediaType
+      matchParentKeys: /^application\/json$/
+      property: schema
+    assertions:
+      defined: true
+    severity: error
