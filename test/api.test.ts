@@ -360,6 +360,31 @@ test('validation rejects orphan confirmation and oversized login passwords', asy
     .expect(400);
 });
 
+test('login validates its own fields, normalizes email, and preserves password bytes', async () => {
+  const lookups: string[] = [];
+  const password = '  password123  ';
+  const api = supertest(
+    createTestApp({
+      findCredentials: async (email) => {
+        lookups.push(email);
+        return { ...MEMBER_USER, auth_version: 1, password: `hash:${password}` };
+      },
+    }),
+  );
+
+  const credentials = { email: '  MEMBER@EXAMPLE.COM ', password };
+  await api
+    .post(`${USERS_BASE}/login`)
+    .send({ ...credentials, first_name: 'Not a login field' })
+    .expect(400);
+  await api.post(`${USERS_BASE}/login`).send({ email: credentials.email }).expect(400);
+  assert.deepEqual(lookups, []);
+
+  const response = await api.post(`${USERS_BASE}/login`).send(credentials).expect(200);
+  assert.equal(response.headers['cache-control'], 'no-store');
+  assert.deepEqual(lookups, ['member@example.com']);
+});
+
 test('credential updates revoke prior sessions and expose aggregate auth metrics', async () => {
   const tokens = createJwtService(TEST_JWT_SECRET);
   const legacyToken = await tokens.sign(MEMBER_USER.id, undefined);

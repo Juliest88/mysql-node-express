@@ -1,7 +1,7 @@
 import type { RequestHandler } from 'express';
+import { matchedData } from 'express-validator';
 
 import HttpException from '../../../shared/utils/HttpException.utils.ts';
-import type { ValidatedRequest } from '../../users/middleware/validators/user-validator.types.ts';
 import type { AuthUseCases } from '../services/auth.ports.ts';
 import type { LoginInput } from '../services/auth.types.ts';
 
@@ -20,8 +20,9 @@ export function createAuthController(service: AuthUseCases): {
   logout: RequestHandler;
 } {
   return {
-    async login(req: ValidatedRequest, res) {
-      res.json(await service.login(req.validatedBody as unknown as LoginInput));
+    async login(req, res) {
+      const { email, password } = matchedData<LoginInput>(req, { locations: ['body'] });
+      res.json(await service.login({ email, password }));
     },
     async refresh(req, res) {
       res.json(await service.refresh(parseRefreshToken(req.body?.refresh_token)));
