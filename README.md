@@ -238,6 +238,10 @@ The ordinary role is now `Member` in the database and API responses. The new API
 
 Before upgrading, back up MySQL and stop all application instances and other database writers. Use a migration account with `UPDATE` for the role backfill and keep MySQL strict mode enabled. Run `make migrate` with the new version, then start the new application. Existing migrations are unchanged; migrations 004–006 widen, backfill and narrow the enum. Do not roll back to an old binary against the narrowed enum without restoring the backup or applying a reviewed reverse migration.
 
+### Indexing administrator lookups
+
+Migration 007 adds the non-unique `ix_user_role_id (role, id)` index so the last-administrator check can find administrators without scanning the primary index. Apply `make migrate` before deploying the repository change. MySQL can build this secondary index while permitting reads and writes, but the DDL still needs metadata locks; allow for that when scheduling large-table migrations.
+
 ### Entity-relationship diagram
 
 `refresh_tokens` references `user` and is cleaned up automatically when a user is deleted. `schema_migrations` independently records which SQL files were applied.

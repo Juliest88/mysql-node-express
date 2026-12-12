@@ -60,6 +60,11 @@ const ROLE_MIGRATIONS = [
   checksum: readMigrationChecksum(`${version}.sql`),
 }));
 
+const ROLE_INDEX_MIGRATION = {
+  version: '007-index-user-role',
+  checksum: readMigrationChecksum('007-index-user-role.sql'),
+};
+
 const LEGACY_ROLE = {
   type: "enum('Admin','SuperUser')",
   defaultValue: 'SuperUser',
@@ -88,6 +93,16 @@ function createMigrationFixture(initialHistory: MigrationRecord[] = [], initialR
   const statements: string[] = [];
   let roleDefinition = initialRole;
   let legacyPresent = initialRole === LEGACY_ROLE;
+  const roleIndex = { columns: [] as string[] };
+
+  function handleRoleStatement(sql: string): unknown {
+    if (sql.startsWith("UPDATE user SET role = 'Member'")) legacyPresent = false;
+    if (sql.startsWith('SELECT 1 AS present FROM user'))
+      return [legacyPresent ? [{ present: 1 }] : []];
+    if (sql.includes("ENUM('Admin', 'SuperUser', 'Member')")) roleDefinition = EXPANDED_ROLE;
+    if (sql.includes("ENUM('Admin', 'Member')")) roleDefinition = FINAL_ROLE;
+    return [[]];
+  }
 
   const connection: FakeConnection = {
     async query(sql: string): Promise<unknown> {
@@ -97,6 +112,20 @@ function createMigrationFixture(initialHistory: MigrationRecord[] = [], initialR
       if (sql.includes('@@SESSION.sql_mode')) return [[{ sqlMode: 'STRICT_TRANS_TABLES' }]];
       if (sql.includes("COLUMN_NAME = 'role'")) return [[roleDefinition]];
       if (sql.includes('information_schema.COLUMNS')) return [names.map((name) => ({ name }))];
+      if (sql.includes("WHERE Key_name = 'ix_user_role_id'")) {
+        return [
+          roleIndex.columns.map((column, index) => ({
+            Column_name: column,
+            Seq_in_index: index + 1,
+            Non_unique: 1,
+            Sub_part: null,
+            Collation: 'A',
+            Index_type: 'BTREE',
+            Visible: 'YES',
+          })),
+        ];
+      }
+      if (sql.includes('ADD INDEX ix_user_role_id')) roleIndex.columns = ['role', 'id'];
       if (sql.includes('SHOW INDEX')) {
         return [
           UNIQUE_INDEX_COLUMNS.map((name): IndexRow => ({
@@ -113,13 +142,7 @@ function createMigrationFixture(initialHistory: MigrationRecord[] = [], initialR
       if (sql.includes('ADD COLUMN updated_at')) names.push('updated_at');
       if (sql.includes('ADD COLUMN auth_version')) names.push('auth_version');
 
-      if (sql.startsWith("UPDATE user SET role = 'Member'")) legacyPresent = false;
-      if (sql.startsWith('SELECT 1 AS present FROM user'))
-        return [legacyPresent ? [{ present: 1 }] : []];
-      if (sql.includes("ENUM('Admin', 'SuperUser', 'Member')")) roleDefinition = EXPANDED_ROLE;
-      if (sql.includes("ENUM('Admin', 'Member')")) roleDefinition = FINAL_ROLE;
-
-      return [[]];
+      return handleRoleStatement(sql);
     },
     async execute(sql: string, params?: [string, string]): Promise<unknown> {
       statements.push(sql);
@@ -135,6 +158,7 @@ function createMigrationFixture(initialHistory: MigrationRecord[] = [], initialR
     statements,
     history,
     names,
+    roleIndex,
   };
 }
 
@@ -149,8 +173,9 @@ test('legacy migration adds missing timestamps and is repeatable', async () => {
     { version: '002-auth-version', checksum: AUTH_VERSION_CHECKSUM },
     REFRESH_MIGRATION,
     ...ROLE_MIGRATIONS,
+    ROLE_INDEX_MIGRATION,
   ]);
-  assert.equal(statements.filter((sql) => sql.startsWith('ALTER TABLE')).length, 5);
+  assert.equal(statements.filter((sql) => sql.startsWith('ALTER TABLE')).length, 6);
   assert.equal(statements.filter((sql) => sql.includes('RELEASE_LOCK')).length, 2);
 });
 
@@ -284,6 +309,7 @@ test('migration records a credential version column left by an interrupted prior
     { version: '002-auth-version', checksum: AUTH_VERSION_CHECKSUM },
     REFRESH_MIGRATION,
     ...ROLE_MIGRATIONS,
+    ROLE_INDEX_MIGRATION,
   ]);
 });
 
@@ -339,7 +365,7 @@ test('migration resumes completed role DDL without replaying it', async () => {
     await migrate(connection, TEST_DB);
 
     assert.equal(statements.filter((sql) => sql.includes('MODIFY COLUMN role')).length, rerunCount);
-    assert.deepEqual(history, [...BASELINE_HISTORY, ...ROLE_MIGRATIONS]);
+    assert.deepEqual(history, [...BASELINE_HISTORY, ...ROLE_MIGRATIONS, ROLE_INDEX_MIGRATION]);
   }
 });
 
@@ -388,4 +414,57 @@ test('migration rejects unknown role column definitions and schema drift', async
     names.push('created_at', 'updated_at', 'auth_version');
     await assert.rejects(migrate(connection, TEST_DB), message);
   }
+});
+
+test('role index migration resumes an already-applied DDL and preserves history', async () => {
+  const before = [...BASELINE_HISTORY, ...ROLE_MIGRATIONS];
+  const { connection, names, roleIndex, history, statements } = createMigrationFixture(
+    before,
+    FINAL_ROLE,
+  );
+  names.push('created_at', 'updated_at', 'auth_version');
+  roleIndex.columns = ['role', 'id'];
+
+  await migrate(connection, TEST_DB);
+
+  assert.ok(!statements.some((sql) => sql.includes('ADD INDEX ix_user_role_id')));
+  assert.deepEqual(history, [...before, ROLE_INDEX_MIGRATION]);
+});
+
+test('role index migration detects a conflicting index or missing recorded index', async () => {
+  const before = [...BASELINE_HISTORY, ...ROLE_MIGRATIONS];
+  for (const invalidDefinition of [
+    { Column_name: 'age' },
+    { Seq_in_index: 2 },
+    { Non_unique: 0 },
+    { Sub_part: 1 },
+    { Collation: 'D' },
+    { Index_type: 'HASH' },
+    { Visible: 'NO' },
+  ]) {
+    const { connection, names, roleIndex, history, rawConnection } = createMigrationFixture(
+      before,
+      FINAL_ROLE,
+    );
+    names.push('created_at', 'updated_at', 'auth_version');
+    roleIndex.columns = ['role', 'id'];
+    const baseQuery = rawConnection.query.bind(rawConnection);
+    rawConnection.query = async (sql) => {
+      const result = await baseQuery(sql);
+      if (sql.includes("WHERE Key_name = 'ix_user_role_id'")) {
+        const [[first, second]] = result as [[Record<string, unknown>, Record<string, unknown>]];
+        return [[{ ...first, ...invalidDefinition }, second]];
+      }
+      return result;
+    };
+
+    await assert.rejects(migrate(connection, TEST_DB), /Unsupported user role index/);
+    assert.deepEqual(history, before);
+  }
+
+  const applied = [...before, ROLE_INDEX_MIGRATION];
+  const missing = createMigrationFixture(applied, FINAL_ROLE);
+  missing.names.push('created_at', 'updated_at', 'auth_version');
+  await assert.rejects(migrate(missing.connection, TEST_DB), /role index missing or invalid/);
+  assert.deepEqual(missing.history, applied);
 });

@@ -89,6 +89,13 @@ test('MySQL command deadline discards the stalled connection and allows recovery
 
 test('concurrent admin deletion and demotion preserve one admin across pools', (t) =>
   withDatabase(async (db) => {
+    const indexes = await db.query(
+      `SELECT COLUMN_NAME AS columnName FROM information_schema.STATISTICS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user' AND INDEX_NAME = 'ix_user_role_id'
+       ORDER BY SEQ_IN_INDEX`,
+    );
+    assert.deepEqual(indexes, [{ columnName: 'role' }, { columnName: 'id' }]);
+
     const existing = await db.query('SELECT id FROM user WHERE role = ? LIMIT 1', [
       USER_ROLE.ADMIN,
     ]);

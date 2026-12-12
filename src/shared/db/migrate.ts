@@ -18,6 +18,9 @@ interface IndexRow {
   Non_unique: number;
   Seq_in_index: number;
   Sub_part: number | null | undefined;
+  Collation: string | null;
+  Index_type: string;
+  Visible: string;
 }
 
 interface Migration {
@@ -38,6 +41,8 @@ const LOCK_TIMEOUT_SECONDS = 30;
 const MAX_LOCK_NAME_LENGTH = 64;
 const AUTH_VERSION_MIGRATION = '002-auth-version';
 const FINAL_ROLE_MIGRATION = '006-contract-user-role';
+const ROLE_INDEX_MIGRATION = '007-index-user-role';
+const ROLE_INDEX_COLUMNS = ['role', 'id'];
 
 const LEGACY_ROLE_COLUMN = { type: "enum('Admin','SuperUser')", defaultValue: 'SuperUser' };
 const EXPANDED_ROLE_COLUMN = {
@@ -70,6 +75,7 @@ const MIGRATION_HANDLERS: Partial<Record<string, MigrationHandler>> = {
     applyRoleColumnMigration(connection, sql, LEGACY_ROLE_COLUMN, EXPANDED_ROLE_COLUMN),
   [FINAL_ROLE_MIGRATION]: (connection, sql) =>
     applyRoleColumnMigration(connection, sql, EXPANDED_ROLE_COLUMN, FINAL_ROLE_COLUMN),
+  [ROLE_INDEX_MIGRATION]: applyRoleIndexMigration,
 };
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -211,6 +217,38 @@ async function applyAuthVersionMigration(connection: DbConnection, sql: string) 
   }
 }
 
+function getRoleIndex(connection: DbConnection): Promise<IndexRow[]> {
+  return queryRows(connection, "SHOW INDEX FROM user WHERE Key_name = 'ix_user_role_id'");
+}
+
+function matchesRoleIndex(rows: IndexRow[]): boolean {
+  return (
+    rows.length === ROLE_INDEX_COLUMNS.length &&
+    ROLE_INDEX_COLUMNS.every((column, index) =>
+      rows.some(
+        (row) =>
+          row.Column_name === column &&
+          Number(row.Seq_in_index) === index + 1 &&
+          Number(row.Non_unique) === 1 &&
+          row.Sub_part === null &&
+          row.Collation === 'A' &&
+          row.Index_type === 'BTREE' &&
+          row.Visible === 'YES',
+      ),
+    )
+  );
+}
+
+async function applyRoleIndexMigration(connection: DbConnection, sql: string) {
+  // DDL may already be committed if recording migration history was interrupted.
+  const index = await getRoleIndex(connection);
+  if (!index.length) {
+    await connection.query(sql);
+  } else if (!matchesRoleIndex(index)) {
+    throw new Error('Unsupported user role index definition');
+  }
+}
+
 async function getRoleColumn(connection: DbConnection) {
   const [column] = await queryRows<RoleColumnRow>(
     connection,
@@ -320,6 +358,11 @@ async function validateFinalSchema(connection: DbConnection, migrations: Migrati
   const requiresFinalRole = migrations.some(({ version }) => version === FINAL_ROLE_MIGRATION);
   if (requiresFinalRole && !matchesRoleColumn(await getRoleColumn(connection), FINAL_ROLE_COLUMN)) {
     throw new Error('User schema Member role missing');
+  }
+
+  const requiresRoleIndex = migrations.some(({ version }) => version === ROLE_INDEX_MIGRATION);
+  if (requiresRoleIndex && !matchesRoleIndex(await getRoleIndex(connection))) {
+    throw new Error('User schema role index missing or invalid');
   }
 }
 
