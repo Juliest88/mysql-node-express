@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 
-import HttpException from '../utils/HttpException.utils.ts';
+import { DomainError } from '../models/domain-error.ts';
 import type { TokenSigner } from './auth.ports.ts';
 import type { RefreshRepository, RefreshSessions } from './refresh-token.ports.ts';
 import type { RefreshResponse } from './refresh-token.types.ts';
@@ -37,10 +37,15 @@ export class RefreshTokenService implements RefreshSessions {
     return token;
   }
 
+  revoke(refreshToken: string): Promise<void> {
+    return this.#repository.revoke(hashToken(refreshToken));
+  }
+
   async refresh(refreshToken: string): Promise<RefreshResponse> {
     const replacement = generateToken();
     const session = await this.#repository.rotate(hashToken(refreshToken), hashToken(replacement));
-    if (!session) throw new HttpException(401, 'Invalid or expired refresh token');
+    if (!session)
+      throw new DomainError('INVALID_REFRESH_TOKEN', 'Invalid or expired refresh token');
 
     return {
       token: await this.#tokens.sign(session.userId, session.authVersion),

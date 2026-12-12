@@ -194,6 +194,7 @@ All user endpoints have the prefix `/api/v1/users`.
 | POST   | `/`                     | Public        | 201     |
 | POST   | `/login`                | Public        | 200     |
 | POST   | `/refresh`              | Refresh token | 200     |
+| POST   | `/logout`               | Refresh token | 204     |
 | GET    | `/whoami`               | Authenticated | 200     |
 | GET    | `/`                     | Admin         | 200     |
 | GET    | `/id/:id`               | Admin         | 200     |
@@ -201,11 +202,11 @@ All user endpoints have the prefix `/api/v1/users`.
 | PATCH  | `/id/:id`               | Admin         | 200     |
 | DELETE | `/id/:id`               | Admin         | 204     |
 
-Registration rejects client-supplied roles and assigns `SuperUser`, the historical name for the ordinary non-administrative role. Administrators must be provisioned through a trusted database administration process. Review legacy administrative accounts before upgrading.
+Registration rejects client-supplied roles and assigns `Member`, the ordinary non-administrative role. Provision administrators through a trusted database administration process. Administrators cannot delete or demote themselves, and concurrent writes cannot remove the last administrator. These rejected writes return 409.
 
 Authenticated requests use `Authorization: Bearer <token>`. Login returns public user fields, an access JWT in `token`, and `refresh_token`. The [refresh flow](#refreshing-an-authenticated-session) does not require a Bearer access token. Listing returns an array and supports cursor pagination (`limit` 1–100, default 100; `after` default 0). An empty list is a successful response.
 
-The [OpenAPI contract](src/config/openapi.json) defines request and response schemas. Swagger and optional Scalar share that contract. Registration, login, refresh, readiness, and liveness explicitly opt out of the default Bearer requirement; refresh still requires the refresh token in the request body. Open `bruno/` in Bruno for sample requests; configure tokens locally and never commit credentials.
+The [OpenAPI contract](src/config/openapi.json) defines request and response schemas. Swagger and optional Scalar share that contract. Registration, login, refresh, logout, readiness, and liveness explicitly opt out of the default Bearer requirement; refresh and logout still require a refresh token in the request body. Open `bruno/` in Bruno for sample requests; configure tokens locally and never commit credentials.
 
 The updated access policy deliberately restricts directory and mutation operations to administrators. Existing API clients may need changes. Email normalization lowercases addresses rather than applying provider-specific alias rewriting; review legacy aliases before upgrading live data.
 
@@ -213,23 +214,34 @@ The updated access policy deliberately restricts directory and mutation operatio
 
 Use [.env.example](.env.example) as the local configuration reference. `make setup` generates missing secrets. Node loads the environment file natively; dotenv and nodemon are unnecessary.
 
-| Settings                                                      | Purpose                                              |
-| ------------------------------------------------------------- | ---------------------------------------------------- |
-| `NODE_ENV`, `PORT`                                            | Runtime environment and port (3331 by default)       |
-| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_DATABASE` | Runtime database connection                          |
-| `DB_ROOT_PASSWORD`                                            | Local Compose database setup                         |
-| `DB_CONN_LIMIT`, `DB_QUEUE_LIMIT`, `DB_CONNECT_TIMEOUT_MS`    | Pool and connection limits                           |
-| `DB_OPERATION_TIMEOUT_MS`                                     | MySQL checkout or command deadline (default: 5 s)    |
-| `DB_SERVER_PUBLIC_KEY`                                        | Local RSA authentication key                         |
-| `DB_TLS_CA`                                                   | Trusted CA file; required in production              |
-| `DB_MIGRATION_USER`, `DB_MIGRATION_PASSWORD`                  | Separate production migration credentials            |
-| `SECRET_JWT`, `JWT_ALGORITHM`, `JWT_EXPIRES_IN`               | Signing configuration                                |
-| `BCRYPT_ROUNDS`, `REQUEST_LIMIT`, `CORS_ORIGINS`              | Password and HTTP security controls                  |
-| `METRICS_TOKEN`                                               | Optional metrics credential; empty disables endpoint |
+| Settings                                                      | Purpose                                                                |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `NODE_ENV`, `PORT`                                            | Runtime environment and port (3331 by default)                         |
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_DATABASE` | Runtime database connection                                            |
+| `DB_ROOT_PASSWORD`                                            | Local Compose database setup                                           |
+| `DB_CONN_LIMIT`, `DB_QUEUE_LIMIT`, `DB_CONNECT_TIMEOUT_MS`    | Pool and connection limits                                             |
+| `DB_OPERATION_TIMEOUT_MS`                                     | MySQL checkout or command deadline (default: 5 s)                      |
+| `DB_SERVER_PUBLIC_KEY`                                        | Local RSA authentication key                                           |
+| `DB_TLS_CA`                                                   | Trusted CA file; required in production                                |
+| `DB_MIGRATION_USER`, `DB_MIGRATION_PASSWORD`                  | Separate production migration credentials                              |
+| `SECRET_JWT`, `JWT_ALGORITHM`, `JWT_EXPIRES_IN`               | Signing configuration                                                  |
+| `JWT_ISSUER`, `JWT_AUDIENCE`                                  | Expected JWT scope; set the same values on all replicas                |
+| `JWT_LEGACY_ACCEPT_UNTIL`                                     | Optional UTC cutoff for old unscoped tokens (at most seven days ahead) |
+| `REDIS_URL`, `REDIS_RATE_LIMIT_MODE`                          | Production TLS Redis or explicit single-instance memory mode           |
+| `BCRYPT_ROUNDS`, `REQUEST_LIMIT`, `CORS_ORIGINS`              | Password and HTTP security controls                                    |
+| `METRICS_TOKEN`                                               | Optional metrics credential; empty disables endpoint                   |
 
 JWT supports HS256, HS384 and HS512 with algorithm-specific minimum secret lengths. Configuration is validated before server startup. Keep production credentials in an appropriate secret manager and use a hostname matching the database certificate.
 
 ## Database and migrations
+
+Compose provisions MySQL and the database user. Only the migration runner creates application tables. `make setup` and `make dev` run the migration runner; after `make db-up` alone, extract the local key with `make db-key` and run `make migrate` before starting the API.
+
+### Upgrading the ordinary user role
+
+The ordinary role is now `Member` in the database and API responses. The new API accepts `SuperUser` as an input alias during transition; clients should send and expect `Member`. `Admin` is unchanged.
+
+Before upgrading, back up MySQL and stop all application instances and other database writers. Use a migration account with `UPDATE` for the role backfill and keep MySQL strict mode enabled. Run `make migrate` with the new version, then start the new application. Existing migrations are unchanged; migrations 004–006 widen, backfill and narrow the enum. Do not roll back to an old binary against the narrowed enum without restoring the backup or applying a reviewed reverse migration.
 
 ### Entity-relationship diagram
 
@@ -281,7 +293,7 @@ Never edit an applied migration. MySQL DDL commits implicitly, so take backups, 
 
 ```sql
 -- Before migrations (REFERENCES is needed to create foreign keys).
-GRANT SELECT, INSERT, CREATE, ALTER, INDEX, REFERENCES ON test_db.* TO 'migration_user'@'%';
+GRANT SELECT, INSERT, UPDATE, CREATE, ALTER, INDEX, REFERENCES ON test_db.* TO 'migration_user'@'%';
 -- After migrations.
 GRANT SELECT, INSERT, UPDATE, DELETE ON test_db.user TO 'app_user'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON test_db.refresh_tokens TO 'app_user'@'%';
@@ -349,9 +361,9 @@ The application uses Helmet, configurable CORS, request body limits, rate limits
 
 ### Session invalidation
 
-Apply the database migration with `make migrate` before starting this version. Startup refuses a database missing the credential version column or refresh-token table; runtime readiness reports it as unavailable. The application never runs migrations automatically. Roll out the updated application to all replicas before relying on session invalidation; do not leave old workers serving protected traffic.
+Apply the database migration with `make migrate` before starting this version. Startup refuses a database missing the credential version, refresh-token storage or the current role schema; runtime readiness reports it as unavailable. The application never runs migrations automatically. Roll out the updated application to all replicas before relying on session invalidation; do not leave old workers serving protected traffic.
 
-Admin updates that include a password or email invalidate all earlier tokens for that account. Other profile edits do not invalidate sessions. Tokens issued before this update retain their original expiration and become invalid on the first credential update. Account deletion already prevents further authenticated requests for that account. This does not add a per-device logout or email ownership verification flow.
+Admin updates that include a password or email invalidate all earlier tokens for that account. Other profile edits do not invalidate sessions. Account deletion prevents further authenticated requests for that account. JWTs now verify issuer and audience, in addition to the signing algorithm and expiry. Keep `JWT_ISSUER` and `JWT_AUDIENCE` consistent across the deployment. To keep old unscoped access tokens working temporarily, set an explicit `JWT_LEGACY_ACCEPT_UNTIL` UTC timestamp (format `YYYY-MM-DDTHH:mm:ssZ`). Otherwise clients can refresh to obtain a scoped access token or sign in again.
 
 ### Refreshing an authenticated session
 
@@ -364,8 +376,10 @@ Send `{"refresh_token":"..."}` to `POST /api/v1/users/refresh` without a
 Bearer header. Store both returned tokens together, replacing the previous
 pair. Serialize refresh requests; reusing a consumed refresh token revokes
 the corresponding refresh session. If refresh returns 401, sign in again.
-A password or email change invalidates older tokens. This API has no
-server-side logout endpoint; discarding tokens locally does not revoke copies.
+Send the same request shape to `POST /api/v1/users/logout` to revoke that refresh
+session. Logout returns 204 for an already revoked or unknown well-formed token.
+Discard both tokens locally; an already-issued access JWT can still be used until
+its expiry. A password or email change invalidates older tokens for the account.
 
 Run `make migrate` before starting this version. Only refresh-token hashes
 are stored. Expired rows for a user are removed on the next login; deployments
@@ -374,9 +388,9 @@ with many inactive users can periodically purge expired rows in batches using
 
 ### Distributed rate limiting
 
-Local setup starts Redis alongside MySQL. Set `REDIS_URL=redis://127.0.0.1:6379` for local development; an empty URL keeps the existing single-process memory store. Production Redis URLs must use `rediss://` with a trusted TLS endpoint. Configure Redis authentication and restrict network access separately. All replicas of this API must use the same Redis database; dedicate it to one deployment so rate-limit keys do not collide with other deployments.
+Local setup starts Redis alongside MySQL. Set `REDIS_URL=redis://127.0.0.1:6379` for local development; an empty URL uses process-local counters in development and test. Production requires `REDIS_URL` using `rediss://` with a trusted TLS endpoint. Only a deliberately single-instance deployment may set `REDIS_RATE_LIMIT_MODE=memory` and leave `REDIS_URL` unset. Configure Redis authentication and restrict network access separately. All replicas of this API must use the same Redis database; dedicate it to one deployment so rate-limit keys do not collide with other deployments.
 
-Global, login and registration counters have separate key prefixes. If configured Redis cannot connect at startup, startup fails after bounded retries. After startup, the client keeps reconnecting with capped backoff. Readiness and rate-limited requests return `503` when Redis cannot respond; commands have a one-second client-side timeout, including the wait for replies. Requests fail closed rather than silently using independent local counters, and an exceeded limit still returns `429`. Redis is used only for rate limiting in this phase, not as a user-data cache or session store.
+Global, login, registration, refresh and logout counters have separate key prefixes. If configured Redis cannot connect at startup, startup fails after bounded retries. After startup, the client keeps reconnecting with capped backoff. Readiness and rate-limited requests return `503` when Redis cannot respond; commands have a one-second client-side timeout, including the wait for replies. Requests fail closed rather than silently using independent local counters, and an exceeded limit still returns `429`. Redis is used only for rate limiting in this phase, not as a user-data cache or session store.
 
 Run `make redis-up`, `make redis-status` or `make redis-down` to manage the local service. `make integration` includes a real Redis shared-counter test; start both databases first. The existing v2.0.0 verification figures are historical and must be remeasured for this development branch.
 
@@ -450,7 +464,7 @@ make image
 
 The Dockerfile shares a Node base between the dependency and runtime stages, compiles TypeScript in a build stage, and runs the compiled app as a non-root user with production dependencies only. The application validates production database TLS settings. Mount trusted CA files read-only, inject secrets at runtime, and run migrations separately before starting the API.
 
-GitHub Actions installs both locked dependency trees, runs validation and coverage, exports coverage artifacts, runs integration tests with MySQL and Redis, audits production dependencies, exports an SBOM and builds the image. A smoke check then runs that same image against the disposable CI services and verifies readiness, registration, login, token refresh and authenticated profile lookup. It uses `NODE_ENV=test` for the CI services' local transport; it does not validate production TLS. Run `make image-smoke` only against a disposable Compose stack: the smoke registers a uniquely named test account. Dependabot checks root and tools npm dependencies and GitHub Actions weekly, with a seven-day cooldown for version updates. Node type declarations are kept on major version 24, and the tooling TypeScript compiler is kept below version 7 until compatibility is verified. The quality run also produces the LCOV and HTML artifacts, avoiding a separate coverage test run. Optional deep quality checks are available locally and are not all enforced by the current CI.
+GitHub Actions installs both locked dependency trees, runs validation and coverage, exports coverage artifacts, runs integration tests with MySQL and Redis, audits production dependencies, exports an SBOM and builds the image. A smoke check then runs that same image against the disposable CI services and verifies readiness, registration, login, token refresh, authenticated profile lookup and logout. It uses `NODE_ENV=test` for the CI services' local transport; it does not validate production TLS. Run `make image-smoke` only against a disposable Compose stack: the smoke registers a uniquely named test account. Dependabot checks root and tools npm dependencies and GitHub Actions weekly, with a seven-day cooldown for version updates. Node type declarations are kept on major version 24, and the tooling TypeScript compiler is kept below version 7 until compatibility is verified. The quality run also produces the LCOV and HTML artifacts, avoiding a separate coverage test run. Optional deep quality checks are available locally and are not all enforced by the current CI.
 
 ## License
 

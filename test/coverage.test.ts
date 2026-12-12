@@ -64,7 +64,7 @@ test('coverage report defaults to the same 100% thresholds as the native gate', 
   const failedReport = analyze(0);
   assert.deepEqual(failedReport.thresholds, QUALITY_THRESHOLDS);
   assert.equal(failedReport.passed, false);
-  assert.equal(failedReport.rows[0].status, 'failed');
+  assert.equal(failedReport.rows[0]?.status, 'failed');
 
   assert.equal(analyze(1).passed, true);
 });

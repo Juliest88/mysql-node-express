@@ -345,11 +345,12 @@ function totalErrors(metrics: MetricsCollector): number {
  * Statistical analysis.
  */
 function percentile(samples: readonly number[], fraction: number): number | null {
-  if (samples.length === 0) return null;
-
   const index = Math.ceil(samples.length * fraction) - 1;
+  return roundSample(samples[Math.max(index, 0)]);
+}
 
-  return round(samples[Math.max(index, 0)]);
+function roundSample(value: number | undefined): number | null {
+  return value === undefined ? null : round(value);
 }
 
 export function summarizeLatency(samples: readonly number[]): LatencySummary {
@@ -373,13 +374,13 @@ export function summarizeLatency(samples: readonly number[]): LatencySummary {
   const variance = sorted.reduce((sum, value) => sum + (value - average) ** 2, 0) / sorted.length;
 
   return {
-    min: round(sorted[0]),
+    min: roundSample(sorted[0]),
     avg: round(average),
     p50: percentile(sorted, 0.5),
     p90: percentile(sorted, 0.9),
     p95: percentile(sorted, 0.95),
     p99: percentile(sorted, 0.99),
-    max: round(sorted.at(-1) ?? sorted[sorted.length - 1]),
+    max: roundSample(sorted.at(-1)),
     stdDev: round(Math.sqrt(variance)),
   };
 }

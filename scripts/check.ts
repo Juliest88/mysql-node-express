@@ -202,13 +202,12 @@ async function runWorkers<TItem, TResult>(
   concurrency: number,
 ): Promise<TResult[]> {
   const results = new Array<TResult>(items.length);
-  let cursor = 0;
+  const pending = items.entries();
 
   async function consume(): Promise<void> {
-    while (cursor < items.length) {
-      const index = cursor++;
-
-      results[index] = await worker(items[index]);
+    for (let next = pending.next(); !next.done; next = pending.next()) {
+      const [index, item] = next.value;
+      results[index] = await worker(item);
     }
   }
 

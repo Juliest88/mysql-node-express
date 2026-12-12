@@ -24,7 +24,7 @@ const HTML_ENTITIES: Readonly<Record<string, string>> = Object.freeze({
 
 // For plain text and double-quoted attributes only, never URLs, scripts, or markup.
 function escapeHtmlText(value: unknown): string {
-  return String(value).replace(/[&<>"']/g, (character) => HTML_ENTITIES[character]);
+  return String(value).replace(/[&<>"']/g, (character) => HTML_ENTITIES[character] ?? character);
 }
 
 /**

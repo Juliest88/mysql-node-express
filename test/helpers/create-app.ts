@@ -1,0 +1,46 @@
+import { createApp as createHttpApp } from '../../src/app.ts';
+import type {
+  AppPasswordHasher,
+  AppTokenService,
+  AppUserRepository,
+  CreateAppOptions as HttpAppOptions,
+} from '../../src/app.types.ts';
+import { composeApplication } from '../../src/composition.ts';
+import type { RefreshSessions } from '../../src/services/refresh-token.ports.ts';
+
+export interface CreateAppOptions extends Omit<
+  HttpAppOptions,
+  'users' | 'authentication' | 'sessionAuth' | 'observability'
+> {
+  repository: AppUserRepository;
+  passwords: AppPasswordHasher;
+  tokens: AppTokenService;
+  refreshSessions?: RefreshSessions;
+}
+
+const fixtureRefreshSessions: RefreshSessions = {
+  issue: async () => 'test-refresh-token',
+  refresh: async () => {
+    throw new Error('Configure a refresh fixture for this test');
+  },
+  revoke: async () => {
+    throw new Error('Configure a logout fixture for this test');
+  },
+};
+
+export function createApp({
+  repository,
+  passwords,
+  tokens,
+  refreshSessions = fixtureRefreshSessions,
+  ...options
+}: CreateAppOptions) {
+  const services = composeApplication({
+    repository,
+    passwords,
+    tokens,
+    refreshSessions,
+    logger: options.logger,
+  });
+  return createHttpApp({ ...services, ...options });
+}

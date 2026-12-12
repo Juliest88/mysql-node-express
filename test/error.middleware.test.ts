@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { createErrorMiddleware, MAX_ERROR_DETAILS } from '../src/middleware/error.middleware.ts';
+import { DomainError } from '../src/models/domain-error.ts';
 
 type ErrorMiddleware = ReturnType<typeof createErrorMiddleware>;
 type ErrorArg = Parameters<ErrorMiddleware>[0];
@@ -114,4 +115,13 @@ test('client error details are bounded without changing their order', () => {
   const { response } = invoke({ status: 400, details });
 
   assert.deepEqual(response.body?.details, details.slice(0, MAX_ERROR_DETAILS));
+});
+
+test('database deadlines become a safe HTTP 503 only at the HTTP boundary', () => {
+  const failure = new DomainError('DB_COMMAND_TIMEOUT', 'private dependency diagnostics');
+  assert.equal(Object.hasOwn(failure, 'status'), false);
+  const { response, logs } = invoke(failure);
+  assert.equal(response.code, 503);
+  assert.deepEqual(response.body, { type: 'error', status: 503, message: 'Service unavailable' });
+  assert.doesNotMatch(JSON.stringify(logs), /private dependency diagnostics/);
 });

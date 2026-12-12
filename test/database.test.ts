@@ -16,8 +16,8 @@ interface FixtureOptions {
 const TIMEOUT_MS = 15;
 const READINESS_SQL =
   'SELECT user.auth_version, refresh_tokens.token_hash FROM user CROSS JOIN refresh_tokens LIMIT 0';
-const COMMAND_TIMEOUT_ERROR = { status: 503, code: 'DB_COMMAND_TIMEOUT' };
-const ACQUIRE_TIMEOUT_ERROR = { status: 503, code: 'DB_ACQUIRE_TIMEOUT' };
+const COMMAND_TIMEOUT_ERROR = { code: 'DB_COMMAND_TIMEOUT' };
+const ACQUIRE_TIMEOUT_ERROR = { code: 'DB_ACQUIRE_TIMEOUT' };
 
 const createSqlError = (code: string, message: string): Error & { code: string } =>
   Object.assign(new Error(message), { code });
@@ -87,15 +87,28 @@ test('readiness refuses a missing user schema or credential migration', async ()
       ) as unknown as FakeConnection['execute'],
     });
 
-    await assert.rejects(db.ready(), { status: 503, code: 'DB_SCHEMA_NOT_READY' });
+    await assert.rejects(db.ready(), { code: 'DB_SCHEMA_NOT_READY' });
     assert.deepEqual(calls, ['release']);
   }
+});
+
+test('database readiness rejects the legacy user role schema', async () => {
+  const { db, calls } = createDbFixture({
+    execute: (async () => [[], []]) as FakeConnection['execute'],
+  });
+
+  await assert.rejects(db.ready(), { code: 'DB_SCHEMA_NOT_READY' });
+  assert.deepEqual(calls, ['release']);
 });
 
 test('database readiness and query succeed with explicit bound parameters', async () => {
   const { db, calls } = createDbFixture({
     execute: (async (sql: unknown, params?: unknown[]) => {
       if (sql === READINESS_SQL) return [[], []];
+      if (typeof sql === 'string' && sql.includes('information_schema.COLUMNS')) {
+        assert.match(sql, /BINARY COLUMN_TYPE = 'enum\(''Admin'',''Member''\)'/);
+        return [[{ ready: 1 }], []];
+      }
       assert.equal(sql, 'SELECT ?');
       assert.deepEqual(params, [7]);
       return [[{ id: 7 }], []];
@@ -167,20 +180,30 @@ test('database surfaces connection release failures after a transaction', async 
 
 // Error mapping
 
-test('database maps known errors to safe HTTP errors', async () => {
-  const cases: Array<[string, string, number, string]> = [
-    ['ER_DUP_ENTRY', 'uq_user_email private data', 409, 'Email is already registered'],
-    ['ER_DUP_ENTRY', 'uq_user_username', 409, 'Username is already taken'],
-    ['ER_DUP_ENTRY', 'other index', 409, 'Resource already exists'],
-    ['ER_TRUNCATED_WRONG_VALUE_FOR_FIELD', 'private', 422, 'Invalid field value'],
-    ['ER_NO_REFERENCED_ROW_2', 'private', 422, 'Referenced resource does not exist'],
+test('database maps driver failures to generic application codes', async () => {
+  const cases: Array<[string, string, string, string]> = [
+    ['ER_DUP_ENTRY', 'uq_user_email private data', 'DATABASE_CONFLICT', 'Resource already exists'],
+    ['ER_DUP_ENTRY', 'uq_user_username', 'DATABASE_CONFLICT', 'Resource already exists'],
+    ['ER_DUP_ENTRY', 'other index', 'DATABASE_CONFLICT', 'Resource already exists'],
+    [
+      'ER_TRUNCATED_WRONG_VALUE_FOR_FIELD',
+      'private',
+      'DATABASE_INVALID_VALUE',
+      'Invalid field value',
+    ],
+    [
+      'ER_NO_REFERENCED_ROW_2',
+      'private',
+      'DATABASE_MISSING_REFERENCE',
+      'Referenced resource does not exist',
+    ],
   ];
 
-  for (const [code, message, status, expected] of cases) {
+  for (const [code, message, domainCode, expected] of cases) {
     const { db } = createDbFixture({
       execute: failWith(createSqlError(code, message)) as FakeConnection['execute'],
     });
-    await assert.rejects(db.query('INSERT'), { status, message: expected });
+    await assert.rejects(db.query('INSERT'), { code: domainCode, message: expected });
   }
 });
 

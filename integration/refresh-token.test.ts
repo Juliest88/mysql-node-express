@@ -30,7 +30,7 @@ async function withRegisteredUser(run: (fixture: RegisteredFixture) => Promise<v
     enableDocs: false,
   };
   const database = createDatabase(config.db);
-  const repo = createUserRepository(database.query);
+  const repo = createUserRepository(database);
   // main closes the database itself if startup fails.
   const server = await main({ config, database, registerShutdown: () => () => {} });
   let userId: number | undefined;

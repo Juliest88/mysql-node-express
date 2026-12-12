@@ -33,6 +33,11 @@ const JWT_ALGORITHMS: ReadonlySet<JwtAlgorithm> = new Set(
 );
 
 const ENVIRONMENTS: ReadonlySet<NodeEnv> = new Set(['development', 'test', 'production']);
+const REDIS_RATE_LIMIT_MODES = new Set(['redis', 'memory'] as const);
+const JWT_LEGACY_MAX_WINDOW_MS = 7 * 24 * 60 * 60 * 1_000;
+
+export const DEFAULT_JWT_ISSUER = 'mysql-node-express';
+export const DEFAULT_JWT_AUDIENCE = 'mysql-node-express-api';
 
 const DURATION_SECONDS = {
   s: 1,
@@ -171,6 +176,39 @@ function validateJwtExpiration(expiresIn: string) {
   }
 }
 
+function readJwtScope(read: EnvReader, key: 'JWT_ISSUER' | 'JWT_AUDIENCE', fallback: string) {
+  const value = read.string(key, fallback);
+
+  if (value.length > 255 || /[^!-~]/.test(value)) {
+    throw new ConfigError(
+      `Invalid ${key}: expected 1-255 printable ASCII characters without spaces`,
+    );
+  }
+
+  return value;
+}
+
+function readLegacyJwtDeadline(read: EnvReader): number | undefined {
+  const value = read.optional('JWT_LEGACY_ACCEPT_UNTIL');
+  if (value === undefined) return undefined;
+
+  const deadline = new Date(value);
+  if (
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value) ||
+    !Number.isFinite(deadline.getTime()) ||
+    deadline.toISOString() !== value.replace(/Z$/, '.000Z')
+  ) {
+    throw new ConfigError('JWT_LEGACY_ACCEPT_UNTIL must be an ISO UTC date (YYYY-MM-DDTHH:mm:ssZ)');
+  }
+
+  const cutoff = deadline.getTime();
+  if (cutoff > Date.now() + JWT_LEGACY_MAX_WINDOW_MS) {
+    throw new ConfigError('JWT_LEGACY_ACCEPT_UNTIL cannot be more than seven days from now');
+  }
+
+  return cutoff;
+}
+
 function loadJwtConfig(read: EnvReader) {
   const algorithm = read.enumValue('JWT_ALGORITHM', DEFAULTS.jwtAlgorithm, JWT_ALGORITHMS);
 
@@ -183,7 +221,14 @@ function loadJwtConfig(read: EnvReader) {
   ) as SignOptions['expiresIn'];
   validateJwtExpiration(expiresIn as string);
 
-  return Object.freeze({ secret, algorithm, expiresIn });
+  return Object.freeze({
+    secret,
+    algorithm,
+    expiresIn,
+    issuer: readJwtScope(read, 'JWT_ISSUER', DEFAULT_JWT_ISSUER),
+    audience: readJwtScope(read, 'JWT_AUDIENCE', DEFAULT_JWT_AUDIENCE),
+    legacyAcceptUntil: readLegacyJwtDeadline(read),
+  });
 }
 
 /**
@@ -292,7 +337,21 @@ function loadTrustedProxies(read: EnvReader) {
 
 function loadRedisUrl(read: EnvReader, production: boolean) {
   const value = read.optional('REDIS_URL');
-  if (!value) return undefined;
+  const mode = read.enumValue(
+    'REDIS_RATE_LIMIT_MODE',
+    production || value ? 'redis' : 'memory',
+    REDIS_RATE_LIMIT_MODES,
+  );
+
+  if (mode === 'memory') {
+    if (value) throw new ConfigError('REDIS_URL must be unset with REDIS_RATE_LIMIT_MODE=memory');
+    return undefined;
+  }
+  if (!value) {
+    throw new ConfigError(
+      'REDIS_URL is required in Redis mode. Use REDIS_RATE_LIMIT_MODE=memory only for a single instance.',
+    );
+  }
 
   const url = parseUrl(value, 'REDIS_URL must be a valid Redis URL');
 

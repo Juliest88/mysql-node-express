@@ -1,4 +1,4 @@
-import type { AuthUserRecord } from '../models/user.types.ts';
+import type { AuthUserRecord, LoginInput, UserCredentialsRecord } from '../models/user.types.ts';
 import type { TokenClaims } from './auth.types.ts';
 
 export interface PasswordHasher {
@@ -16,4 +16,17 @@ export interface TokenSigner {
 
 export interface TokenVerifier {
   verify(token: string): TokenClaims | Promise<TokenClaims>;
+}
+
+import type { RefreshResponse } from './refresh-token.types.ts';
+import type { LoginResult } from './user.types.ts';
+
+export interface CredentialReader {
+  findCredentials(email: string): Promise<UserCredentialsRecord | null>;
+}
+
+export interface AuthUseCases {
+  login(input: LoginInput): Promise<LoginResult>;
+  refresh(token: string): Promise<RefreshResponse>;
+  logout(token: string): Promise<void>;
 }

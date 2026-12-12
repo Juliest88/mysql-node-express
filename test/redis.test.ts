@@ -7,10 +7,10 @@ import type { Request, Response } from 'express';
 import express from 'express';
 import request from 'supertest';
 
-import { createApp } from '../src/app.ts';
 import { createRedis } from '../src/infrastructure/redis.ts';
 import { createRateLimiter } from '../src/middleware/rate-limit.ts';
 import { main, registerShutdownHandlers } from '../src/server.ts';
+import { createApp } from './helpers/create-app.ts';
 import { startTestServer } from './helpers/start-test-server.ts';
 
 type RedisClientOptions = Parameters<typeof createRedis>[0];
@@ -84,7 +84,7 @@ test('Redis adapter forwards operations, bounds retries and closes open clients'
     },
   });
 
-  assert.deepEqual(withCommandOptionsMock.mock.calls[0].arguments, [
+  assert.deepEqual(withCommandOptionsMock.mock.calls[0]?.arguments, [
     { timeout: 1_000, rejectInFlight: true },
   ]);
 
@@ -93,10 +93,10 @@ test('Redis adapter forwards operations, bounds retries and closes open clients'
   assert.equal(reconnect?.(10), 5_000);
   assert.equal(await redis.ready(), 'PONG');
   assert.equal(await redis.sendCommand(['PING']), 'OK');
-  assert.deepEqual(sendCommandMock.mock.calls[0].arguments, [['PING']]);
+  assert.deepEqual(sendCommandMock.mock.calls[0]?.arguments, [['PING']]);
 
   client.emit('error', new Error('private details'));
-  assert.deepEqual(error.mock.calls[0].arguments, ['Redis connection error', { name: 'Error' }]);
+  assert.deepEqual(error.mock.calls[0]?.arguments, ['Redis connection error', { name: 'Error' }]);
 
   await redis.close();
   assert.equal(client.destroy.mock.callCount(), 0);

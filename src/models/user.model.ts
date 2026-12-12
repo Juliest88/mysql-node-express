@@ -1,6 +1,6 @@
 import { USER_ROLE } from '../constants/user-role.ts';
 import type { UserRole } from '../constants/user-role.types.ts';
-import type { PublicUser } from './user.types.ts';
+import type { CreateUserInput, PublicUser, UpdateUserInput } from './user.types.ts';
 
 export const USER_PUBLIC_FIELDS = [
   'id',
@@ -27,3 +27,18 @@ export function hasAnyRole(user: { role: UserRole }, roles: readonly string[]): 
 export function registrationRole(): UserRole {
   return USER_ROLE.MEMBER;
 }
+
+// Shared allowlists; the password confirmation field belongs to HTTP validation only.
+export const USER_CREATE_FIELDS = [
+  'username',
+  'first_name',
+  'last_name',
+  'email',
+  'password',
+  'age',
+] as const satisfies readonly (keyof CreateUserInput)[];
+
+export const USER_MUTABLE_FIELDS = [
+  ...USER_CREATE_FIELDS,
+  'role',
+] as const satisfies readonly (keyof UpdateUserInput)[];

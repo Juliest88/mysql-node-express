@@ -47,7 +47,7 @@
           },
           "role": {
             "type": "string",
-            "enum": ["Admin", "SuperUser"]
+            "enum": ["Admin", "Member"]
           },
           "age": {
             "type": "integer",
@@ -98,7 +98,7 @@
           },
           "role": {
             "type": "string",
-            "enum": ["Admin", "SuperUser"]
+            "enum": ["Admin", "Member"]
           },
           "age": {
             "type": "integer",
@@ -610,7 +610,7 @@
             }
           },
           "409": {
-            "description": "Conflict",
+            "description": "Administrator cannot delete or demote their own account or remove the last administrator",
             "content": {
               "application/json": {
                 "schema": {
@@ -670,7 +670,9 @@
                     "type": "integer"
                   },
                   "role": {
-                    "type": "string"
+                    "type": "string",
+                    "enum": ["Admin", "Member", "SuperUser"],
+                    "description": "SuperUser is a deprecated input alias for Member."
                   }
                 }
               }
@@ -733,7 +735,7 @@
             }
           },
           "409": {
-            "description": "Conflict",
+            "description": "Administrator cannot delete or demote their own account or remove the last administrator",
             "content": {
               "application/json": {
                 "schema": {
@@ -1133,6 +1135,46 @@
         "operationId": "getLiveness",
         "summary": "Check process liveness",
         "tags": ["Operations"]
+      }
+    },
+    "/api/v1/users/logout": {
+      "post": {
+        "security": [],
+        "operationId": "logoutSession",
+        "summary": "Log out a session",
+        "tags": ["Authentication"],
+        "description": "Revoke the family associated with the supplied refresh token. An already revoked or unknown well-formed token also returns 204. Existing access tokens remain valid until their expiry. No access token is required.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Session revoked or already absent"
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
       }
     }
   },

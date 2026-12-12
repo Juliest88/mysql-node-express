@@ -19,7 +19,7 @@ function extractBearerToken(authorizationHeader: unknown): string | null {
 }
 
 function parseUserId(payload: TokenClaims | null | undefined): number | null {
-  const rawId = payload?.user_id ?? payload?.id ?? payload?.sub;
+  const rawId = payload?.sub;
   const id = Number(rawId);
   return Number.isSafeInteger(id) && id >= 1 ? id : null;
 }
@@ -57,9 +57,7 @@ async function authenticateUser(
 }
 
 function validateTokenVersion(user: AuthUser, payload: TokenClaims): void {
-  // Tokens from before auth-versioning are valid only until the first credential change.
-  const issuedVersion = payload.av === undefined ? 1 : payload.av;
-  if (user.auth_version !== issuedVersion) {
+  if (user.auth_version !== payload.av) {
     throw new HttpException(401, 'Invalid token');
   }
 }

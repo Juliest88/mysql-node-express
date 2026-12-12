@@ -51,6 +51,23 @@ const REFRESH_MIGRATION: MigrationRecord = {
   checksum: readMigrationChecksum('003-refresh-tokens.sql'),
 };
 
+const ROLE_MIGRATIONS = [
+  '004-expand-user-role',
+  '005-backfill-member-role',
+  '006-contract-user-role',
+].map((version): MigrationRecord => ({
+  version,
+  checksum: readMigrationChecksum(`${version}.sql`),
+}));
+
+const LEGACY_ROLE = {
+  type: "enum('Admin','SuperUser')",
+  defaultValue: 'SuperUser',
+  nullable: 'NO',
+};
+const EXPANDED_ROLE = { ...LEGACY_ROLE, type: "enum('Admin','SuperUser','Member')" };
+const FINAL_ROLE = { ...LEGACY_ROLE, type: "enum('Admin','Member')", defaultValue: 'Member' };
+
 const LEGACY_BASE_COLUMNS = [
   'id',
   'username',
@@ -65,16 +82,20 @@ const LEGACY_BASE_COLUMNS = [
 const UNIQUE_INDEX_COLUMNS = ['id', 'username', 'email'];
 
 /** Creates an in-memory fake MySQL connection and records executed statements and history. */
-function createMigrationFixture(initialHistory: MigrationRecord[] = []) {
+function createMigrationFixture(initialHistory: MigrationRecord[] = [], initialRole = LEGACY_ROLE) {
   const history: MigrationRecord[] = [...initialHistory];
   const names: string[] = [...LEGACY_BASE_COLUMNS];
   const statements: string[] = [];
+  let roleDefinition = initialRole;
+  let legacyPresent = initialRole === LEGACY_ROLE;
 
   const connection: FakeConnection = {
     async query(sql: string): Promise<unknown> {
       statements.push(sql);
 
       if (sql.includes('GET_LOCK')) return [[{ acquired: 1 }]];
+      if (sql.includes('@@SESSION.sql_mode')) return [[{ sqlMode: 'STRICT_TRANS_TABLES' }]];
+      if (sql.includes("COLUMN_NAME = 'role'")) return [[roleDefinition]];
       if (sql.includes('information_schema.COLUMNS')) return [names.map((name) => ({ name }))];
       if (sql.includes('SHOW INDEX')) {
         return [
@@ -91,6 +112,12 @@ function createMigrationFixture(initialHistory: MigrationRecord[] = []) {
       if (sql.includes('ADD COLUMN created_at')) names.push('created_at');
       if (sql.includes('ADD COLUMN updated_at')) names.push('updated_at');
       if (sql.includes('ADD COLUMN auth_version')) names.push('auth_version');
+
+      if (sql.startsWith("UPDATE user SET role = 'Member'")) legacyPresent = false;
+      if (sql.startsWith('SELECT 1 AS present FROM user'))
+        return [legacyPresent ? [{ present: 1 }] : []];
+      if (sql.includes("ENUM('Admin', 'SuperUser', 'Member')")) roleDefinition = EXPANDED_ROLE;
+      if (sql.includes("ENUM('Admin', 'Member')")) roleDefinition = FINAL_ROLE;
 
       return [[]];
     },
@@ -121,8 +148,9 @@ test('legacy migration adds missing timestamps and is repeatable', async () => {
     { version: '001-users', checksum: USERS_MIGRATION_CHECKSUM },
     { version: '002-auth-version', checksum: AUTH_VERSION_CHECKSUM },
     REFRESH_MIGRATION,
+    ...ROLE_MIGRATIONS,
   ]);
-  assert.equal(statements.filter((sql) => sql.startsWith('ALTER TABLE')).length, 3);
+  assert.equal(statements.filter((sql) => sql.startsWith('ALTER TABLE')).length, 5);
   assert.equal(statements.filter((sql) => sql.includes('RELEASE_LOCK')).length, 2);
 });
 
@@ -170,10 +198,12 @@ test('migration rejects missing columns and unsafe unique indexes and releases l
       }
       if (index && sql.includes('SHOW INDEX')) {
         const rows = result[0] as unknown as IndexRow[];
+        const [firstIndex] = rows;
+        assert.ok(firstIndex, 'expected a fixture index to modify');
         if (index.composite) {
-          rows.push({ ...rows[0], Column_name: 'age', Seq_in_index: 2 });
+          rows.push({ ...firstIndex, Column_name: 'age', Seq_in_index: 2 });
         } else {
-          Object.assign(rows[0], index);
+          Object.assign(firstIndex, index);
         }
       }
       return result;
@@ -249,10 +279,11 @@ test('migration records a credential version column left by an interrupted prior
 
   await migrate(connection, TEST_DB);
 
-  assert.ok(!statements.some((sql) => sql.startsWith('ALTER TABLE')));
-  assert.deepEqual(history.slice(-2), [
+  assert.ok(!statements.some((sql) => sql.includes('ADD COLUMN auth_version')));
+  assert.deepEqual(history.slice(1), [
     { version: '002-auth-version', checksum: AUTH_VERSION_CHECKSUM },
     REFRESH_MIGRATION,
+    ...ROLE_MIGRATIONS,
   ]);
 });
 
@@ -286,4 +317,75 @@ test('a failed migration is not recorded and releases the advisory lock', async 
     ['001-users'],
   );
   assert.match(statements.at(-1) ?? '', /RELEASE_LOCK/);
+});
+
+const BASELINE_HISTORY = [
+  { version: '001-users', checksum: USERS_MIGRATION_CHECKSUM },
+  { version: '002-auth-version', checksum: AUTH_VERSION_CHECKSUM },
+  REFRESH_MIGRATION,
+];
+
+test('migration resumes completed role DDL without replaying it', async () => {
+  for (const [initialRole, appliedRoleCount, rerunCount] of [
+    [EXPANDED_ROLE, 0, 1],
+    [FINAL_ROLE, 2, 0],
+  ] as const) {
+    const { connection, names, history, statements } = createMigrationFixture(
+      [...BASELINE_HISTORY, ...ROLE_MIGRATIONS.slice(0, appliedRoleCount)],
+      initialRole,
+    );
+    names.push('created_at', 'updated_at', 'auth_version');
+
+    await migrate(connection, TEST_DB);
+
+    assert.equal(statements.filter((sql) => sql.includes('MODIFY COLUMN role')).length, rerunCount);
+    assert.deepEqual(history, [...BASELINE_HISTORY, ...ROLE_MIGRATIONS]);
+  }
+});
+
+test('migration refuses to narrow while legacy role rows remain', async () => {
+  const { connection, names, rawConnection, statements, history } = createMigrationFixture(
+    [...BASELINE_HISTORY, ...ROLE_MIGRATIONS.slice(0, 2)],
+    EXPANDED_ROLE,
+  );
+  names.push('created_at', 'updated_at', 'auth_version');
+  const baseQuery = rawConnection.query.bind(rawConnection);
+  rawConnection.query = async (sql) =>
+    sql.includes('SELECT 1 AS present FROM user') ? [[{ present: 1 }]] : baseQuery(sql);
+
+  await assert.rejects(migrate(connection, TEST_DB), /Legacy user roles still present/);
+  assert.ok(!statements.some((sql) => sql.includes('MODIFY COLUMN role')));
+  assert.deepEqual(history, [...BASELINE_HISTORY, ...ROLE_MIGRATIONS.slice(0, 2)]);
+  assert.match(statements.at(-1) ?? '', /RELEASE_LOCK/);
+});
+
+test('migration refuses role contraction without strict SQL mode', async () => {
+  for (const session of [[{ sqlMode: 'NO_ENGINE_SUBSTITUTION' }], []]) {
+    const { connection, names, rawConnection, history } = createMigrationFixture(
+      [...BASELINE_HISTORY, ...ROLE_MIGRATIONS.slice(0, 2)],
+      EXPANDED_ROLE,
+    );
+    names.push('created_at', 'updated_at', 'auth_version');
+    const baseQuery = rawConnection.query.bind(rawConnection);
+    rawConnection.query = async (sql) =>
+      sql.includes('@@SESSION.sql_mode') ? [session] : baseQuery(sql);
+
+    await assert.rejects(migrate(connection, TEST_DB), /Strict SQL mode required/);
+    assert.deepEqual(history, [...BASELINE_HISTORY, ...ROLE_MIGRATIONS.slice(0, 2)]);
+  }
+});
+
+test('migration rejects unknown role column definitions and schema drift', async () => {
+  const unexpectedRole = { ...LEGACY_ROLE, nullable: 'YES' };
+  for (const [applied, message] of [
+    [[], /Unsupported user role column definition/],
+    [ROLE_MIGRATIONS, /User schema Member role missing/],
+  ] as const) {
+    const { connection, names } = createMigrationFixture(
+      [...BASELINE_HISTORY, ...applied],
+      unexpectedRole,
+    );
+    names.push('created_at', 'updated_at', 'auth_version');
+    await assert.rejects(migrate(connection, TEST_DB), message);
+  }
 });

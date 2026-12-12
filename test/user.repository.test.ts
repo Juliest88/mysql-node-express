@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { USER_ROLE } from '../src/constants/user-role.ts';
+import { DomainError } from '../src/models/domain-error.ts';
 import { createUserRepository } from '../src/repositories/user.repository.ts';
 
-type UserRepoQueryFn = Parameters<typeof createUserRepository>[0];
+type UserRepoQueryFn = Parameters<typeof createUserRepository>[0]['query'];
 type UserCreateInput = Parameters<ReturnType<typeof createUserRepository>['create']>[0];
 type UserUpdateInput = Parameters<ReturnType<typeof createUserRepository>['update']>[1];
 
@@ -28,7 +30,7 @@ test('lookup statements bind values and expose credentials only for email lookup
     calls.push({ sql, params });
     return params?.[0] === 'missing' ? [] : [USER_ROW];
   }) as unknown as UserRepoQueryFn;
-  const repository = createUserRepository(query);
+  const repository = createUserRepository({ query, withTransaction: (work) => work({ query }) });
 
   assert.deepEqual(await repository.findById(1), USER_ROW);
   assert.deepEqual(await repository.findAuthUser(1), USER_ROW);
@@ -36,12 +38,14 @@ test('lookup statements bind values and expose credentials only for email lookup
   assert.deepEqual(await repository.findCredentials('alice@example.com'), USER_ROW);
   assert.equal(await repository.findByUsername('missing'), null);
 
-  assert.match(calls[0].sql, /WHERE id = \? LIMIT 1$/);
-  assert.match(calls[1].sql, /, auth_version FROM user WHERE id = \? LIMIT 1$/);
-  assert.match(calls[2].sql, /WHERE username = \? LIMIT 1$/);
-  assert.doesNotMatch(calls[0].sql, /password|auth_version|SELECT \*/i);
-  assert.doesNotMatch(calls[1].sql, /password|SELECT \*/i);
-  assert.match(calls[3].sql, /, password, auth_version FROM user WHERE email = \? LIMIT 1$/);
+  const [byId, authById, byUsername, byEmail] = calls;
+  assert.ok(byId && authById && byUsername && byEmail);
+  assert.match(byId.sql, /WHERE id = \? LIMIT 1$/);
+  assert.match(authById.sql, /, auth_version FROM user WHERE id = \? LIMIT 1$/);
+  assert.match(byUsername.sql, /WHERE username = \? LIMIT 1$/);
+  assert.doesNotMatch(byId.sql, /password|auth_version|SELECT \*/i);
+  assert.doesNotMatch(authById.sql, /password|SELECT \*/i);
+  assert.match(byEmail.sql, /, password, auth_version FROM user WHERE email = \? LIMIT 1$/);
   assert.deepEqual(
     calls.map(({ params }) => params),
     [[1], [1], ['alice'], ['alice@example.com'], ['missing']],
@@ -51,10 +55,18 @@ test('lookup statements bind values and expose credentials only for email lookup
 test('registration defaults age to zero and binds every field', async () => {
   const query = (async (sql: string, params?: unknown[]): Promise<unknown> => {
     assert.match(sql, /INSERT INTO user/);
-    assert.deepEqual(params, ['bob', 'hash', 'Bob', 'Smith', 'bob@example.com', 0, 'SuperUser']);
+    assert.deepEqual(params, [
+      'bob',
+      'hash',
+      'Bob',
+      'Smith',
+      'bob@example.com',
+      0,
+      USER_ROLE.MEMBER,
+    ]);
     return { insertId: 42 };
   }) as unknown as UserRepoQueryFn;
-  const repository = createUserRepository(query);
+  const repository = createUserRepository({ query, withTransaction: (work) => work({ query }) });
 
   assert.equal(await repository.create(NEW_USER_INPUT), 42);
 });
@@ -65,7 +77,7 @@ test('update filters undefined values and reports whether a row changed', async 
     calls.push({ sql, params });
     return { affectedRows: params?.at(-1) === 1 ? 1 : 0 };
   }) as unknown as UserRepoQueryFn;
-  const repository = createUserRepository(query);
+  const repository = createUserRepository({ query, withTransaction: (work) => work({ query }) });
 
   assert.equal(await repository.update(1, { first_name: 'Ana', age: undefined }), true);
   assert.equal(await repository.update(999, { role: 'Admin' }), false);
@@ -88,7 +100,7 @@ test('update filters undefined values and reports whether a row changed', async 
 
 test('invalid updates never execute SQL', async () => {
   const query = (() => assert.fail('Unexpected SQL')) as unknown as UserRepoQueryFn;
-  const repository = createUserRepository(query);
+  const repository = createUserRepository({ query, withTransaction: (work) => work({ query }) });
 
   const invalidPayloads: unknown[] = [null, {}, { age: undefined }, { id: 5 }];
   for (const updates of invalidPayloads) {
@@ -106,11 +118,77 @@ test('invalid updates never execute SQL', async () => {
 test('delete binds the ID and reports whether a row changed', async () => {
   const query = (async (sql: string, params?: unknown[]): Promise<unknown> => {
     const [id] = params ?? [];
+    if (sql.endsWith('FOR UPDATE')) return [];
     assert.equal(sql, 'DELETE FROM user WHERE id = ?');
     return { affectedRows: id === 1 ? 1 : 0 };
   }) as unknown as UserRepoQueryFn;
-  const repository = createUserRepository(query);
+  const repository = createUserRepository({ query, withTransaction: (work) => work({ query }) });
 
   assert.equal(await repository.delete(1), true);
   assert.equal(await repository.delete(999), false);
+});
+
+test('sole administrator cannot be deleted or demoted', async () => {
+  const query: UserRepoQueryFn = async (sql, parameters) => {
+    assert.match(sql, /^SELECT id = \? AS is_target .* ORDER BY id LIMIT 2 FOR UPDATE$/);
+    assert.deepEqual(parameters, [1, USER_ROLE.ADMIN]);
+    return [{ is_target: 1 }];
+  };
+  const repository = createUserRepository({
+    query: async () => assert.fail('A guard or write escaped its transaction'),
+    withTransaction: (work) => work({ query }),
+  });
+
+  await assert.rejects(repository.delete(1), { code: 'LAST_ADMIN' });
+  await assert.rejects(repository.update(1, { role: USER_ROLE.MEMBER }), { code: 'LAST_ADMIN' });
+});
+
+test('a member may be deleted while the only administrator remains', async () => {
+  const calls: string[] = [];
+  const query: UserRepoQueryFn = async (sql, parameters) => {
+    calls.push(sql);
+    if (sql.endsWith('FOR UPDATE')) {
+      assert.deepEqual(parameters, [2, USER_ROLE.ADMIN]);
+      return [{ is_target: 0 }];
+    }
+    assert.deepEqual(parameters, [2]);
+    return { affectedRows: 1 };
+  };
+  const repository = createUserRepository({
+    query: async () => assert.fail('A guard or write escaped its transaction'),
+    withTransaction: (work) => work({ query }),
+  });
+
+  assert.equal(await repository.delete(2), true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1], 'DELETE FROM user WHERE id = ?');
+});
+
+test('user duplicate errors are translated at the repository boundary', async () => {
+  const examples = [
+    ["Duplicate entry 'one' for key 'user.uq_user_email'", 'Email is already registered'],
+    ["Duplicate entry 'two' for key 'uq_user_username'", 'Username is already taken'],
+    ["Duplicate entry 'uq_user_email' for key 'other'", 'Resource already exists'],
+    ['', 'Resource already exists'],
+  ] as const;
+  for (const [driverMessage, message] of examples) {
+    const original = new DomainError('DATABASE_CONFLICT', 'Resource already exists', {
+      cause: driverMessage ? new Error(driverMessage) : undefined,
+    });
+    const query: UserRepoQueryFn = async () => {
+      throw original;
+    };
+    const repository = createUserRepository({ query, withTransaction: (work) => work({ query }) });
+    await assert.rejects(repository.create(NEW_USER_INPUT), { code: 'USER_CONFLICT', message });
+    await assert.rejects(repository.update(1, { email: 'next@example.com' }), {
+      code: 'USER_CONFLICT',
+      message,
+    });
+  }
+  const unexpected = new Error('unrelated failure');
+  const query: UserRepoQueryFn = async () => {
+    throw unexpected;
+  };
+  const repository = createUserRepository({ query, withTransaction: (work) => work({ query }) });
+  await assert.rejects(repository.create(NEW_USER_INPUT), (error) => error === unexpected);
 });

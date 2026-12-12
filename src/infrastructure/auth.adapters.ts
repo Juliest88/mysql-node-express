@@ -1,8 +1,10 @@
 import { randomBytes } from 'node:crypto';
 
 import bcrypt from 'bcryptjs';
+import type { JwtPayload } from 'jsonwebtoken';
 import jwt from 'jsonwebtoken';
 
+import { DEFAULT_JWT_AUDIENCE, DEFAULT_JWT_ISSUER } from '../config/index.ts';
 import type { PasswordHasher, TokenSigner, TokenVerifier } from '../services/auth.ports.ts';
 import type { TokenClaims } from '../services/auth.types.ts';
 import type { JwtOptions } from './auth.adapters.types.ts';
@@ -22,26 +24,85 @@ export async function createPasswordService(rounds: number): Promise<PasswordHas
   };
 }
 
+function canonicalSubject(value: unknown): string | undefined {
+  if (typeof value !== 'string' && typeof value !== 'number') return undefined;
+
+  const subject = String(value);
+  if (!/^[1-9]\d*$/.test(subject) || !Number.isSafeInteger(Number(subject))) return undefined;
+
+  return subject;
+}
+
+function matchesIdentityAliases(payload: JwtPayload, subject: string): boolean {
+  return [payload.user_id, payload.id].every(
+    (alias: unknown) => alias === undefined || canonicalSubject(alias) === subject,
+  );
+}
+
+function isAuthVersion(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
+}
+
+function legacySubject(payload: JwtPayload): unknown {
+  if (Object.hasOwn(payload, 'sub')) return payload.sub;
+  return payload.user_id ?? payload.id;
+}
+
+function validateIdentity(payload: JwtPayload, legacy: boolean): TokenClaims {
+  const subject = legacy
+    ? canonicalSubject(legacySubject(payload))
+    : typeof payload.sub === 'string'
+      ? canonicalSubject(payload.sub)
+      : undefined;
+
+  const version: unknown = legacy && payload.av === undefined ? 1 : payload.av;
+  if (!subject || !matchesIdentityAliases(payload, subject) || !isAuthVersion(version)) {
+    throw new jwt.JsonWebTokenError('Invalid token identity');
+  }
+
+  return { sub: subject, av: version, user_id: subject };
+}
+
 /**
- * Creates a JWT signing and verification service.
+ * Creates the access-token adapter. Legacy tokens are admitted only when both
+ * scope claims are absent, and only before the explicitly configured deadline.
  */
 export function createTokenService({
   secret,
   algorithm,
   expiresIn,
+  issuer = DEFAULT_JWT_ISSUER,
+  audience = DEFAULT_JWT_AUDIENCE,
+  legacyAcceptUntil,
 }: JwtOptions): TokenSigner & TokenVerifier {
   return {
-    sign(id: number, authVersion?: number): string {
+    sign(id: number, authVersion = 1): string {
       const subject = String(id);
-      return jwt.sign(
-        { sub: subject, user_id: subject, ...(authVersion !== undefined && { av: authVersion }) },
-        secret,
-        { algorithm, expiresIn },
-      );
+      return jwt.sign({ sub: subject, user_id: subject, av: authVersion }, secret, {
+        algorithm,
+        expiresIn,
+        issuer,
+        audience,
+      });
     },
 
     verify(token: string): TokenClaims {
-      return jwt.verify(token, secret, { algorithms: [algorithm] }) as TokenClaims;
+      const payload = jwt.verify(token, secret, { algorithms: [algorithm] });
+      if (typeof payload === 'string' || !Number.isSafeInteger(payload.exp)) {
+        throw new jwt.JsonWebTokenError('Invalid token payload');
+      }
+
+      if (payload.iss === issuer && payload.aud === audience) {
+        return validateIdentity(payload, false);
+      }
+      if (Object.hasOwn(payload, 'iss') || Object.hasOwn(payload, 'aud')) {
+        throw new jwt.JsonWebTokenError('Invalid token issuer or audience');
+      }
+      if (legacyAcceptUntil === undefined || Date.now() >= legacyAcceptUntil) {
+        throw new jwt.JsonWebTokenError('Legacy token acceptance has ended');
+      }
+
+      return validateIdentity(payload, true);
     },
   };
 }

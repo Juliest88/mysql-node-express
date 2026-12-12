@@ -1,5 +1,6 @@
-import { isUserRole } from '../constants/user-role.ts';
-import { registrationRole, USER_PUBLIC_FIELDS } from '../models/user.model.ts';
+import { isUserRole, USER_ROLE } from '../constants/user-role.ts';
+import { DomainError } from '../models/domain-error.ts';
+import { registrationRole, USER_MUTABLE_FIELDS, USER_PUBLIC_FIELDS } from '../models/user.model.ts';
 import type {
   AuthUserRecord,
   CreateUserInput,
@@ -17,6 +18,18 @@ type QueryFn = (sql: string, params?: unknown[]) => Promise<unknown>;
 
 type UpdateEntry = [string, unknown];
 
+type UserDatabase = {
+  query: QueryFn;
+  withTransaction: <T>(work: (transaction: { query: QueryFn }) => Promise<T>) => Promise<T>;
+};
+
+const LOCK_ADMINISTRATORS =
+  'SELECT id = ? AS is_target FROM user FORCE INDEX (PRIMARY) WHERE role = ? ORDER BY id LIMIT 2 FOR UPDATE';
+const UNIQUE_CONFLICTS = [
+  ['uq_user_email', 'Email is already registered'],
+  ['uq_user_username', 'Username is already taken'],
+] as const;
+
 const PUBLIC_COLUMNS = USER_PUBLIC_FIELDS.join(', ');
 const PUBLIC_SELECT = `SELECT ${PUBLIC_COLUMNS} FROM user`;
 
@@ -27,15 +40,7 @@ const FIND_BY_USERNAME = `${PUBLIC_SELECT} WHERE username = ? LIMIT 1`;
 const FIND_AUTH_USER = `SELECT ${PUBLIC_COLUMNS}, auth_version FROM user WHERE id = ? LIMIT 1`;
 const FIND_CREDENTIALS = `SELECT ${PUBLIC_COLUMNS}, password, auth_version FROM user WHERE email = ? LIMIT 1`;
 
-const MUTABLE_COLUMNS = new Set([
-  'username',
-  'first_name',
-  'last_name',
-  'email',
-  'role',
-  'age',
-  'password',
-]);
+const MUTABLE_COLUMNS: ReadonlySet<string> = new Set(USER_MUTABLE_FIELDS);
 
 /**
  * Validates that update entries target allowed mutable columns and valid role values.
@@ -61,10 +66,46 @@ function invalidatesExistingTokens(entries: UpdateEntry[]): boolean {
   return entries.some(([key]) => key === 'password' || key === 'email');
 }
 
+async function protectedMutation(
+  database: UserDatabase,
+  id: UserId,
+  mutate: (query: QueryFn) => Promise<boolean>,
+): Promise<boolean> {
+  return database.withTransaction(async ({ query }) => {
+    // A locking read observes committed changes even with REPEATABLE READ. Taking
+    // locks in primary-key order before touching the target serializes competing removals.
+    const administrators = (await query(LOCK_ADMINISTRATORS, [id, USER_ROLE.ADMIN])) as {
+      is_target: number;
+    }[];
+    if (administrators.length === 1 && administrators[0]?.is_target === 1) {
+      throw new DomainError('LAST_ADMIN', 'Cannot remove the last administrator');
+    }
+    return mutate(query);
+  });
+}
+
+async function translateUserConflict<T>(operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    if (!(error instanceof DomainError) || error.code !== 'DATABASE_CONFLICT') throw error;
+    const detail = error.cause instanceof Error ? error.cause.message : '';
+    const conflict = UNIQUE_CONFLICTS.find(
+      ([index]) =>
+        // Only match the MySQL key name at the end, never an index-like string in user data.
+        detail.endsWith(`'${index}'`) || detail.endsWith(`.${index}'`),
+    );
+    throw new DomainError('USER_CONFLICT', conflict?.[1] ?? 'Resource already exists', {
+      cause: error,
+    });
+  }
+}
+
 /**
  * Creates a MySQL user repository backed by parameterized queries.
  */
-export function createUserRepository(query: QueryFn): UserRepository & AuthUserReader {
+export function createUserRepository(database: UserDatabase): UserRepository & AuthUserReader {
+  const { query } = database;
   async function findBy<T>(sql: string, value: unknown): Promise<T | null> {
     const rows = (await query(sql, [value])) as T[];
 
@@ -100,10 +141,12 @@ export function createUserRepository(query: QueryFn): UserRepository & AuthUserR
       email,
       age = 0,
     }: CreateUserInput): Promise<number> {
-      const result = (await query(
-        `INSERT INTO user (username, password, first_name, last_name, email, age, role)
+      const result = (await translateUserConflict(() =>
+        query(
+          `INSERT INTO user (username, password, first_name, last_name, email, age, role)
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [username, password, first_name, last_name, email, age, registrationRole()],
+          [username, password, first_name, last_name, email, age, registrationRole()],
+        ),
       )) as QueryResultHeader;
 
       return result.insertId;
@@ -122,17 +165,26 @@ export function createUserRepository(query: QueryFn): UserRepository & AuthUserR
       }
       const values = entries.map(([, value]) => value);
 
-      const result = (await query(`UPDATE user SET ${assignments.join(', ')} WHERE id = ?`, [
-        ...values,
-        id,
-      ])) as QueryResultHeader;
+      const mutate = async (execute: QueryFn) => {
+        const result = (await execute(`UPDATE user SET ${assignments.join(', ')} WHERE id = ?`, [
+          ...values,
+          id,
+        ])) as QueryResultHeader;
+        return result.affectedRows > 0;
+      };
 
-      return result.affectedRows > 0;
+      return translateUserConflict(() =>
+        updates.role !== undefined && updates.role !== USER_ROLE.ADMIN
+          ? protectedMutation(database, id, mutate)
+          : mutate(query),
+      );
     },
 
-    async delete(id: UserId): Promise<boolean> {
-      const result = (await query('DELETE FROM user WHERE id = ?', [id])) as QueryResultHeader;
-      return result.affectedRows > 0;
+    delete(id: UserId): Promise<boolean> {
+      return protectedMutation(database, id, async (execute) => {
+        const result = (await execute('DELETE FROM user WHERE id = ?', [id])) as QueryResultHeader;
+        return result.affectedRows > 0;
+      });
     },
   };
 }

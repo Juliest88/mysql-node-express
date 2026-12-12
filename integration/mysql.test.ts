@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
 import { loadConfig } from '../src/config/index.ts';
+import { USER_ROLE } from '../src/constants/user-role.ts';
 import { createDatabase } from '../src/db/index.ts';
 import { createUserRepository } from '../src/repositories/user.repository.ts';
 
@@ -27,7 +28,7 @@ async function withDatabase(
 // Explicit opt-in; creates and cleans up only its own uniquely named row.
 test('MySQL repository lifecycle', () =>
   withDatabase(async (db) => {
-    const repo = createUserRepository(db.query);
+    const repo = createUserRepository(db);
     const username = `it_${randomUUID().slice(0, 16)}`;
     const email = `${username}@example.com`;
     let id: number | undefined;
@@ -52,7 +53,7 @@ test('MySQL repository lifecycle', () =>
       // A caller-supplied role is ignored, and internal columns stay hidden.
       const user = await repo.findById(id);
       assert.ok(user);
-      assert.equal(user.role, 'SuperUser');
+      assert.equal(user.role, USER_ROLE.MEMBER);
       assert.equal(Object.hasOwn(user, 'password'), false);
       assert.equal(Object.hasOwn(user, 'auth_version'), false);
       assert.equal((await repo.findByUsername(username))?.id, id);
@@ -79,10 +80,64 @@ test('MySQL command deadline discards the stalled connection and allows recovery
   withDatabase(
     async (db) => {
       await assert.rejects(db.query('SELECT SLEEP(2)'), {
-        status: 503,
         code: 'DB_COMMAND_TIMEOUT',
       });
       assert.deepEqual(await db.query('SELECT 1 AS result'), [{ result: 1 }]);
     },
     { timeoutMs: 500 },
   ));
+
+test('concurrent admin deletion and demotion preserve one admin across pools', (t) =>
+  withDatabase(async (db) => {
+    const existing = await db.query('SELECT id FROM user WHERE role = ? LIMIT 1', [
+      USER_ROLE.ADMIN,
+    ]);
+    assert.ok(Array.isArray(existing));
+    if (existing.length !== 0) {
+      t.skip('Requires a disposable integration schema with no preexisting administrators');
+      return;
+    }
+
+    const repository = createUserRepository(db);
+    const competingDb = createDatabase(loadConfig().db);
+    const competingRepository = createUserRepository(competingDb);
+    const created: number[] = [];
+    try {
+      async function createAdmin() {
+        const username = `it_${randomUUID().slice(0, 16)}`;
+        const id = await repository.create({
+          username,
+          email: `${username}@example.com`,
+          first_name: 'Integration',
+          last_name: 'Test',
+          password: INITIAL_HASH,
+        });
+        created.push(id);
+        assert.equal(await repository.update(id, { role: USER_ROLE.ADMIN }), true);
+        return id;
+      }
+
+      const first = await createAdmin();
+      const second = await createAdmin();
+      const results = await Promise.allSettled([
+        repository.delete(first),
+        competingRepository.update(second, { role: USER_ROLE.MEMBER }),
+      ]);
+
+      const winner = results.find((result) => result.status === 'fulfilled');
+      const blocked = results.find((result) => result.status === 'rejected');
+      assert.ok(winner);
+      assert.ok(blocked);
+      assert.equal(winner.value, true);
+      assert.equal((blocked.reason as { code?: unknown } | null)?.code, 'LAST_ADMIN');
+      const remaining = await db.query('SELECT id FROM user WHERE role = ?', [USER_ROLE.ADMIN]);
+      assert.ok(Array.isArray(remaining));
+      assert.equal(remaining.length, 1);
+    } finally {
+      // Bypass the guard only to clean up the exact disposable rows created here.
+      await Promise.all([
+        competingDb.close(),
+        ...created.map((id) => db.query('DELETE FROM user WHERE id = ?', [id])),
+      ]);
+    }
+  }));

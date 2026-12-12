@@ -39,6 +39,27 @@ export function createRefreshTokenRepository(
       );
     },
 
+    async revoke(hash: Buffer): Promise<void> {
+      const owner = first<{ user_id: number }>(
+        await database.query('SELECT user_id FROM refresh_tokens WHERE token_hash = ?', [hash]),
+      );
+      if (!owner) return;
+
+      // Serialize with rotation, so a racing refresh cannot resurrect the family.
+      await database.withTransaction(async ({ query }) => {
+        const user = first<{ id: number }>(
+          await query('SELECT id FROM user WHERE id = ? FOR UPDATE', [owner.user_id]),
+        );
+        if (!user) return;
+        const session = first<{ family_id: Buffer }>(
+          await query('SELECT family_id FROM refresh_tokens WHERE token_hash = ? FOR UPDATE', [
+            hash,
+          ]),
+        );
+        if (session) await query(REMOVE_FAMILY, [session.family_id]);
+      });
+    },
+
     async rotate(hash: Buffer, replacementHash: Buffer) {
       const owner = first<{ user_id: number }>(
         await database.query('SELECT user_id FROM refresh_tokens WHERE token_hash = ?', [hash]),

@@ -5,16 +5,16 @@ import express, { type Express, type RequestHandler } from 'express';
 import helmet from 'helmet';
 
 import type { CreateAppOptions } from './app.types.ts';
-import { createRefreshController } from './controllers/refresh-token.controller.ts';
+import { createAuthController } from './controllers/auth.controller.ts';
 import { createUserController } from './controllers/user.controller.ts';
 import { mountApiDocs } from './docs/api-docs.ts';
 import { createAuth } from './middleware/auth.middleware.ts';
 import { createErrorMiddleware } from './middleware/error.middleware.ts';
-import { createObservability } from './middleware/observability.ts';
 import type { Observability } from './middleware/observability.types.ts';
 import { createRateLimiter } from './middleware/rate-limit.ts';
+import { validate, validateLogin } from './middleware/validators/userValidator.middleware.ts';
 import { createUserRouter } from './routes/user.route.ts';
-import { UserService } from './services/user.service.ts';
+import { safeErrorDiagnostics } from './utils/error-diagnostics.utils.ts';
 import HttpException from './utils/HttpException.utils.ts';
 
 interface ProbesOptions {
@@ -26,20 +26,21 @@ interface ProbesOptions {
 
 interface UserApiOptions extends Pick<
   CreateAppOptions,
-  'repository' | 'passwords' | 'tokens' | 'refreshSessions'
+  'users' | 'authentication' | 'sessionAuth'
 > {
-  authMetrics: Observability['authMetrics'];
   loginLimiter: RequestHandler;
   registerLimiter: RequestHandler;
   refreshLimiter: RequestHandler;
+  logoutLimiter: RequestHandler;
 }
 
 const JSON_BODY_LIMIT = '32kb';
 const LOGIN_RATE_LIMIT = 10;
 const REGISTER_RATE_LIMIT = 5;
 const REFRESH_RATE_LIMIT = 20;
+const LOGOUT_RATE_LIMIT = 20;
 const USERS_PATH = '/api/v1/users';
-type RateLimitScope = 'global' | 'login' | 'register' | 'refresh';
+type RateLimitScope = 'global' | 'login' | 'register' | 'refresh' | 'logout';
 
 const noStore: RequestHandler = (_req, res, next) => {
   res.set('Cache-Control', 'no-store');
@@ -85,9 +86,7 @@ function mountProbes(
       await checkHealth?.();
       res.json({ status: 'ok' });
     } catch (error) {
-      logger.error('Dependency readiness check failed', {
-        code: (error as { code?: unknown } | null)?.code,
-      });
+      logger.error('Dependency readiness check failed', safeErrorDiagnostics(error));
       next(new HttpException(503, 'Service unavailable'));
     }
   });
@@ -99,52 +98,46 @@ function mountProbes(
 function mountUserApi(
   app: Express,
   {
-    repository,
-    passwords,
-    tokens,
-    refreshSessions,
-    authMetrics,
+    users,
+    authentication,
+    sessionAuth,
     loginLimiter,
     registerLimiter,
     refreshLimiter,
+    logoutLimiter,
   }: UserApiOptions,
 ): void {
-  const service = new UserService({
-    repository,
-    passwords,
-    tokens,
-    refreshSessions,
-    authMetrics,
-  });
-
-  // Register before the user router so its middleware and routes can't intercept /refresh.
-  if (refreshSessions) {
-    app.post(
-      `${USERS_PATH}/refresh`,
-      noStore,
-      refreshLimiter,
-      createRefreshController(refreshSessions),
-    );
-  }
-
-  const router = createUserRouter({
-    controller: createUserController(service),
-    auth: createAuth({ repository, tokens }),
+  const authController = createAuthController(authentication);
+  app.post(
+    `${USERS_PATH}/login`,
+    noStore,
     loginLimiter,
-    registerLimiter,
-  });
+    validateLogin,
+    validate,
+    authController.login,
+  );
+  app.post(`${USERS_PATH}/refresh`, noStore, refreshLimiter, authController.refresh);
+  app.post(`${USERS_PATH}/logout`, noStore, logoutLimiter, authController.logout);
 
-  app.use(USERS_PATH, noStore, router);
+  app.use(
+    USERS_PATH,
+    noStore,
+    createUserRouter({
+      controller: createUserController(users),
+      auth: createAuth(sessionAuth),
+      registerLimiter,
+    }),
+  );
 }
 
 /**
  * Builds and configures the Express application instance.
  */
 export function createApp({
-  repository,
-  passwords,
-  tokens,
-  refreshSessions,
+  users,
+  authentication,
+  sessionAuth,
+  observability,
   logger = console,
   corsOrigins = [],
   trustProxy = false,
@@ -156,7 +149,6 @@ export function createApp({
   redis = undefined,
 }: CreateAppOptions): Express {
   const app = express();
-  const observability = createObservability(logger);
 
   app.disable('x-powered-by');
   if (trustProxy) {
@@ -187,14 +179,13 @@ export function createApp({
   }
 
   mountUserApi(app, {
-    repository,
-    passwords,
-    tokens,
-    refreshSessions,
-    authMetrics: observability.authMetrics,
+    users,
+    authentication,
+    sessionAuth,
     loginLimiter: createLimiter('login', LOGIN_RATE_LIMIT),
     registerLimiter: createLimiter('register', REGISTER_RATE_LIMIT),
     refreshLimiter: createLimiter('refresh', REFRESH_RATE_LIMIT),
+    logoutLimiter: createLimiter('logout', LOGOUT_RATE_LIMIT),
   });
 
   app.use((_req, _res, next) => next(new HttpException(404, 'Endpoint Not Found')));
