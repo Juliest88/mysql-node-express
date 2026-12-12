@@ -408,10 +408,14 @@
                     "type": "string"
                   },
                   "first_name": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 50
                   },
                   "last_name": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 50
                   },
                   "email": {
                     "type": "string"
@@ -427,7 +431,9 @@
                     "writeOnly": true
                   },
                   "age": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 150
                   }
                 },
                 "required": [
@@ -634,10 +640,14 @@
                     "type": "string"
                   },
                   "first_name": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 50
                   },
                   "last_name": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 50
                   },
                   "email": {
                     "type": "string"
@@ -653,7 +663,9 @@
                     "writeOnly": true
                   },
                   "age": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 150
                   },
                   "role": {
                     "type": "string",
