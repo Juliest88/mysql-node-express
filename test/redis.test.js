@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import express from 'express';
 import request from 'supertest';
+import { createApp } from '../src/app.js';
 import { createRedis } from '../src/infrastructure/redis.js';
 import { createRateLimiter } from '../src/middleware/rate-limit.js';
 import { main, registerShutdownHandlers } from '../src/server.js';
@@ -24,18 +25,26 @@ test('Redis adapter forwards operations, bounds retries and closes open clients'
     sendCommand: t.mock.fn(async () => 'OK'),
     destroy: t.mock.fn(),
   });
+  client.withCommandOptions = t.mock.fn(() => client);
   const error = t.mock.fn();
+  let reconnect;
   const redis = createRedis({
     url: 'redis://localhost:6379',
     logger: { error },
     clientFactory(options) {
       assert.equal(options.disableOfflineQueue, true);
-      assert.equal(options.socket.reconnectStrategy(2), 200);
-      assert.equal(options.socket.reconnectStrategy(5), false);
+      reconnect = options.socket.reconnectStrategy;
+      assert.equal(reconnect(2), 400);
+      assert.equal(reconnect(5), false);
       return client;
     },
   });
+  assert.deepEqual(client.withCommandOptions.mock.calls[0].arguments, [
+    { timeout: 1_000, rejectInFlight: true },
+  ]);
   await redis.connect();
+  assert.equal(reconnect(5), 3_200);
+  assert.equal(reconnect(10), 5_000);
   assert.equal(await redis.ready(), 'PONG');
   assert.equal(await redis.sendCommand(['PING']), 'OK');
   assert.deepEqual(client.sendCommand.mock.calls[0].arguments, [['PING']]);
@@ -106,18 +115,31 @@ test('shutdown closes Redis even if database cleanup fails', async (t) => {
   assert.equal(processRef.exitCode, 1);
 });
 
-test('configured Redis failures do not bypass the rate limiter', async () => {
-  const app = express();
+test('Redis failures return a sanitized 503 through the real app and recover', async () => {
+  let available = true;
   const redis = {
     async sendCommand(args) {
       if (args[0] === 'SCRIPT') return 'fake-sha';
-      throw new Error('Redis unavailable');
+      if (!available) throw new Error('private Redis diagnostics');
+      return [1, 1000];
     },
   };
-  app.use(createRateLimiter({ limit: 2, skip: () => false, prefix: 'test:failure:', redis }));
-  app.get('/', (_req, res) => res.sendStatus(200));
-  app.use((_error, _req, res, _next) => res.sendStatus(503));
-  await request(app).get('/').expect(503);
+  const app = createApp({
+    repository: {},
+    passwords: {},
+    tokens: {},
+    redis,
+    logger: { error() {} },
+  });
+  await request(app).get('/openapi.json').expect(200);
+  available = false;
+  await request(app).get('/openapi.json').expect(503, {
+    type: 'error',
+    status: 503,
+    message: 'Service unavailable',
+  });
+  available = true;
+  await request(app).get('/openapi.json').expect(200);
 });
 
 test('main uses injected Redis for readiness and registers it for shutdown', async (t) => {

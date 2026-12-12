@@ -9,6 +9,7 @@ function resolveStatus(error) {
 }
 
 function resolveClientMessage(error, status) {
+  if (status === 503) return 'Service unavailable';
   if (status >= 500) return 'Internal server error';
   if (error?.type && CLIENT_ERROR_OVERRIDES[error.type]) {
     return CLIENT_ERROR_OVERRIDES[error.type];

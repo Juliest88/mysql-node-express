@@ -345,7 +345,7 @@ The application uses Helmet, configurable CORS, request body limits, rate limits
 
 Local setup starts Redis alongside MySQL. Set `REDIS_URL=redis://127.0.0.1:6379` for local development; an empty URL keeps the existing single-process memory store. Production Redis URLs must use `rediss://` with a trusted TLS endpoint. Configure Redis authentication and restrict network access separately. All replicas of this API must use the same Redis database; dedicate it to one deployment so rate-limit keys do not collide with other deployments.
 
-Global, login and registration counters have separate key prefixes. If configured Redis is unavailable, startup/readiness fails and rate-limited requests fail closed rather than silently using independent local counters. Redis is used only for rate limiting in this phase, not as a user-data cache or session store.
+Global, login and registration counters have separate key prefixes. If configured Redis cannot connect at startup, startup fails after bounded retries. After startup, the client keeps reconnecting with capped backoff. Readiness and rate-limited requests return `503` when Redis cannot respond; commands have a one-second client-side timeout, including the wait for replies. Requests fail closed rather than silently using independent local counters, and an exceeded limit still returns `429`. Redis is used only for rate limiting in this phase, not as a user-data cache or session store.
 
 Run `make redis-up`, `make redis-status` or `make redis-down` to manage the local service. `make integration` includes a real Redis shared-counter test; start both databases first. The existing v2.0.0 verification figures are historical and must be remeasured for this development branch.
 

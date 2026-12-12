@@ -165,6 +165,18 @@
           }
         }
       }
+    },
+    "responses": {
+      "ServiceUnavailable": {
+        "description": "A required service is temporarily unavailable",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
     }
   },
   "paths": {
@@ -241,6 +253,9 @@
           },
           "429": {
             "description": "Rate limit exceeded"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
         "parameters": [
@@ -347,6 +362,9 @@
           },
           "429": {
             "description": "Rate limit exceeded"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
         "requestBody": {
@@ -470,6 +488,9 @@
           },
           "429": {
             "description": "Rate limit exceeded"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
         "parameters": [
@@ -556,6 +577,9 @@
           },
           "429": {
             "description": "Rate limit exceeded"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
         "parameters": [
@@ -621,6 +645,9 @@
           }
         ],
         "responses": {
+          "204": {
+            "description": "Success"
+          },
           "400": {
             "description": "Invalid input",
             "content": {
@@ -671,11 +698,11 @@
               }
             }
           },
-          "204": {
-            "description": "Success"
-          },
           "429": {
             "description": "Rate limit exceeded"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
         "parameters": [
@@ -764,6 +791,9 @@
           },
           "429": {
             "description": "Rate limit exceeded"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
         "parameters": [
@@ -852,6 +882,9 @@
           },
           "429": {
             "description": "Rate limit exceeded"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
         "operationId": "getCurrentUser",
@@ -925,6 +958,9 @@
           },
           "429": {
             "description": "Rate limit exceeded"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
         "requestBody": {
@@ -959,7 +995,7 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Database reachable",
+            "description": "Required services are reachable",
             "content": {
               "application/json": {
                 "schema": {
@@ -969,18 +1005,11 @@
             }
           },
           "503": {
-            "description": "Database unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
         "operationId": "getHealth",
-        "summary": "Check database readiness",
+        "summary": "Check dependency readiness",
         "tags": ["Operations"]
       }
     }
