@@ -169,3 +169,21 @@ test('migration detects a missing recorded credential version column', async () 
   names.push('created_at', 'updated_at');
   await assert.rejects(migrate(connection, 'test_db'), /User schema auth_version missing/);
 });
+
+test('a failed migration is not recorded and releases the advisory lock', async () => {
+  const { connection, statements, names, history } = fixture([{ version: '001-users', checksum }]);
+  names.push('created_at', 'updated_at');
+  const query = connection.query;
+  connection.query = async (sql) => {
+    if (sql.includes('ADD COLUMN auth_version')) {
+      throw new Error('DDL failed');
+    }
+    return query(sql);
+  };
+  await assert.rejects(migrate(connection, 'test_db'), /DDL failed/);
+  assert.deepEqual(
+    history.map(({ version }) => version),
+    ['001-users'],
+  );
+  assert.match(statements.at(-1), /RELEASE_LOCK/);
+});

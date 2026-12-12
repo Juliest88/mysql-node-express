@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 
 const directory = new URL('./migrations/', import.meta.url);
+const AUTH_VERSION_MIGRATION = '002-auth-version';
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 
 async function columns(connection) {
@@ -59,55 +60,78 @@ async function baseline(connection, sql) {
   }
 }
 
+async function loadMigrations(migrationDirectory) {
+  const files = (await readdir(migrationDirectory))
+    .filter((name) => /^\d{3}-[a-z0-9-]+\.sql$/.test(name))
+    .sort();
+
+  return Promise.all(
+    files.map(async (file) => {
+      const sql = await readFile(new URL(file, migrationDirectory), 'utf8');
+      return { version: file.slice(0, -4), sql, checksum: digest(sql) };
+    }),
+  );
+}
+
+function validateHistory(history, migrations) {
+  for (const [index, row] of history.entries()) {
+    const expected = migrations[index];
+    if (!expected || expected.version !== row.version || expected.checksum !== row.checksum) {
+      throw new Error(`Migration history mismatch: ${row.version}`);
+    }
+  }
+}
+
+async function applyMigration(connection, { version, sql, checksum }) {
+  if (version === '001-users') {
+    await baseline(connection, sql);
+  } else if (
+    version !== AUTH_VERSION_MIGRATION ||
+    !(await columns(connection)).has('auth_version')
+  ) {
+    // MySQL DDL can commit before its history entry; skip a completed column addition on retry.
+    await connection.query(sql);
+  }
+  await connection.execute('INSERT INTO schema_migrations (version, checksum) VALUES (?, ?)', [
+    version,
+    checksum,
+  ]);
+}
+
+async function validateFinalSchema(connection, migrations) {
+  await validateBaseline(connection);
+  const names = await columns(connection);
+  if (!names.has('created_at') || !names.has('updated_at')) {
+    throw new Error('User schema timestamps missing');
+  }
+  if (
+    migrations.some(({ version }) => version === AUTH_VERSION_MIGRATION) &&
+    !names.has('auth_version')
+  ) {
+    throw new Error('User schema auth_version missing');
+  }
+}
+
 export async function migrate(connection, database, { migrationDirectory = directory } = {}) {
   const lock = `schema:${database}`;
   if (lock.length > 64) throw new Error('Database name too long for migration lock');
   const [[{ acquired }]] = await connection.query('SELECT GET_LOCK(?, 30) AS acquired', [lock]);
   if (acquired !== 1) throw new Error('Migration lock unavailable');
+
   try {
     await connection.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
       version VARCHAR(100) PRIMARY KEY, checksum CHAR(64) NOT NULL,
       applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )`);
-    const files = (await readdir(migrationDirectory))
-      .filter((name) => /^\d{3}-[a-z0-9-]+\.sql$/.test(name))
-      .sort();
-    const migrations = await Promise.all(
-      files.map(async (file) => {
-        const sql = await readFile(new URL(file, migrationDirectory), 'utf8');
-        return { version: file.slice(0, -4), sql, checksum: digest(sql) };
-      }),
-    );
+    const migrations = await loadMigrations(migrationDirectory);
     const [history] = await connection.query(
       'SELECT version, checksum FROM schema_migrations ORDER BY version',
     );
-    for (const [index, row] of history.entries()) {
-      const expected = migrations[index];
-      if (!expected || expected.version !== row.version || expected.checksum !== row.checksum) {
-        throw new Error(`Migration history mismatch: ${row.version}`);
-      }
+    validateHistory(history, migrations);
+    for (const migration of migrations.slice(history.length)) {
+      await applyMigration(connection, migration);
     }
-    for (const item of migrations.slice(history.length)) {
-      if (item.version === '001-users') await baseline(connection, item.sql);
-      else if (
-        item.version !== '002-auth-version' ||
-        !(await columns(connection)).has('auth_version')
-      )
-        await connection.query(item.sql);
-      await connection.execute('INSERT INTO schema_migrations (version, checksum) VALUES (?, ?)', [
-        item.version,
-        item.checksum,
-      ]);
-    }
-    await validateBaseline(connection);
-    const names = await columns(connection);
-    if (!names.has('created_at') || !names.has('updated_at'))
-      throw new Error('User schema timestamps missing');
-    if (
-      migrations.some(({ version }) => version === '002-auth-version') &&
-      !names.has('auth_version')
-    )
-      throw new Error('User schema auth_version missing');
+    await validateFinalSchema(connection, migrations);
   } finally {
     await connection.query('SELECT RELEASE_LOCK(?)', [lock]);
   }
