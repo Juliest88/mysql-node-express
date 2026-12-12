@@ -36,6 +36,8 @@ const DURATION_SECONDS = Object.freeze({
 
 const METRICS_TOKEN_PATTERN = /^[A-Za-z0-9._~-]{32,}$/;
 
+export const DEFAULT_DB_OPERATION_TIMEOUT_MS = 5_000;
+
 const DEFAULTS = Object.freeze({
   port: 3331,
   environment: /** @type {NodeEnv} */ ('development'),
@@ -409,6 +411,12 @@ export function loadConfig(env = process.env, { readFile = readFileSync } = {}) 
     port: read.integer('PORT', DEFAULTS.port, 1, 65535),
     db: loadDbConfig(read, production, readFile),
     jwt: loadJwtConfig(read),
+    dbOperationTimeoutMs: read.integer(
+      'DB_OPERATION_TIMEOUT_MS',
+      DEFAULT_DB_OPERATION_TIMEOUT_MS,
+      1,
+      120_000,
+    ),
     redisUrl: loadRedisUrl(read, production),
     corsOrigins: loadCorsOrigins(read),
     trustProxy: loadTrustedProxies(read),

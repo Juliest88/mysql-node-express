@@ -1,3 +1,5 @@
+import { domainToASCII } from 'node:url';
+
 import { body, param, query, validationResult } from 'express-validator';
 
 import { PAGINATION } from '../../config/pagination.js';
@@ -79,8 +81,16 @@ function applyEmailRules(chain) {
     .trim()
     .isEmail({ allow_utf8_local_part: false })
     .withMessage('email must be a valid email address')
-    .isLength({ max: CONSTRAINTS.email.max })
-    .customSanitizer((value) => value.toLowerCase());
+    .bail()
+    .customSanitizer((value) => {
+      const split = value.lastIndexOf('@');
+      const domain = domainToASCII(value.slice(split + 1));
+      return domain ? value.slice(0, split + 1).toLowerCase() + domain : '';
+    })
+    .isAscii()
+    .withMessage('email has an unsupported domain')
+    .bail()
+    .isLength({ max: CONSTRAINTS.email.max });
 }
 
 /**

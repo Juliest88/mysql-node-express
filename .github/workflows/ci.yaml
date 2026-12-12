@@ -37,7 +37,9 @@ jobs:
           retention-days: 7
 
       - run: node scripts/setup.js
-      - run: make db-up redis-up db-key migrate
+      - run: make db-up redis-up db-key
+      - run: node --env-file=.env scripts/check-schema-upgrade.js
+      - run: make migrate
       - run: make integration
 
       - run: npm audit --omit=dev

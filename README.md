@@ -207,6 +207,7 @@ Use [.env.example](.env.example) as the local configuration reference. `make set
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_DATABASE` | Runtime database connection                          |
 | `DB_ROOT_PASSWORD`                                            | Local Compose database setup                         |
 | `DB_CONN_LIMIT`, `DB_QUEUE_LIMIT`, `DB_CONNECT_TIMEOUT_MS`    | Pool and connection limits                           |
+| `DB_OPERATION_TIMEOUT_MS`                                     | MySQL checkout or command deadline (default: 5 s)    |
 | `DB_SERVER_PUBLIC_KEY`                                        | Local RSA authentication key                         |
 | `DB_TLS_CA`                                                   | Trusted CA file; required in production              |
 | `DB_MIGRATION_USER`, `DB_MIGRATION_PASSWORD`                  | Separate production migration credentials            |
@@ -344,7 +345,7 @@ The application uses Helmet, configurable CORS, request body limits, rate limits
 
 ### Session invalidation
 
-Apply the database migration with `make migrate` before starting this version. Roll out the updated application to all replicas before relying on session invalidation; do not leave old workers serving protected traffic.
+Apply the database migration with `make migrate` before starting this version. Startup refuses a database missing `auth_version`; runtime readiness reports it as unavailable. The application never runs migrations automatically. Roll out the updated application to all replicas before relying on session invalidation; do not leave old workers serving protected traffic.
 
 Admin updates that include a password or email invalidate all earlier tokens for that account. Other profile edits do not invalidate sessions. Tokens issued before this update retain their original expiration and become invalid on the first credential update. Account deletion already prevents further authenticated requests for that account. This does not add a per-device logout or email ownership verification flow.
 
@@ -357,6 +358,12 @@ Global, login and registration counters have separate key prefixes. If configure
 Run `make redis-up`, `make redis-status` or `make redis-down` to manage the local service. `make integration` includes a real Redis shared-counter test; start both databases first. The existing v2.0.0 verification figures are historical and must be remeasured for this development branch.
 
 Never commit `.env`, certificates or generated monitoring credentials. Production should use restricted database grants, HTTPS at a trusted ingress, secret management, an appropriate shared rate-limit store and explicitly configured proxy trust. Metrics and probes sit outside the general API rate limiter. Restrict access at the network boundary where appropriate.
+
+### Database operation limits
+
+On deadline expiry the API returns `503`. It releases any late, unused pool checkout and destroys a connection with a timed-out command rather than reusing it. It does not automatically retry timed-out writes: a statement may already have reached MySQL. The deadline applies per checkout or command, not to the whole HTTP request.
+
+Internationalized email domains are stored in their ASCII IDNA form. Unicode local parts (before `@`) remain unsupported.
 
 ### Reverse proxies and health probes
 

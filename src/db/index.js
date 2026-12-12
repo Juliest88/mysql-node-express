@@ -1,9 +1,14 @@
 import mysql from 'mysql2/promise';
 
+import { DEFAULT_DB_OPERATION_TIMEOUT_MS } from '../config/index.js';
 import HttpException from '../utils/HttpException.utils.js';
 
 /** @typedef {import('mysql2/promise').PoolOptions} PoolOptions */
 /** @typedef {import('mysql2/promise').Pool} Pool */
+export const DB_SCHEMA_NOT_READY = 'DB_SCHEMA_NOT_READY';
+const DB_ACQUIRE_TIMEOUT = 'DB_ACQUIRE_TIMEOUT';
+const DB_COMMAND_TIMEOUT = 'DB_COMMAND_TIMEOUT';
+const SCHEMA_PROBE = 'SELECT auth_version FROM user LIMIT 0';
 /** @typedef {import('mysql2/promise').PoolConnection} PoolConnection */
 /** @typedef {import('mysql2/promise').QueryResult} QueryResult */
 /** @typedef {import('mysql2/promise').ExecuteValues} ExecuteValues */
@@ -39,51 +44,146 @@ function mapDatabaseError(error) {
 }
 
 /**
- * Runs a statement on a pool or a single connection and returns its rows.
- *
- * @param {Pool | PoolConnection} executor
- * @param {string} sql
- * @param {unknown[]} [params]
- * @returns {Promise<QueryResult>}
+ * @param {string} code
+ * @param {string} [message]
+ * @param {unknown} [cause]
  */
-async function executeRows(executor, sql, params = []) {
-  const [rows] = await executor.execute(sql, /** @type {ExecuteValues} */ (params));
-  return rows;
+function unavailable(code, message = 'Service unavailable', cause) {
+  return Object.assign(new HttpException(503, message, undefined, { cause }), { code });
 }
 
 /**
- * Creates the MySQL connection pool adapter with readiness checks, query execution,
- * transaction management, and graceful shutdown.
+ * Bounds the caller's wait. The owner of the resource is responsible for cleanup.
  *
- * @param {PoolOptions} config
- * @param {{ createPool?: (options: PoolOptions) => Pool }} [options]
+ * @template T
+ * @param {Promise<T>} operation
+ * @param {number} timeoutMs
+ * @param {string} code
+ * @returns {Promise<T>}
  */
-export function createDatabase(config, { createPool = mysql.createPool } = {}) {
-  const pool = createPool(config);
+async function withDeadline(operation, timeoutMs, code) {
+  /** @type {ReturnType<typeof setTimeout>} */
+  let timer;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(unavailable(code)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * A pool request cannot be cancelled. If its connection arrives late,
+ * return it unused; errors on late cleanup must not become unhandled rejections.
+ *
+ * @param {Pool} pool
+ * @param {number} timeoutMs
+ */
+async function acquireConnection(pool, timeoutMs) {
+  const pending = pool.getConnection();
+  try {
+    return await withDeadline(pending, timeoutMs, DB_ACQUIRE_TIMEOUT);
+  } catch (error) {
+    if (error?.code === DB_ACQUIRE_TIMEOUT) {
+      void pending.then((connection) => connection.release()).catch(() => {});
+    }
+    throw error;
+  }
+}
+
+/**
+ * A timed-out command may still be in flight. Never return its connection to the pool.
+ *
+ * @param {PoolConnection} connection
+ * @param {number} timeoutMs
+ */
+function createLease(connection, timeoutMs) {
+  let discarded = false;
+
+  function discard() {
+    if (discarded) return;
+    discarded = true;
+    connection.destroy();
+  }
 
   /**
    * @template T
-   * @param {(connection: PoolConnection) => Promise<T>} work
-   * @returns {Promise<T>}
+   * @param {() => Promise<T>} operation
    */
-  async function withConnection(work) {
-    const connection = await pool.getConnection();
+  async function run(operation) {
+    if (discarded) throw unavailable(DB_COMMAND_TIMEOUT);
     try {
-      return await work(connection);
-    } finally {
-      connection.release();
+      return await withDeadline(operation(), timeoutMs, DB_COMMAND_TIMEOUT);
+    } catch (error) {
+      if (error?.code === DB_COMMAND_TIMEOUT) discard();
+      throw error;
     }
   }
 
   return {
-    ready() {
-      return withConnection((connection) => connection.ping());
+    run,
+    discard,
+    release() {
+      if (!discarded) connection.release();
+    },
+    /** @type {QueryFn} */
+    async query(sql, params = []) {
+      const [rows] = await run(() =>
+        connection.execute(sql, /** @type {ExecuteValues} */ (params)),
+      );
+      return rows;
+    },
+  };
+}
+
+/**
+ * @param {PoolOptions} config
+ * @param {{ createPool?: (options: PoolOptions) => Pool, timeoutMs?: number }} [options]
+ */
+export function createDatabase(
+  config,
+  { createPool = mysql.createPool, timeoutMs = DEFAULT_DB_OPERATION_TIMEOUT_MS } = {},
+) {
+  const pool = createPool(config);
+
+  /**
+   * @template T
+   * @param {(connection: PoolConnection, lease: ReturnType<typeof createLease>) => Promise<T>} work
+   */
+  async function withConnection(work) {
+    const connection = await acquireConnection(pool, timeoutMs);
+    const lease = createLease(connection, timeoutMs);
+    try {
+      return await work(connection, lease);
+    } finally {
+      lease.release();
+    }
+  }
+
+  return {
+    async ready() {
+      try {
+        await withConnection((_connection, lease) => lease.query(SCHEMA_PROBE));
+      } catch (error) {
+        if (['ER_BAD_FIELD_ERROR', 'ER_NO_SUCH_TABLE'].includes(error?.code)) {
+          throw unavailable(
+            DB_SCHEMA_NOT_READY,
+            'Database schema is not ready; run make migrate',
+            error,
+          );
+        }
+        throw error;
+      }
     },
 
     /** @type {QueryFn} */
     async query(sql, params) {
       try {
-        return await executeRows(pool, sql, params);
+        return await withConnection((_connection, lease) => lease.query(sql, params));
       } catch (error) {
         throw mapDatabaseError(error);
       }
@@ -95,17 +195,19 @@ export function createDatabase(config, { createPool = mysql.createPool } = {}) {
      * @returns {Promise<T>}
      */
     withTransaction(callback) {
-      return withConnection(async (connection) => {
+      return withConnection(async (connection, lease) => {
         try {
-          await connection.beginTransaction();
-          const result = await callback({
-            query: (sql, params) => executeRows(connection, sql, params),
-          });
-          await connection.commit();
+          await lease.run(() => connection.beginTransaction());
+          const result = await callback({ query: lease.query });
+          await lease.run(() => connection.commit());
           return result;
         } catch (error) {
-          // A failed rollback must not hide the original error.
-          await connection.rollback().catch(() => {});
+          try {
+            await lease.run(() => connection.rollback());
+          } catch {
+            // Preserve the original error, but never reuse a connection with unknown state.
+            lease.discard();
+          }
           throw mapDatabaseError(error);
         }
       });
