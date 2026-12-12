@@ -15,6 +15,7 @@ A production-oriented REST API starter built with Node.js 24, Express 5 and MySQ
 ## Contents
 
 - [Quick start](#quick-start)
+- [Changelog](CHANGELOG.md)
 - [Architecture](#architecture)
 - [API reference](#api-reference)
 - [Configuration](#configuration)
