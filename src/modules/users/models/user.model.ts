@@ -1,6 +1,11 @@
 import { USER_ROLE } from '../constants/user-role.ts';
 import type { UserRole } from '../constants/user-role.types.ts';
-import type { CreateUserInput, PublicUser, UpdateUserInput } from './user.types.ts';
+import type {
+  CreateUserInput,
+  PublicUser,
+  UpdateProfileInput,
+  UpdateUserInput,
+} from './user.types.ts';
 
 export const USER_PUBLIC_FIELDS = [
   'id',
@@ -42,3 +47,9 @@ export const USER_MUTABLE_FIELDS = [
   ...USER_CREATE_FIELDS,
   'role',
 ] as const satisfies readonly (keyof UpdateUserInput)[];
+
+export const USER_PROFILE_FIELDS = [
+  'first_name',
+  'last_name',
+  'age',
+] as const satisfies readonly (keyof UpdateProfileInput)[];

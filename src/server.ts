@@ -189,6 +189,7 @@ async function buildApp(
   });
   return createApp({
     ...services,
+    loginAccountKeySecret: config.jwt.secret,
     checkHealth: () => checkReadiness(database, redis),
     logger,
     redis,

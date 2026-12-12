@@ -255,3 +255,25 @@ test('refresh repository revokes a family under the same account lock used by ro
   assert.match(events[2]?.sql ?? '', /FOR UPDATE$/);
   assert.match(events[3]?.sql ?? '', /^DELETE FROM refresh_tokens WHERE family_id =/);
 });
+
+test('refresh and logout return the same safe validation error for malformed tokens', async () => {
+  const { api } = makeSessionApp();
+  for (const action of ['refresh', 'logout']) {
+    for (const payload of [
+      {},
+      { refresh_token: 123 },
+      { refresh_token: 'fixture-secret' },
+      { refresh_token: ['a'.repeat(43)] },
+      { refresh_token: `${'a'.repeat(42)}.` },
+    ]) {
+      const { body, text } = await api
+        .post(`/api/v1/users/${action}`)
+        .send(payload)
+        .expect('Cache-Control', 'no-store')
+        .expect(400);
+      assert.equal(body.message, 'A valid refresh_token is required');
+      assert.equal(body.details, undefined);
+      assert.ok(!text.includes('fixture-secret'));
+    }
+  }
+});

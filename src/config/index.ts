@@ -380,6 +380,24 @@ function loadMetricsToken(env: Record<string, string | undefined>) {
   return token;
 }
 
+function loadDbOperationTimeout(read: EnvReader): number {
+  return read.integer('DB_OPERATION_TIMEOUT_MS', DEFAULT_DB_OPERATION_TIMEOUT_MS, 1, 120_000);
+}
+
+/** Loads only database settings; maintenance processes do not need JWT or Redis secrets. */
+export function loadDatabaseConfig(
+  env: Record<string, string | undefined> = process.env,
+  { readFile = readFileSync }: LoadConfigOptions = {},
+) {
+  const read = createEnvReader(env);
+  const environment = read.enumValue('NODE_ENV', DEFAULTS.environment, ENVIRONMENTS);
+
+  return {
+    db: loadDbConfig(read, environment === 'production', readFile),
+    dbOperationTimeoutMs: loadDbOperationTimeout(read),
+  };
+}
+
 /**
  * Public configuration API.
  *
@@ -398,12 +416,7 @@ export function loadConfig(
     port: read.integer('PORT', DEFAULTS.port, 1, 65535),
     db: loadDbConfig(read, production, readFile),
     jwt: loadJwtConfig(read),
-    dbOperationTimeoutMs: read.integer(
-      'DB_OPERATION_TIMEOUT_MS',
-      DEFAULT_DB_OPERATION_TIMEOUT_MS,
-      1,
-      120_000,
-    ),
+    dbOperationTimeoutMs: loadDbOperationTimeout(read),
     redisUrl: loadRedisUrl(read, production),
     corsOrigins: loadCorsOrigins(read),
     trustProxy: loadTrustedProxies(read),

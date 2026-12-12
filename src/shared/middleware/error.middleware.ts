@@ -1,5 +1,9 @@
 import type { NextFunction, Request, Response } from 'express';
 
+import {
+  InfrastructureError,
+  type InfrastructureErrorCode,
+} from '../errors/infrastructure-error.ts';
 import { DomainError, type DomainErrorCode } from '../models/domain-error.ts';
 import { safeErrorDiagnostics } from '../utils/error-diagnostics.utils.ts';
 
@@ -43,6 +47,9 @@ const DOMAIN_STATUS = {
   SELF_ADMIN_CHANGE: 409,
   INVALID_CREDENTIALS: 401,
   INVALID_REFRESH_TOKEN: 401,
+} as const satisfies Record<DomainErrorCode, number>;
+
+const INFRASTRUCTURE_STATUS = {
   DATABASE_CONFLICT: 409,
   DATABASE_INVALID_VALUE: 422,
   DATABASE_MISSING_REFERENCE: 422,
@@ -50,7 +57,7 @@ const DOMAIN_STATUS = {
   DB_DEADLOCK: 503,
   DB_ACQUIRE_TIMEOUT: 503,
   DB_COMMAND_TIMEOUT: 503,
-} as const satisfies Record<DomainErrorCode, number>;
+} as const satisfies Record<InfrastructureErrorCode, number>;
 
 const CLIENT_ERROR_OVERRIDES = {
   'entity.parse.failed': 'Invalid JSON',
@@ -62,6 +69,7 @@ const CLIENT_ERROR_OVERRIDES = {
  */
 function resolveStatus(error: HttpLikeError | null | undefined): number {
   if (error instanceof DomainError) return DOMAIN_STATUS[error.code];
+  if (error instanceof InfrastructureError) return INFRASTRUCTURE_STATUS[error.code];
   const status = error?.status ?? error?.statusCode;
   return typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599
     ? status

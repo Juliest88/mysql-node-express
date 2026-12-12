@@ -3,7 +3,7 @@
   "info": {
     "title": "MySQL Node Express API",
     "version": "1.0.0",
-    "description": "Versioned REST API. Use a Bearer JWT for protected operations. Registration, login, and health probes do not require an access token. Refresh requires a valid refresh token. User directory and mutations require Admin."
+    "description": "Versioned REST API. Use a Bearer JWT for protected operations. Registration, login, and health probes do not require an access token. Refresh and logout require a refresh token. Authenticated users can edit their own profile and password. The user directory and operations on other accounts require Admin."
   },
   "servers": [
     {
@@ -331,25 +331,20 @@
       "post": {
         "security": [],
         "responses": {
-          "201": {
-            "description": "Success",
+          "202": {
+            "description": "Generic acknowledgement for a new or duplicate registration",
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/User"
-                    },
-                    {
-                      "type": "object",
-                      "required": ["message"],
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        }
-                      }
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["message"],
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "enum": ["Registration request accepted"]
                     }
-                  ]
+                  }
                 }
               }
             }
@@ -386,16 +381,6 @@
           },
           "404": {
             "description": "Not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
             "content": {
               "application/json": {
                 "schema": {
@@ -457,6 +442,7 @@
             }
           }
         },
+        "description": "A valid request returns the same acknowledgement whether an account was created or the email or username already exists. Log in separately to start a session.",
         "operationId": "registerUser",
         "summary": "Register user",
         "tags": ["Authentication"]
@@ -938,6 +924,169 @@
         "tags": ["Authentication"]
       }
     },
+    "/api/v1/users/me": {
+      "patch": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Update your own profile. Email, username, role and password are not accepted.",
+        "operationId": "updateCurrentUser",
+        "summary": "Update current user profile",
+        "tags": ["Users"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": false,
+                "properties": {
+                  "first_name": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 50
+                  },
+                  "last_name": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 50
+                  },
+                  "age": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 150
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "User not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/users/me/password": {
+      "patch": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Requires the current password. The new password must be at least 8 characters and at most 72 UTF-8 bytes. Success invalidates existing access and refresh tokens; sign in again.",
+        "operationId": "changeCurrentUserPassword",
+        "summary": "Change current user password",
+        "tags": ["Authentication"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["current_password", "password", "confirm_password"],
+                "properties": {
+                  "current_password": {
+                    "type": "string",
+                    "format": "password",
+                    "minLength": 1
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password",
+                    "minLength": 8
+                  },
+                  "confirm_password": {
+                    "type": "string",
+                    "format": "password",
+                    "minLength": 8
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Password changed"
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed, current password was incorrect, or credentials changed concurrently",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
     "/api/v1/users/login": {
       "post": {
         "security": [],
@@ -1086,7 +1235,7 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "description": "Login rate limit exceeded for this IP address or account"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"

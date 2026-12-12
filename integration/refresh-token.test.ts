@@ -40,7 +40,7 @@ async function withRegisteredUser(run: (fixture: RegisteredFixture) => Promise<v
 
     const username = `it_${randomUUID().slice(0, 16)}`;
     const email = `${username}@example.com`;
-    const { body: user } = await api
+    await api
       .post('/api/v1/users')
       .send({
         username,
@@ -50,9 +50,10 @@ async function withRegisteredUser(run: (fixture: RegisteredFixture) => Promise<v
         password: PASSWORD,
         confirm_password: PASSWORD,
       })
-      .expect(201);
-    assert.equal(typeof user.id, 'number');
-    userId = Number(user.id);
+      .expect(202, { message: 'Registration request accepted' });
+    const user = await repo.findByUsername(username);
+    assert.ok(user);
+    userId = user.id;
 
     await run({ api, database, repo, userId, email });
   } finally {

@@ -5,7 +5,8 @@ import type { JwtPayload } from 'jsonwebtoken';
 import jwt from 'jsonwebtoken';
 
 import { DEFAULT_JWT_AUDIENCE, DEFAULT_JWT_ISSUER } from '../../../config/index.ts';
-import type { PasswordHasher, TokenSigner, TokenVerifier } from '../services/auth.ports.ts';
+import type { PasswordHasher } from '../../../shared/ports/password-hasher.port.ts';
+import type { TokenSigner, TokenVerifier } from '../services/auth.ports.ts';
 import type { TokenClaims } from '../services/auth.types.ts';
 import type { JwtOptions } from './auth.adapters.types.ts';
 

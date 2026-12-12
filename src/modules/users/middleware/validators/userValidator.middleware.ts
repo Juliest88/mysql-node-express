@@ -10,7 +10,11 @@ import {
 import { requestValidationError } from '../../../../shared/middleware/request-validation.ts';
 import { PAGINATION } from '../../constants/pagination.ts';
 import { USER_ROLE, USER_ROLES } from '../../constants/user-role.ts';
-import { USER_CREATE_FIELDS, USER_MUTABLE_FIELDS } from '../../models/user.model.ts';
+import {
+  USER_CREATE_FIELDS,
+  USER_MUTABLE_FIELDS,
+  USER_PROFILE_FIELDS,
+} from '../../models/user.model.ts';
 import type { ValidatedRequest } from './user-validator.types.ts';
 
 type FieldRulesOptions = {
@@ -29,6 +33,46 @@ const CONSTRAINTS = {
 
 const CREATE_FIELDS = [...USER_CREATE_FIELDS, 'confirm_password'] as const;
 const UPDATE_FIELDS = [...USER_MUTABLE_FIELDS, 'confirm_password'] as const;
+
+function nameRules(field: (name: string) => ValidationChain): ValidationChain[] {
+  return (['first_name', 'last_name'] as const).map((name) =>
+    field(name)
+      .isString()
+      .bail()
+      .trim()
+      .isLength(CONSTRAINTS.name)
+      .withMessage(`${name} must be ${CONSTRAINTS.name.min}-${CONSTRAINTS.name.max} characters`),
+  );
+}
+
+function newPasswordRule(field: ValidationChain): ValidationChain {
+  return applyBcryptByteLimit(
+    field
+      .isString()
+      .bail()
+      .isLength({ min: CONSTRAINTS.password.min })
+      .withMessage(`password must be at least ${CONSTRAINTS.password.min} characters`),
+  );
+}
+
+function confirmPasswordRule(): ValidationChain {
+  return body('confirm_password')
+    .custom((value, { req }) =>
+      req.body?.password === undefined ? value === undefined : value === req.body.password,
+    )
+    .withMessage('confirm_password must match password');
+}
+
+function ageRule(): ValidationChain {
+  return body('age')
+    .optional()
+    .custom((value: unknown) => typeof value === 'number' || typeof value === 'string')
+    .withMessage('age must be an integer')
+    .bail()
+    .isInt(CONSTRAINTS.age)
+    .withMessage(`age must be an integer between ${CONSTRAINTS.age.min} and ${CONSTRAINTS.age.max}`)
+    .toInt();
+}
 
 /**
  * Builds field-level validation chains shared between user creation and partial updates.
@@ -49,38 +93,13 @@ function buildUserFieldRules({ partial }: FieldRulesOptions): ValidationChain[] 
         `username must be ${CONSTRAINTS.username.min}-${CONSTRAINTS.username.max} characters`,
       ),
 
-    ...['first_name', 'last_name'].map((name) =>
-      field(name)
-        .isString()
-        .bail()
-        .trim()
-        .isLength(CONSTRAINTS.name)
-        .withMessage(`${name} must be ${CONSTRAINTS.name.min}-${CONSTRAINTS.name.max} characters`),
-    ),
+    ...nameRules(field),
 
     applyEmailRules(field('email')),
 
-    applyBcryptByteLimit(
-      field('password')
-        .isString()
-        .bail()
-        .isLength({ min: CONSTRAINTS.password.min })
-        .withMessage(`password must be at least ${CONSTRAINTS.password.min} characters`),
-    ),
-
-    body('confirm_password')
-      .custom((value, { req }) =>
-        req.body?.password === undefined ? value === undefined : value === req.body.password,
-      )
-      .withMessage('confirm_password must match password'),
-
-    body('age')
-      .optional()
-      .isInt(CONSTRAINTS.age)
-      .withMessage(
-        `age must be an integer between ${CONSTRAINTS.age.min} and ${CONSTRAINTS.age.max}`,
-      )
-      .toInt(),
+    newPasswordRule(field('password')),
+    confirmPasswordRule(),
+    ageRule(),
   ];
 }
 
@@ -97,6 +116,25 @@ export const updateUserSchema: ValidationChain[] = [
     .customSanitizer((role: unknown) => (role === 'SuperUser' ? USER_ROLE.MEMBER : role))
     .isIn(CONSTRAINTS.roles)
     .withMessage(`role must be one of: ${CONSTRAINTS.roles.join(', ')}`),
+];
+
+export const updateProfileSchema: ValidationChain[] = [
+  requireAllowedKeys(USER_PROFILE_FIELDS),
+  ...nameRules((name) => body(name).optional()),
+  ageRule(),
+];
+
+export const changePasswordSchema: ValidationChain[] = [
+  requireAllowedKeys(['current_password', 'password', 'confirm_password']),
+  applyBcryptByteLimit(
+    body('current_password')
+      .isString()
+      .bail()
+      .notEmpty()
+      .withMessage('current_password is required'),
+  ),
+  newPasswordRule(body('password')),
+  confirmPasswordRule(),
 ];
 
 export const validateId: ValidationChain = param('id').isInt(CONSTRAINTS.id).toInt();

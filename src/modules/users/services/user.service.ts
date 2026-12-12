@@ -1,10 +1,18 @@
 import { DomainError } from '../../../shared/models/domain-error.ts';
-import type { PasswordHasher } from '../../auth/services/auth.ports.ts';
+import type { AuthMetrics } from '../../../shared/ports/auth-metrics.port.ts';
+import type { PasswordHasher } from '../../../shared/ports/password-hasher.port.ts';
 import { USER_ROLE } from '../constants/user-role.ts';
 import { toPublicUser } from '../dtos/user.dto.ts';
-import type { CreateUserInput, PublicUser, UpdateUserInput } from '../models/user.types.ts';
-import type { AuthMetrics, UserRepository, UserUseCases } from './user.ports.ts';
-import type { RegistrationResult, UserChanges, UserId, UserPage } from './user.types.ts';
+import { USER_PROFILE_FIELDS } from '../models/user.model.ts';
+import type {
+  ChangePasswordInput,
+  CreateUserInput,
+  PublicUser,
+  UpdateProfileInput,
+  UpdateUserInput,
+} from '../models/user.types.ts';
+import type { UserRepository, UserUseCases } from './user.ports.ts';
+import type { UserChanges, UserId, UserPage } from './user.types.ts';
 
 interface UserServiceDependencies {
   repository: UserRepository;
@@ -66,20 +74,25 @@ export class UserService implements UserUseCases {
     email,
     age,
     password,
-  }: CreateUserInput): Promise<RegistrationResult> {
+  }: CreateUserInput): Promise<void> {
     const { repository, passwords, authMetrics } = this.#deps;
-    // Fields are listed explicitly to prevent mass assignment.
-    const id = await repository.create({
-      username,
-      first_name,
-      last_name,
-      email,
-      age,
-      password: await passwords.hash(password),
-    });
+    // Hash before the insert for both new and duplicate submissions.
+    const passwordHash = await passwords.hash(password);
+    try {
+      // Use an explicit allowlist; never accept a client-supplied role.
+      await repository.create({
+        username,
+        first_name,
+        last_name,
+        email,
+        age,
+        password: passwordHash,
+      });
+    } catch (error) {
+      if (error instanceof DomainError && error.code === 'USER_CONFLICT') return;
+      throw error;
+    }
     authMetrics?.registered();
-    const user = await repository.findById(id);
-    return user ? toPublicUser(user) : { message: 'User created' };
   }
 
   async update(id: UserId, changes: UserChanges, actorId?: UserId): Promise<PublicUser> {
@@ -95,6 +108,32 @@ export class UserService implements UserUseCases {
 
     assertFound(await this.#deps.repository.update(id, updates));
     return this.byId(id);
+  }
+
+  async updateProfile(id: UserId, changes: UpdateProfileInput): Promise<PublicUser> {
+    // Keep the self-service allowlist enforced outside the HTTP adapter, too.
+    const updates = Object.fromEntries(
+      USER_PROFILE_FIELDS.filter(
+        (field) => Object.hasOwn(changes, field) && changes[field] !== undefined,
+      ).map((field) => [field, changes[field]]),
+    );
+    return this.update(id, updates);
+  }
+
+  async changePassword(id: UserId, version: number, input: ChangePasswordInput): Promise<void> {
+    const { repository, passwords } = this.#deps;
+    const snapshot = await repository.findPasswordById(id);
+    if (
+      snapshot?.auth_version !== version ||
+      !(await passwords.compare(input.current_password, snapshot.password))
+    ) {
+      throw new DomainError('INVALID_CREDENTIALS', 'Invalid credentials');
+    }
+
+    const hash = await passwords.hash(input.password);
+    if (!(await repository.replacePassword(id, version, hash))) {
+      throw new DomainError('INVALID_CREDENTIALS', 'Invalid credentials');
+    }
   }
 
   async remove(id: UserId, actorId?: UserId): Promise<void> {

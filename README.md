@@ -186,24 +186,26 @@ All user endpoints have the prefix `/api/v1/users`.
 
 | Method | Path relative to prefix | Access        | Success |
 | ------ | ----------------------- | ------------- | ------- |
-| POST   | `/`                     | Public        | 201     |
+| POST   | `/`                     | Public        | 202     |
 | POST   | `/login`                | Public        | 200     |
 | POST   | `/refresh`              | Refresh token | 200     |
 | POST   | `/logout`               | Refresh token | 204     |
 | GET    | `/whoami`               | Authenticated | 200     |
+| PATCH  | `/me`                   | Authenticated | 200     |
+| PATCH  | `/me/password`          | Authenticated | 204     |
 | GET    | `/`                     | Admin         | 200     |
 | GET    | `/id/:id`               | Admin         | 200     |
 | GET    | `/username/:username`   | Admin         | 200     |
 | PATCH  | `/id/:id`               | Admin         | 200     |
 | DELETE | `/id/:id`               | Admin         | 204     |
 
-Registration rejects client-supplied roles and assigns `Member`, the ordinary non-administrative role. Provision administrators through a trusted database administration process. Administrators cannot delete or demote themselves, and concurrent writes cannot remove the last administrator. These rejected writes return 409.
+Registration returns the same `202 Accepted` acknowledgement for a new or already-used email or username. It never returns a user record. Clients must treat this as an acknowledgement and log in separately (previous versions returned `201` for a new account and `409` for duplicates). Registration rejects client-supplied roles and assigns `Member`, the ordinary non-administrative role. Provision administrators through a trusted database administration process. Administrators cannot delete or demote themselves, and concurrent writes cannot remove the last administrator. These rejected writes return 409.
 
 Authenticated requests use `Authorization: Bearer <token>`. Login returns public user fields, an access JWT in `token`, and `refresh_token`. The [refresh flow](#refreshing-an-authenticated-session) does not require a Bearer access token. Listing returns an array and supports cursor pagination (`limit` 1–100, default 100; `after` default 0). An empty list is a successful response.
 
 The [OpenAPI contract](src/config/openapi.json) defines request and response schemas. Swagger and optional Scalar share that contract. Registration, login, refresh, logout, readiness, and liveness explicitly opt out of the default Bearer requirement; refresh and logout still require a refresh token in the request body. Open `bruno/` in Bruno for sample requests; configure tokens locally and never commit credentials.
 
-The updated access policy deliberately restricts directory and mutation operations to administrators. Existing API clients may need changes. Email normalization lowercases addresses rather than applying provider-specific alias rewriting; review legacy aliases before upgrading live data.
+The user directory and changes to other accounts are restricted to administrators. Members can update their own `first_name`, `last_name`, or `age` with `PATCH /me`. To change a password, send `current_password`, `password`, and `confirm_password` to `PATCH /me/password`, then sign in again. Successful password changes invalidate all existing access and refresh tokens for that account. Existing API clients may need changes. Email normalization lowercases addresses rather than applying provider-specific alias rewriting; review legacy aliases before upgrading live data.
 
 ## Configuration
 
@@ -383,15 +385,34 @@ Discard both tokens locally; an already-issued access JWT can still be used unti
 its expiry. A password or email change invalidates older tokens for the account.
 
 Run `make migrate` before starting this version. Only refresh-token hashes
-are stored. Expired rows for a user are removed on the next login; deployments
-with many inactive users can periodically purge expired rows in batches using
-`DELETE FROM refresh_tokens WHERE expires_at <= UTC_TIMESTAMP(6) LIMIT 1000`.
+are stored. Login removes a user's expired rows. To clean up inactive accounts,
+schedule one non-overlapping daily job against the primary MySQL database:
+
+```sh
+npm run db:cleanup-refresh-tokens
+# Or, using the production image:
+node dist/scripts/cleanup-refresh-tokens.js
+```
+
+The job accepts `--batch-size` (1–1000, default 1000) and `--max-batches`
+(1–100, default 20). Pass arguments to npm after `--`. The delete condition and ordering match the
+expiry index, and each statement commits independently. Only rows expired by the database's
+UTC clock are deleted. Live tokens, including already-used rows needed for
+reuse detection, are retained. The JSON report includes `deleted`, `batches`
+and `limitReached`. If the limit is reached regularly, run more frequently
+or increase the batch budget; a full last batch does not prove rows remain.
+Failures exit nonzero. Next run can safely resume after any committed batches.
+
+Set `NODE_ENV=production` and provide the standard `DB_*` environment/config
+(including `DB_TLS_CA`) to the image job. Use a dedicated account with
+`SELECT, DELETE` on `refresh_tokens`; it needs neither JWT nor Redis secrets.
+Do not schedule this command on each API replica.
 
 ### Distributed rate limiting
 
 Local setup starts Redis alongside MySQL. Set `REDIS_URL=redis://127.0.0.1:6379` for local development; an empty URL uses process-local counters in development and test. Production requires `REDIS_URL` using `rediss://` with a trusted TLS endpoint. Only a deliberately single-instance deployment may set `REDIS_RATE_LIMIT_MODE=memory` and leave `REDIS_URL` unset. Configure Redis authentication and restrict network access separately. All replicas of this API must use the same Redis database; dedicate it to one deployment so rate-limit keys do not collide with other deployments.
 
-Global, login, registration, refresh and logout counters have separate key prefixes. If configured Redis cannot connect at startup, startup fails after bounded retries. After startup, the client keeps reconnecting with capped backoff. Readiness and rate-limited requests return `503` when Redis cannot respond; commands have a one-second client-side timeout, including the wait for replies. Requests fail closed rather than silently using independent local counters, and an exceeded limit still returns `429`. Redis is used only for rate limiting in this phase, not as a user-data cache or session store.
+Global, login IP, login account, registration, refresh and logout counters have separate key prefixes. Login allows 10 requests per IP per 15 minutes and five validated attempts per normalized email per five minutes, including unknown accounts. The account key is a keyed digest, not an email address. All replicas must use the same `SECRET_JWT`; rotating it starts new account counters. The short account window is a rate limit, not a persistent lockout. If configured Redis cannot connect at startup, startup fails after bounded retries. After startup, the client keeps reconnecting with capped backoff. Readiness and rate-limited requests return `503` when Redis cannot respond; commands have a one-second client-side timeout, including the wait for replies. Requests fail closed rather than silently using independent local counters, and an exceeded limit still returns `429`. Redis is used only for rate limiting in this phase, not as a user-data cache or session store.
 
 Run `make redis-up`, `make redis-status` or `make redis-down` to manage the local service. `make integration` includes a real Redis shared-counter test; start both databases first. The existing v2.0.0 verification figures are historical and must be remeasured for this development branch.
 

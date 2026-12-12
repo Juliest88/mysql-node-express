@@ -12,6 +12,8 @@ import type { RedisClient } from './rate-limit.types.ts';
 
 interface RateLimiterOptions {
   limit: number | ValueDeterminingMiddleware<number>;
+  keyGenerator?: Options['keyGenerator'];
+  identifier?: Options['identifier'];
   skip?: Options['skip'];
   prefix?: string;
   redis?: RedisClient | null;
@@ -63,6 +65,8 @@ function createStore({ prefix, redis }: StoreOptions): RedisRateLimitStore | und
  */
 export function createRateLimiter({
   limit,
+  keyGenerator,
+  identifier,
   skip,
   prefix,
   redis,
@@ -71,6 +75,8 @@ export function createRateLimiter({
   return rateLimit({
     windowMs,
     limit,
+    ...(keyGenerator && { keyGenerator }),
+    ...(identifier && { identifier }),
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     skip,
