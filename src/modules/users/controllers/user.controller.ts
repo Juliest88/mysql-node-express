@@ -1,11 +1,10 @@
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { matchedData } from 'express-validator';
 
 import HttpException from '../../../shared/utils/HttpException.utils.ts';
 import type { AuthenticatedRequest } from '../../auth/middleware/auth.middleware.types.ts';
 import { PAGINATION } from '../constants/pagination.ts';
 import { toPublicUser } from '../dtos/user.dto.ts';
-import type { ValidatedRequest } from '../middleware/validators/user-validator.types.ts';
 import type {
   ChangePasswordInput,
   CreateUserInput,
@@ -16,9 +15,14 @@ import type { UserUseCases } from '../services/user.ports.ts';
 import type { UserPage } from '../services/user.types.ts';
 import type { UserController } from './user.controller.types.ts';
 
-// Route validators establish the body shape before calling these handlers.
-function validatedBody<T extends object>(req: ValidatedRequest): T {
-  return req.validatedBody as T;
+function matchedUserBody<T extends object>(req: Request) {
+  // express-validator reports body() under the empty key. Never pass the whole body or confirmation.
+  const {
+    '': _body,
+    confirm_password: _confirmation,
+    ...input
+  } = matchedData<T & { ''?: unknown; confirm_password?: string }>(req, { locations: ['body'] });
+  return input;
 }
 
 function currentAccount(req: AuthenticatedRequest) {
@@ -58,36 +62,35 @@ export function createUserController(service: UserUseCases): UserController {
     },
 
     async register(req: AuthenticatedRequest, res: Response): Promise<void> {
-      await service.register(validatedBody<CreateUserInput>(req));
+      await service.register(matchedUserBody<CreateUserInput>(req));
       res.status(202).json({ message: 'Registration request accepted' });
     },
 
     async update(req: AuthenticatedRequest, res: Response): Promise<void> {
       const { id } = matchedData<{ id: number }>(req, { locations: ['params'] });
-      const user = await service.update(
-        id,
-        validatedBody<UpdateUserInput>(req),
-        req.currentUser?.id,
-      );
+      const { id: actorId } = currentAccount(req);
+      const changes = matchedUserBody<UpdateUserInput>(req);
+      const user = await service.adminUpdate(actorId, id, changes);
       res.json(user);
     },
 
     async updateProfile(req: AuthenticatedRequest, res: Response): Promise<void> {
       const { id } = currentAccount(req);
-      const changes = matchedData<UpdateProfileInput>(req, { locations: ['body'] });
+      const changes = matchedUserBody<UpdateProfileInput>(req);
       res.json(await service.updateProfile(id, changes));
     },
 
     async changePassword(req: AuthenticatedRequest, res: Response): Promise<void> {
       const { id, auth_version } = currentAccount(req);
-      const input = matchedData<ChangePasswordInput>(req, { locations: ['body'] });
+      const input = matchedUserBody<ChangePasswordInput>(req);
       await service.changePassword(id, auth_version, input);
       res.status(204).end();
     },
 
     async remove(req: AuthenticatedRequest, res: Response): Promise<void> {
       const { id } = matchedData<{ id: number }>(req, { locations: ['params'] });
-      await service.remove(id, req.currentUser?.id);
+      const { id: actorId } = currentAccount(req);
+      await service.adminRemove(actorId, id);
       res.status(204).end();
     },
   };

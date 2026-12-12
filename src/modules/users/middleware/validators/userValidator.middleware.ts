@@ -1,4 +1,3 @@
-import type { NextFunction, Response } from 'express';
 import type { ValidationChain } from 'express-validator';
 import { body, param, query } from 'express-validator';
 
@@ -7,7 +6,6 @@ import {
   applyEmailRules,
   requireAllowedKeys,
 } from '../../../../shared/middleware/field-rules.ts';
-import { requestValidationError } from '../../../../shared/middleware/request-validation.ts';
 import { PAGINATION } from '../../constants/pagination.ts';
 import { USER_PROFILE_LIMITS } from '../../constants/user-profile-limits.ts';
 import { USER_ROLE, USER_ROLES } from '../../constants/user-role.ts';
@@ -16,7 +14,6 @@ import {
   USER_MUTABLE_FIELDS,
   USER_PROFILE_FIELDS,
 } from '../../models/user.model.ts';
-import type { ValidatedRequest } from './user-validator.types.ts';
 
 type FieldRulesOptions = {
   partial: boolean;
@@ -160,26 +157,3 @@ export const validateList: ValidationChain[] = [
     .isInt({ min: CONSTRAINTS.pagination.minAfter, max: CONSTRAINTS.id.max })
     .toInt(),
 ];
-
-/**
- * Picks only defined, persistable fields from a validated request body.
- */
-function extractPersistableBody(bodyData: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(
-    USER_MUTABLE_FIELDS.filter(
-      (key) => Object.hasOwn(bodyData, key) && bodyData[key] !== undefined,
-    ).map((key) => [key, bodyData[key]]),
-  );
-}
-
-/**
- * Terminal validation middleware that converts express-validator errors into a 400 HttpException
- * and attaches sanitized persistable fields to `req.validatedBody`.
- */
-export function validate(req: ValidatedRequest, _res: Response, next: NextFunction): void {
-  const error = requestValidationError(req);
-  if (error) return next(error);
-
-  req.validatedBody = extractPersistableBody((req.body ?? {}) as Record<string, unknown>);
-  next();
-}

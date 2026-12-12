@@ -12,7 +12,6 @@ type UserServicePasswords = UserServiceOptions['passwords'];
 type AuthServiceOptions = ConstructorParameters<typeof AuthService>[0];
 type UserServiceTokens = AuthServiceOptions['tokens'];
 type RegisterInput = Parameters<UserService['register']>[0];
-type UpdateInput = Parameters<UserService['update']>[1];
 type UserRepoQueryFn = Parameters<typeof createUserRepository>[0]['query'];
 type UserRepoCreateInput = Parameters<ReturnType<typeof createUserRepository>['create']>[0];
 type UserRepoUpdateInput = Parameters<ReturnType<typeof createUserRepository>['update']>[1];
@@ -145,11 +144,11 @@ describe('UserService', () => {
       passwords: PASSWORD_ADAPTER,
     });
 
-    await assert.rejects(service.update(1, { username: 'new' }), {
+    await assert.rejects(service.adminUpdate(2, 1, { username: 'new' }), {
       code: 'USER_NOT_FOUND',
       message: 'User not found',
     });
-    await assert.rejects(service.remove(1), {
+    await assert.rejects(service.adminRemove(2, 1), {
       code: 'USER_NOT_FOUND',
       message: 'User not found',
     });
@@ -246,14 +245,15 @@ test('service rejects empty updates and hashes changed passwords', async () => {
     passwords: PASSWORD_ADAPTER,
   });
 
-  await assert.rejects(service.update(1, { age: undefined }), { code: 'INVALID_USER_UPDATE' });
+  await assert.rejects(service.adminUpdate(2, 1, { age: undefined }), {
+    code: 'INVALID_USER_UPDATE',
+  });
   await assert.rejects(service.byUsername('missing'), { code: 'USER_NOT_FOUND' });
   assert.deepEqual(
-    await service.update(1, {
+    await service.adminUpdate(2, 1, {
       password: 'new-password',
-      confirm_password: 'new-password',
       age: undefined,
-    } as unknown as UpdateInput),
+    }),
     { id: 1 },
   );
 });
@@ -336,4 +336,24 @@ test('authentication accepts canonical claims and normalizes bearer casing', asy
     status: 401,
     message: 'Invalid token',
   });
+});
+
+test('admin user mutations require a valid actor and reject self-demotion and self-deletion', async () => {
+  const unexpected = async (): Promise<never> => assert.fail('must not write a user');
+  const service = new UserService({
+    repository: { update: unexpected, delete: unexpected } as unknown as UserServiceRepo,
+    passwords: PASSWORD_ADAPTER,
+  });
+
+  await assert.rejects(service.adminUpdate(5, 5, { role: 'Member' }), {
+    code: 'SELF_ADMIN_CHANGE',
+  });
+  await assert.rejects(service.adminRemove(5, 5), { code: 'SELF_ADMIN_CHANGE' });
+
+  // JavaScript callers can bypass TypeScript; the service still fails closed.
+  await assert.rejects(
+    Reflect.apply(service.adminUpdate, service, [undefined, 5, { role: 'Member' }]),
+    TypeError,
+  );
+  await assert.rejects(service.adminRemove(0, 5), TypeError);
 });
