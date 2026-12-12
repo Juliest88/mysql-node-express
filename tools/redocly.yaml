@@ -1,6 +1,10 @@
 extends:
   - minimal
+plugins:
+  - ./redocly-project-rules.mjs
 rules:
+  project/protected-operation-401: error
+  project/document-local-refs: error
   no-unresolved-refs: error
   operation-operationId: error
   operation-operationId-unique: error
