@@ -40,6 +40,7 @@ import HttpException from '../utils/HttpException.utils.js';
  * @property {UserRepository} repository
  * @property {PasswordHasher} passwords
  * @property {TokenSigner} tokens
+ * @property {Pick<ReturnType<typeof import('./refresh-token.service.js').createRefreshTokenService>, 'issue'>} [refreshSessions]
  * @property {AuthMetrics} [authMetrics]
  */
 
@@ -68,7 +69,7 @@ function omitUndefined(object) {
  *
  * @param {UserServiceDependencies} dependencies
  */
-export function createUserService({ repository, passwords, tokens, authMetrics }) {
+export function createUserService({ repository, passwords, tokens, refreshSessions, authMetrics }) {
   /**
    * Re-reads a user that was just written.
    *
@@ -172,8 +173,10 @@ export function createUserService({ repository, passwords, tokens, authMetrics }
 
       const token = await tokens.sign(user.id, user.auth_version);
 
+      const refreshToken = await refreshSessions?.issue(user.id, user.auth_version);
       authMetrics?.loginSucceeded();
-      return toUserSession(user, token);
+      const session = toUserSession(user, token);
+      return refreshToken === undefined ? session : { ...session, refresh_token: refreshToken };
     },
   };
 }

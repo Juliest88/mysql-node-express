@@ -109,7 +109,14 @@
             "format": "date-time"
           },
           "token": {
-            "type": "string"
+            "type": "string",
+            "description": "Bearer access token. Expires after JWT_EXPIRES_IN (15 minutes by default)."
+          },
+          "refresh_token": {
+            "type": "string",
+            "format": "password",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "description": "Opaque single-use refresh token. Replace it after each successful refresh."
           }
         },
         "required": [
@@ -122,7 +129,8 @@
           "age",
           "created_at",
           "updated_at",
-          "token"
+          "token",
+          "refresh_token"
         ]
       },
       "Error": {
@@ -162,6 +170,35 @@
           "status": {
             "type": "string",
             "enum": ["ok"]
+          }
+        }
+      },
+      "TokenPair": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["token", "refresh_token"],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Bearer access token. Expires after JWT_EXPIRES_IN (15 minutes by default)."
+          },
+          "refresh_token": {
+            "type": "string",
+            "format": "password",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "description": "Opaque single-use refresh token. Replace it after each successful refresh."
+          }
+        }
+      },
+      "RefreshRequest": {
+        "type": "object",
+        "required": ["refresh_token"],
+        "properties": {
+          "refresh_token": {
+            "type": "string",
+            "format": "password",
+            "writeOnly": true,
+            "pattern": "^[A-Za-z0-9_-]{43}$"
           }
         }
       }
@@ -987,7 +1024,65 @@
         },
         "operationId": "loginUser",
         "summary": "Log in",
-        "tags": ["Authentication"]
+        "tags": ["Authentication"],
+        "description": "Returns an access token and a single-use refresh token. Store tokens securely and never log them."
+      }
+    },
+    "/api/v1/users/refresh": {
+      "post": {
+        "security": [],
+        "operationId": "refreshSession",
+        "summary": "Refresh a session",
+        "tags": ["Authentication"],
+        "description": "Exchange a refresh token for a new token pair. No access token is needed. The original seven-day session deadline does not move. Reuse revokes the session; submit only one refresh at a time.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "New token pair",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenPair"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid, expired or revoked refresh token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
       }
     },
     "/health": {

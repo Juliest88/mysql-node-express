@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import { createDatabase } from '../src/db/index.js';
 
 const TIMEOUT_MS = 15;
-const READINESS_SQL = 'SELECT auth_version FROM user LIMIT 0';
+const READINESS_SQL =
+  'SELECT user.auth_version, refresh_tokens.token_hash FROM user CROSS JOIN refresh_tokens LIMIT 0';
 const COMMAND_TIMEOUT_ERROR = { status: 503, code: 'DB_COMMAND_TIMEOUT' };
 const ACQUIRE_TIMEOUT_ERROR = { status: 503, code: 'DB_ACQUIRE_TIMEOUT' };
 

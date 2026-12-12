@@ -18,6 +18,10 @@ const readMigrationChecksum = (file) =>
 
 const USERS_MIGRATION_CHECKSUM = readMigrationChecksum('001-users.sql');
 const AUTH_VERSION_CHECKSUM = readMigrationChecksum('002-auth-version.sql');
+const REFRESH_MIGRATION = {
+  version: '003-refresh-tokens',
+  checksum: readMigrationChecksum('003-refresh-tokens.sql'),
+};
 
 const LEGACY_BASE_COLUMNS = [
   'id',
@@ -80,6 +84,7 @@ test('legacy migration adds missing timestamps and is repeatable', async () => {
   assert.deepEqual(history, [
     { version: '001-users', checksum: USERS_MIGRATION_CHECKSUM },
     { version: '002-auth-version', checksum: AUTH_VERSION_CHECKSUM },
+    REFRESH_MIGRATION,
   ]);
   assert.equal(statements.filter((sql) => sql.startsWith('ALTER TABLE')).length, 3);
   assert.equal(statements.filter((sql) => sql.includes('RELEASE_LOCK')).length, 2);
@@ -209,10 +214,10 @@ test('migration records a credential version column left by an interrupted prior
   await migrate(connection, TEST_DB);
 
   assert.ok(!statements.some((sql) => sql.startsWith('ALTER TABLE')));
-  assert.deepEqual(history.at(-1), {
-    version: '002-auth-version',
-    checksum: AUTH_VERSION_CHECKSUM,
-  });
+  assert.deepEqual(history.slice(-2), [
+    { version: '002-auth-version', checksum: AUTH_VERSION_CHECKSUM },
+    REFRESH_MIGRATION,
+  ]);
 });
 
 test('migration detects a missing recorded credential version column', async () => {
