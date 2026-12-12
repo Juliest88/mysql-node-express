@@ -14,8 +14,136 @@ import { createUserRouter } from './routes/user.route.js';
 import { createUserService } from './services/user.service.js';
 import HttpException from './utils/HttpException.utils.js';
 
+/** @typedef {Pick<Console, 'info' | 'warn' | 'error'>} AppLogger */
+/** @typedef {import('./middleware/rate-limit.js').RedisClient} RedisClient */
+
 /**
- * @typedef {Pick<Console, 'info' | 'warn' | 'error'>} AppLogger
+ * @typedef {import('./services/user.service.js').UserRepository &
+ *   import('./middleware/auth.middleware.js').AuthDependencies['repository']} AppUserRepository
+ */
+
+/**
+ * @typedef {import('./services/user.service.js').PasswordHasher} AppPasswordHasher
+ */
+
+/**
+ * @typedef {import('./services/user.service.js').TokenSigner &
+ *   import('./middleware/auth.middleware.js').AuthDependencies['tokens']} AppTokenService
+ */
+
+/**
+ * @typedef {object} CreateAppOptions
+ * @property {AppUserRepository} repository
+ * @property {AppPasswordHasher} passwords
+ * @property {AppTokenService} tokens
+ * @property {AppLogger} [logger]
+ * @property {readonly string[]} [corsOrigins]
+ * @property {boolean | number | string | readonly string[]} [trustProxy]
+ * @property {boolean} [enableDocs]
+ * @property {boolean} [disableRateLimit]
+ * @property {() => Promise<unknown>} [checkHealth]
+ * @property {string} [metricsToken]
+ * @property {number} [requestLimit]
+ * @property {RedisClient | null} [redis]
+ */
+
+const JSON_BODY_LIMIT = '32kb';
+const LOGIN_RATE_LIMIT = 10;
+const REGISTER_RATE_LIMIT = 5;
+const USERS_PATH = '/api/v1/users';
+
+/** @satisfies {import('express').RequestHandler} */
+function noStore(_req, res, next) {
+  res.set('Cache-Control', 'no-store');
+  next();
+}
+
+/**
+ * Requires the expected Bearer token, compared in constant time.
+ *
+ * @param {string} metricsToken
+ * @returns {import('express').RequestHandler}
+ */
+function requireMetricsToken(metricsToken) {
+  const expected = Buffer.from(`Bearer ${metricsToken}`);
+
+  return (req, res, next) => {
+    const provided = Buffer.from(req.get('authorization') ?? '');
+
+    if (expected.length !== provided.length || !timingSafeEqual(expected, provided)) {
+      return res.sendStatus(401);
+    }
+    next();
+  };
+}
+
+/**
+ * Mounts the metrics, liveness, and readiness endpoints.
+ *
+ * @param {import('express').Express} app
+ * @param {object} options
+ * @param {ReturnType<typeof createObservability>} options.observability
+ * @param {AppLogger} options.logger
+ * @param {string} [options.metricsToken]
+ * @param {() => Promise<unknown>} [options.checkHealth]
+ */
+function mountProbes(app, { observability, logger, metricsToken, checkHealth }) {
+  if (metricsToken) {
+    app.get('/metrics', requireMetricsToken(metricsToken), noStore, (_req, res) => {
+      res.type('text/plain').send(observability.metrics());
+    });
+  }
+
+  // Liveness checks only the process; dependency readiness remains on /health.
+  app.get('/live', noStore, (_req, res) => {
+    res.json({ status: 'ok' });
+  });
+
+  app.get('/health', async (_req, res, next) => {
+    try {
+      await checkHealth?.();
+      res.json({ status: 'ok' });
+    } catch (error) {
+      logger.error('Dependency readiness check failed', {
+        code: /** @type {{ code?: unknown } | null} */ (error)?.code,
+      });
+      next(new HttpException(503, 'Service unavailable'));
+    }
+  });
+}
+
+/**
+ * Wires up the user service, controller, and routes.
+ *
+ * @param {import('express').Express} app
+ * @param {object} options
+ * @param {AppUserRepository} options.repository
+ * @param {AppPasswordHasher} options.passwords
+ * @param {AppTokenService} options.tokens
+ * @param {ReturnType<typeof createObservability>['authMetrics']} options.authMetrics
+ * @param {ReturnType<typeof createRateLimiter>} options.loginLimiter
+ * @param {ReturnType<typeof createRateLimiter>} options.registerLimiter
+ */
+function mountUserApi(
+  app,
+  { repository, passwords, tokens, authMetrics, loginLimiter, registerLimiter },
+) {
+  const service = createUserService({ repository, passwords, tokens, authMetrics });
+  const router = createUserRouter({
+    controller: createUserController(service),
+    auth: createAuth({ repository, tokens }),
+    loginLimiter,
+    registerLimiter,
+  });
+
+  app.use(USERS_PATH, noStore, router);
+}
+
+/**
+ * Builds and configures the Express application instance.
+ *
+ * @param {CreateAppOptions} options
+ * @returns {import('express').Express}
  */
 export function createApp({
   repository,
@@ -32,106 +160,49 @@ export function createApp({
   redis = undefined,
 }) {
   const app = express();
+  const observability = createObservability(logger);
 
   app.disable('x-powered-by');
   if (trustProxy) {
     app.set('trust proxy', trustProxy);
   }
 
-  const observability = createObservability(logger);
+  // Order matters from here on.
   app.use(observability.middleware);
-
-  // Security & request parsing middleware
   app.use(helmet());
-  app.use(cors({ origin: corsOrigins.length > 0 ? corsOrigins : false }));
+  app.use(cors({ origin: corsOrigins.length > 0 ? [...corsOrigins] : false }));
 
-  const skipRateLimit = () => disableRateLimit;
-  // Probes and internal metrics must not exhaust the public API quota.
-  if (metricsToken) {
-    app.get('/metrics', (req, res) => {
-      const expected = Buffer.from(`Bearer ${metricsToken}`);
-      const provided = Buffer.from(req.get('authorization') ?? '');
-      if (expected.length !== provided.length || !timingSafeEqual(expected, provided)) {
-        return res.sendStatus(401);
-      }
-      res.set('Cache-Control', 'no-store');
-      res.type('text/plain').send(observability.metrics());
-    });
-  }
+  // Probes come before the limiter so they never consume the public API quota.
+  mountProbes(app, { observability, logger, metricsToken, checkHealth });
 
-  const loginLimiter = createRateLimiter({
-    limit: 10,
-    skip: skipRateLimit,
-    prefix: 'ratelimit:login:',
-    redis,
-  });
-  const registerLimiter = createRateLimiter({
-    limit: 5,
-    skip: skipRateLimit,
-    prefix: 'ratelimit:register:',
-    redis,
-  });
-
-  // Liveness checks only the process; dependency readiness remains on /health.
-  app.get('/live', (_req, res) => {
-    res.set('Cache-Control', 'no-store').json({ status: 'ok' });
-  });
-
-  // Readiness check (before auth and the dependency-backed rate limiter).
-  app.get('/health', async (_req, res, next) => {
-    try {
-      if (checkHealth) {
-        await checkHealth();
-      }
-      res.json({ status: 'ok' });
-    } catch (error) {
-      logger.error('Dependency readiness check failed', { code: error?.code });
-      next(new HttpException(503, 'Service unavailable'));
-    }
-  });
-
-  app.use(
+  /**
+   * @param {string} name
+   * @param {number} limit
+   */
+  const createLimiter = (name, limit) =>
     createRateLimiter({
-      limit: requestLimit,
-      skip: skipRateLimit,
-      prefix: 'ratelimit:global:',
+      limit,
+      skip: () => disableRateLimit,
+      prefix: `ratelimit:${name}:`,
       redis,
-    }),
-  );
+    });
 
-  app.use(express.json({ limit: '32kb' }));
+  app.use(createLimiter('global', requestLimit));
+  app.use(express.json({ limit: JSON_BODY_LIMIT }));
 
-  // Optional API documentation
   if (enableDocs) {
     mountApiDocs(app);
   }
 
-  // Domain routes
-  const userService = createUserService({
+  mountUserApi(app, {
     repository,
     passwords,
     tokens,
     authMetrics: observability.authMetrics,
-  });
-  const userController = createUserController(userService);
-  const auth = createAuth({ repository, tokens });
-
-  app.use('/api/v1/users', (_req, res, next) => {
-    res.set('Cache-Control', 'no-store');
-    next();
+    loginLimiter: createLimiter('login', LOGIN_RATE_LIMIT),
+    registerLimiter: createLimiter('register', REGISTER_RATE_LIMIT),
   });
 
-  app.use(
-    '/api/v1/users',
-    createUserRouter({
-      controller: userController,
-      auth,
-      loginLimiter,
-      registerLimiter,
-    }),
-  );
-
-  // 404 & centralized error handling
   app.use((_req, _res, next) => next(new HttpException(404, 'Endpoint Not Found')));
   app.use(createErrorMiddleware(logger));
 

@@ -2,9 +2,11 @@ import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 
 /** @typedef {import('mysql2/promise').PoolConnection | import('mysql2/promise').Connection} DbConnection */
+/** @typedef {import('mysql2/promise').QueryValues} QueryValues */
 /** @typedef {{ acquired: number }} LockRow */
 /** @typedef {{ version: string, checksum: string }} MigrationHistoryRow */
 /** @typedef {{ name: string }} ColumnRow */
+
 /**
  * @typedef {object} IndexRow
  * @property {string} Key_name
@@ -13,6 +15,7 @@ import { readdir, readFile } from 'node:fs/promises';
  * @property {number} Seq_in_index
  * @property {number | null | undefined} Sub_part
  */
+
 /**
  * @typedef {object} Migration
  * @property {string} version
@@ -21,6 +24,11 @@ import { readdir, readFile } from 'node:fs/promises';
  */
 
 const DEFAULT_DIRECTORY = new URL('./migrations/', import.meta.url);
+const MIGRATION_FILE_PATTERN = /^\d{3}-[a-z0-9-]+\.sql$/;
+const LOCK_TIMEOUT_SECONDS = 30;
+const MAX_LOCK_NAME_LENGTH = 64;
+const AUTH_VERSION_MIGRATION = '002-auth-version';
+
 const REQUIRED_USER_COLUMNS = [
   'id',
   'username',
@@ -32,14 +40,32 @@ const REQUIRED_USER_COLUMNS = [
   'age',
 ];
 const REQUIRED_UNIQUE_COLUMNS = ['id', 'username', 'email'];
+const TIMESTAMP_COLUMNS = Object.freeze({
+  created_at: 'TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP',
+  updated_at: 'TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP',
+});
 
+/** Migrations that need more than running their SQL file. */
+const MIGRATION_HANDLERS =
+  /** @type {Record<string, (connection: DbConnection, sql: string) => Promise<void>>} */ ({
+    '001-users': applyUsersBaseline,
+    [AUTH_VERSION_MIGRATION]: applyAuthVersionMigration,
+  });
+
+/** @param {string} value */
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 
-/** @type {Record<string, (connection: DbConnection, sql: string) => Promise<void>>} */
-const MIGRATION_HANDLERS = {
-  '001-users': applyUsersBaseline,
-  '002-auth-version': applyAuthVersionMigration,
-};
+/**
+ * @template T
+ * @param {DbConnection} connection
+ * @param {string} sql
+ * @param {QueryValues} [params]
+ * @returns {Promise<T[]>}
+ */
+async function queryRows(connection, sql, params) {
+  const [rows] = params ? await connection.query(sql, params) : await connection.query(sql);
+  return /** @type {T[]} */ (/** @type {unknown} */ (rows));
+}
 
 /**
  * Applies pending SQL schema migrations under a database advisory lock.
@@ -54,19 +80,7 @@ export async function migrate(
   database,
   { migrationDirectory = DEFAULT_DIRECTORY } = {},
 ) {
-  const lock = `schema:${database}`;
-  if (lock.length > 64) {
-    throw new Error('Database name too long for migration lock');
-  }
-
-  const [lockRows] = /** @type {[LockRow[], unknown]} */ (
-    await connection.query('SELECT GET_LOCK(?, 30) AS acquired', [lock])
-  );
-  if (lockRows[0]?.acquired !== 1) {
-    throw new Error('Migration lock unavailable');
-  }
-
-  try {
+  await withMigrationLock(connection, database, async () => {
     await ensureHistoryTable(connection);
     const migrations = await loadMigrations(migrationDirectory);
     const history = await loadHistory(connection);
@@ -78,14 +92,38 @@ export async function migrate(
     }
 
     await validateFinalSchema(connection, migrations);
+  });
+}
+
+/**
+ * @param {DbConnection} connection
+ * @param {string} database
+ * @param {() => Promise<void>} work
+ */
+async function withMigrationLock(connection, database, work) {
+  const lock = `schema:${database}`;
+  if (lock.length > MAX_LOCK_NAME_LENGTH) {
+    throw new Error('Database name too long for migration lock');
+  }
+
+  /** @type {LockRow[]} */
+  const rows = await queryRows(
+    connection,
+    `SELECT GET_LOCK(?, ${LOCK_TIMEOUT_SECONDS}) AS acquired`,
+    [lock],
+  );
+  if (rows[0]?.acquired !== 1) {
+    throw new Error('Migration lock unavailable');
+  }
+
+  try {
+    await work();
   } finally {
     await connection.query('SELECT RELEASE_LOCK(?)', [lock]);
   }
 }
 
-/**
- * @param {DbConnection} connection
- */
+/** @param {DbConnection} connection */
 async function ensureHistoryTable(connection) {
   await connection.query(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -102,13 +140,13 @@ async function ensureHistoryTable(connection) {
  */
 async function loadMigrations(migrationDirectory) {
   const files = (await readdir(migrationDirectory))
-    .filter((name) => /^\d{3}-[a-z0-9-]+\.sql$/.test(name))
+    .filter((name) => MIGRATION_FILE_PATTERN.test(name))
     .sort();
 
   return Promise.all(
     files.map(async (file) => {
       const sql = await readFile(new URL(file, migrationDirectory), 'utf8');
-      return { version: file.slice(0, -4), sql, checksum: digest(sql) };
+      return { version: file.slice(0, -'.sql'.length), sql, checksum: digest(sql) };
     }),
   );
 }
@@ -117,26 +155,24 @@ async function loadMigrations(migrationDirectory) {
  * @param {DbConnection} connection
  * @returns {Promise<MigrationHistoryRow[]>}
  */
-async function loadHistory(connection) {
-  const [rows] = /** @type {[MigrationHistoryRow[], unknown]} */ (
-    await connection.query('SELECT version, checksum FROM schema_migrations ORDER BY version')
-  );
-  return rows;
+function loadHistory(connection) {
+  return queryRows(connection, 'SELECT version, checksum FROM schema_migrations ORDER BY version');
 }
 
 /**
+ * Requires the applied history to be an unchanged prefix of the migration files.
+ *
  * @param {MigrationHistoryRow[]} history
  * @param {Migration[]} migrations
  */
 function validateHistory(history, migrations) {
-  for (const [index, row] of history.entries()) {
-    const expected = migrations[index];
-    const mismatch =
-      !expected || expected.version !== row.version || expected.checksum !== row.checksum;
+  const mismatch = history.find(
+    ({ version, checksum }, index) =>
+      migrations[index]?.version !== version || migrations[index].checksum !== checksum,
+  );
 
-    if (mismatch) {
-      throw new Error(`Migration history mismatch: ${row.version}`);
-    }
+  if (mismatch) {
+    throw new Error(`Migration history mismatch: ${mismatch.version}`);
   }
 }
 
@@ -144,17 +180,17 @@ function validateHistory(history, migrations) {
  * @param {DbConnection} connection
  * @param {Migration} migration
  */
-async function applyMigration(connection, migration) {
-  const handler = MIGRATION_HANDLERS[migration.version];
+async function applyMigration(connection, { version, sql, checksum }) {
+  const handler = MIGRATION_HANDLERS[version];
   if (handler) {
-    await handler(connection, migration.sql);
+    await handler(connection, sql);
   } else {
-    await connection.query(migration.sql);
+    await connection.query(sql);
   }
 
   await connection.execute('INSERT INTO schema_migrations (version, checksum) VALUES (?, ?)', [
-    migration.version,
-    migration.checksum,
+    version,
+    checksum,
   ]);
 }
 
@@ -163,25 +199,18 @@ async function applyMigration(connection, migration) {
  * @param {string} sql
  */
 async function applyUsersBaseline(connection, sql) {
-  let names = await getUserColumns(connection);
-  if (!names.size) {
+  let columns = await getUserColumns(connection);
+  if (!columns.size) {
     await connection.query(sql);
-    names = await getUserColumns(connection);
+    columns = await getUserColumns(connection);
   }
 
-  await validateUserBaseline(connection, names);
+  await validateUserBaseline(connection, columns);
 
-  if (!names.has('created_at')) {
-    await connection.query(
-      'ALTER TABLE user ADD COLUMN created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP',
-    );
-    names.add('created_at');
-  }
-  if (!names.has('updated_at')) {
-    await connection.query(
-      'ALTER TABLE user ADD COLUMN updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP',
-    );
-    names.add('updated_at');
+  for (const [name, definition] of Object.entries(TIMESTAMP_COLUMNS)) {
+    if (!columns.has(name)) {
+      await connection.query(`ALTER TABLE user ADD COLUMN ${name} ${definition}`);
+    }
   }
 }
 
@@ -191,45 +220,56 @@ async function applyUsersBaseline(connection, sql) {
  */
 async function applyAuthVersionMigration(connection, sql) {
   // MySQL DDL can commit before its history entry; skip a completed column addition on retry.
-  const names = await getUserColumns(connection);
-  if (!names.has('auth_version')) {
+  const columns = await getUserColumns(connection);
+  if (!columns.has('auth_version')) {
     await connection.query(sql);
   }
 }
 
 /**
  * @param {DbConnection} connection
- * @param {Set<string>} names
+ * @param {Set<string>} columns
  */
-async function validateUserBaseline(connection, names) {
-  if (REQUIRED_USER_COLUMNS.some((name) => !names.has(name))) {
+async function validateUserBaseline(connection, columns) {
+  if (REQUIRED_USER_COLUMNS.some((name) => !columns.has(name))) {
     throw new Error('Unsupported legacy schema: required user columns missing');
   }
 
-  const [indexes] = /** @type {[IndexRow[], unknown]} */ (
-    await connection.query('SHOW INDEX FROM user')
-  );
-  /** @type {Map<string, IndexRow[]>} */
-  const byKey = new Map();
-  for (const idx of indexes) {
-    const list = byKey.get(idx.Key_name) ?? [];
-    list.push(idx);
-    byKey.set(idx.Key_name, list);
+  const uniqueColumns = await getSingleUniqueColumns(connection);
+  const missing = REQUIRED_UNIQUE_COLUMNS.find((column) => !uniqueColumns.has(column));
+
+  if (missing) {
+    throw new Error(`Unsupported legacy schema: missing single-column unique index on ${missing}`);
+  }
+}
+
+/**
+ * Returns the columns covered by a full-length, single-column unique index.
+ *
+ * @param {DbConnection} connection
+ * @returns {Promise<Set<string>>}
+ */
+async function getSingleUniqueColumns(connection) {
+  /** @type {IndexRow[]} */
+  const rows = await queryRows(connection, 'SHOW INDEX FROM user');
+
+  /** @type {Map<string, number>} */
+  const columnsPerIndex = new Map();
+  for (const { Key_name: key } of rows) {
+    columnsPerIndex.set(key, (columnsPerIndex.get(key) ?? 0) + 1);
   }
 
-  for (const column of REQUIRED_UNIQUE_COLUMNS) {
-    const hasSingleUnique = [...byKey.values()].some(
-      (entries) =>
-        entries.length === 1 &&
-        entries[0].Column_name === column &&
-        Number(entries[0].Non_unique) === 0 &&
-        Number(entries[0].Seq_in_index) === 1 &&
-        (entries[0].Sub_part === null || entries[0].Sub_part === undefined),
-    );
-    if (!hasSingleUnique) {
-      throw new Error(`Unsupported legacy schema: missing single-column unique index on ${column}`);
-    }
-  }
+  return new Set(
+    rows
+      .filter(
+        (row) =>
+          columnsPerIndex.get(row.Key_name) === 1 &&
+          Number(row.Non_unique) === 0 &&
+          Number(row.Seq_in_index) === 1 &&
+          (row.Sub_part ?? null) === null,
+      )
+      .map((row) => row.Column_name),
+  );
 }
 
 /**
@@ -237,15 +277,15 @@ async function validateUserBaseline(connection, names) {
  * @param {Migration[]} migrations
  */
 async function validateFinalSchema(connection, migrations) {
-  const names = await getUserColumns(connection);
-  await validateUserBaseline(connection, names);
+  const columns = await getUserColumns(connection);
+  await validateUserBaseline(connection, columns);
 
-  if (!names.has('created_at') || !names.has('updated_at')) {
+  if (Object.keys(TIMESTAMP_COLUMNS).some((name) => !columns.has(name))) {
     throw new Error('User schema timestamps missing');
   }
 
-  const requiresAuthVersion = migrations.some(({ version }) => version === '002-auth-version');
-  if (requiresAuthVersion && !names.has('auth_version')) {
+  const requiresAuthVersion = migrations.some(({ version }) => version === AUTH_VERSION_MIGRATION);
+  if (requiresAuthVersion && !columns.has('auth_version')) {
     throw new Error('User schema auth_version missing');
   }
 }
@@ -255,10 +295,10 @@ async function validateFinalSchema(connection, migrations) {
  * @returns {Promise<Set<string>>}
  */
 async function getUserColumns(connection) {
-  const [rows] = /** @type {[ColumnRow[], unknown]} */ (
-    await connection.query(
-      "SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user'",
-    )
+  /** @type {ColumnRow[]} */
+  const rows = await queryRows(
+    connection,
+    "SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user'",
   );
   return new Set(rows.map(({ name }) => name));
 }
