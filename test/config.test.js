@@ -452,3 +452,19 @@ describe('Metrics configuration', () => {
     }
   });
 });
+
+test('Redis configuration is optional and requires a valid URL and production TLS', () => {
+  assert.equal(createConfig().redisUrl, undefined);
+  assert.equal(
+    createConfig({ REDIS_URL: 'redis://localhost:6379' }).redisUrl,
+    'redis://localhost:6379',
+  );
+  assert.throws(() => createConfig({ REDIS_URL: 'invalid' }), /REDIS_URL/);
+  assert.throws(() => createConfig({ REDIS_URL: 'https://localhost' }), /REDIS_URL/);
+  assert.throws(() => createConfig({ REDIS_URL: 'redis:///0' }), /REDIS_URL/);
+  assert.throws(() => createProductionConfig({ REDIS_URL: 'redis://localhost' }), /rediss/);
+  assert.equal(
+    createProductionConfig({ REDIS_URL: 'rediss://localhost' }).redisUrl,
+    'rediss://localhost',
+  );
+});

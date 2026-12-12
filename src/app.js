@@ -1,6 +1,5 @@
 import cors from 'cors';
 import express from 'express';
-import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import { timingSafeEqual } from 'node:crypto';
 import { createUserController } from './controllers/user.controller.js';
@@ -8,21 +7,10 @@ import { mountApiDocs } from './docs/api-docs.js';
 import { createAuth } from './middleware/auth.middleware.js';
 import { createErrorMiddleware } from './middleware/error.middleware.js';
 import { createObservability } from './middleware/observability.js';
+import { createRateLimiter } from './middleware/rate-limit.js';
 import { createUserRouter } from './routes/user.route.js';
 import { createUserService } from './services/user.service.js';
 import HttpException from './utils/HttpException.utils.js';
-
-const RATE_LIMIT_WINDOW_MS = 15 * 60_000;
-
-function buildRateLimiter({ windowMs = RATE_LIMIT_WINDOW_MS, limit, skip }) {
-  return rateLimit({
-    windowMs,
-    limit,
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-    skip,
-  });
-}
 
 /**
  * @typedef {Pick<Console, 'info' | 'warn' | 'error'>} AppLogger
@@ -39,6 +27,7 @@ export function createApp({
   checkHealth,
   metricsToken,
   requestLimit = 100,
+  redis = undefined,
 }) {
   const app = express();
 
@@ -67,8 +56,18 @@ export function createApp({
     });
   }
 
-  const loginLimiter = buildRateLimiter({ limit: 10, skip: skipRateLimit });
-  const registerLimiter = buildRateLimiter({ limit: 5, skip: skipRateLimit });
+  const loginLimiter = createRateLimiter({
+    limit: 10,
+    skip: skipRateLimit,
+    prefix: 'ratelimit:login:',
+    redis,
+  });
+  const registerLimiter = createRateLimiter({
+    limit: 5,
+    skip: skipRateLimit,
+    prefix: 'ratelimit:register:',
+    redis,
+  });
 
   // Health check (before auth & API routes)
   app.get('/health', async (_req, res, next) => {
@@ -78,12 +77,19 @@ export function createApp({
       }
       res.json({ status: 'ok' });
     } catch (error) {
-      logger.error('Database readiness check failed', { code: error?.code });
+      logger.error('Dependency readiness check failed', { code: error?.code });
       next(new HttpException(503, 'Service unavailable'));
     }
   });
 
-  app.use(buildRateLimiter({ limit: requestLimit, skip: skipRateLimit }));
+  app.use(
+    createRateLimiter({
+      limit: requestLimit,
+      skip: skipRateLimit,
+      prefix: 'ratelimit:global:',
+      redis,
+    }),
+  );
 
   app.use(express.json({ limit: '32kb' }));
 

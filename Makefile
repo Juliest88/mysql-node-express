@@ -15,6 +15,7 @@ help:
 	@echo "make audit      - Security audit"
 	@echo "make outdated   - Check dependencies"
 	@echo "make db-up      - Start MySQL"
+	@echo "make redis-up / redis-down / redis-status - Manage local Redis"
 	@echo "make db-down    - Stop MySQL"
 	@echo "make db-logs    - Database logs"
 	@echo "make db-status  - Database status"
@@ -38,11 +39,13 @@ install:
 setup: install
 	node scripts/setup.js
 	$(MAKE) db-up
+	$(MAKE) redis-up
 	$(MAKE) db-key
 	$(MAKE) migrate
 
 dev:
 	$(MAKE) db-up
+	$(MAKE) redis-up
 	$(MAKE) db-key
 	$(MAKE) migrate
 	npm run dev
@@ -85,10 +88,20 @@ outdated:
 	npm outdated
 
 db-up:
-	npm run db:up
+	docker compose up -d --wait mysql
 
 db-down:
 	npm run db:down
+
+.PHONY: redis-up redis-down redis-status
+redis-up:
+	docker compose up -d --wait redis
+
+redis-down:
+	docker compose stop redis
+
+redis-status:
+	docker compose exec -T redis redis-cli ping
 
 db-logs:
 	npm run db:logs
