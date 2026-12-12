@@ -1012,6 +1012,26 @@
         "summary": "Check dependency readiness",
         "tags": ["Operations"]
       }
+    },
+    "/live": {
+      "get": {
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The HTTP process can respond; dependencies are not checked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getLiveness",
+        "summary": "Check process liveness",
+        "tags": ["Operations"]
+      }
     }
   },
   "tags": [

@@ -66,6 +66,23 @@ test('health checks readiness, hides errors and returns 503', async () => {
     .expect(503);
 });
 
+test('liveness stays available when readiness fails', async () => {
+  let checks = 0;
+  const app = appWith(
+    {},
+    {
+      checkHealth: async () => {
+        checks++;
+        throw new Error('dependency unavailable');
+      },
+    },
+  );
+
+  await request(app).get('/health').expect(503);
+  await request(app).get('/live').expect('Cache-Control', 'no-store').expect(200, { status: 'ok' });
+  assert.equal(checks, 1);
+});
+
 test('registration rejects role injection and password mismatch', async () => {
   const app = appWith();
   await request(app)

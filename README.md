@@ -45,6 +45,7 @@ Existing credentials and database volumes are preserved. An existing empty requi
 | --------------------------------- | ------------------------------------ |
 | API                               | <http://localhost:3331/api/v1/users> |
 | Readiness                         | <http://localhost:3331/health>       |
+| Liveness                          | <http://localhost:3331/live>         |
 | Swagger UI                        | <http://localhost:3331/api-docs/>    |
 | Scalar (when bundle is installed) | <http://localhost:3331/reference>    |
 | OpenAPI JSON                      | <http://localhost:3331/openapi.json> |
@@ -349,7 +350,14 @@ Global, login and registration counters have separate key prefixes. If configure
 
 Run `make redis-up`, `make redis-status` or `make redis-down` to manage the local service. `make integration` includes a real Redis shared-counter test; start both databases first. The existing v2.0.0 verification figures are historical and must be remeasured for this development branch.
 
-Never commit `.env`, certificates or generated monitoring credentials. Production should use restricted database grants, HTTPS at a trusted ingress, secret management, an appropriate shared rate-limit store and explicitly configured proxy trust. Metrics and readiness sit outside the general API rate limiter and should be network-restricted.
+Never commit `.env`, certificates or generated monitoring credentials. Production should use restricted database grants, HTTPS at a trusted ingress, secret management, an appropriate shared rate-limit store and explicitly configured proxy trust. Metrics and probes sit outside the general API rate limiter. Restrict access at the network boundary where appropriate.
+
+### Reverse proxies and health probes
+
+Leave `TRUST_PROXY_CIDRS` empty for direct connections. Set it only to the comma-separated IP addresses or CIDRs of the reverse proxies you operate or explicitly trust in the deployed request path. Configure the edge to sanitize forwarded headers and restrict direct access to the origin. Do not use broad networks shared with clients. See [Express behind proxies](https://expressjs.com/en/guide/behind-proxies/).
+
+- `GET /live` is a liveness probe for the HTTP process. It does not query MySQL or Redis.
+- `GET /health` remains the readiness probe and returns `503` if a required dependency is unavailable. The Docker image's health check and CI smoke continue to check readiness. Use `/live` for an orchestrator's restart-oriented liveness probe so a dependency outage is not treated as a dead process.
 
 ```bash
 npm audit

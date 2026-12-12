@@ -61,6 +61,7 @@ describe('Configuration defaults', () => {
     assert.equal(config.bcryptRounds, 12);
     assert.equal(config.enableDocs, true);
     assert.equal(config.metricsToken, undefined);
+    assert.equal(config.trustProxy, false);
     assert.deepEqual(config.corsOrigins, []);
   });
 
@@ -467,4 +468,25 @@ test('Redis configuration is optional and requires a valid URL and production TL
     createProductionConfig({ REDIS_URL: 'rediss://localhost' }).redisUrl,
     'rediss://localhost',
   );
+});
+
+test('trusted proxy configuration accepts only explicit IPs or bounded CIDRs', () => {
+  const config = createConfig({
+    TRUST_PROXY_CIDRS: '192.0.2.5, 192.0.2.0/24, 2001:db8::/48, 192.0.2.5',
+  });
+  assert.deepEqual(config.trustProxy, ['192.0.2.5', '192.0.2.0/24', '2001:db8::/48']);
+  assert.ok(Object.isFrozen(config.trustProxy));
+
+  for (const value of [
+    'true',
+    '1',
+    'loopback',
+    '0.0.0.0/0',
+    '::/0',
+    '192.0.2.0/33',
+    '2001:db8::/129',
+    '192.0.2.0/24/1',
+  ]) {
+    assert.throws(() => createConfig({ TRUST_PROXY_CIDRS: value }), /TRUST_PROXY_CIDRS/);
+  }
 });

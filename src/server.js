@@ -132,6 +132,7 @@ export async function main({
       tokens,
       logger,
       corsOrigins: config.corsOrigins,
+      trustProxy: config.trustProxy,
       checkHealth: () => checkReadiness(database, redis),
       redis,
       enableDocs: config.enableDocs,

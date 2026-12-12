@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { isIP } from 'node:net';
 
 const JWT_SECRET_BYTES = Object.freeze({
   HS256: 32,
@@ -273,6 +274,28 @@ function loadCorsOrigins(read) {
   return Object.freeze(origins);
 }
 
+function loadTrustedProxies(read) {
+  const entries = read.list('TRUST_PROXY_CIDRS');
+  if (entries.length === 0) return false;
+
+  for (const entry of entries) {
+    const [address, prefix, ...extra] = entry.split('/');
+    const family = isIP(address);
+    const maxPrefix = family === 4 ? 32 : 128;
+    if (
+      !family ||
+      extra.length > 0 ||
+      (prefix !== undefined && (!/^[1-9]\d*$/.test(prefix) || Number(prefix) > maxPrefix))
+    ) {
+      throw new ConfigError(
+        'TRUST_PROXY_CIDRS must contain explicit IP addresses or CIDRs (not /0)',
+      );
+    }
+  }
+
+  return Object.freeze(entries);
+}
+
 /**
  * Metrics authentication.
  *
@@ -335,6 +358,8 @@ export function loadConfig(env = process.env, { readFile = readFileSync } = {}) 
     redisUrl: loadRedisUrl(read, production),
 
     corsOrigins: loadCorsOrigins(read),
+
+    trustProxy: loadTrustedProxies(read),
 
     metricsToken: loadMetricsToken(env),
 
