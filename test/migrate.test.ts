@@ -365,6 +365,7 @@ test('migration resumes completed role DDL without replaying it', async () => {
     await migrate(connection, TEST_DB);
 
     assert.equal(statements.filter((sql) => sql.includes('MODIFY COLUMN role')).length, rerunCount);
+    assert.equal(statements.filter((sql) => sql.includes('@@SESSION.sql_mode')).length, rerunCount);
     assert.deepEqual(history, [...BASELINE_HISTORY, ...ROLE_MIGRATIONS, ROLE_INDEX_MIGRATION]);
   }
 });

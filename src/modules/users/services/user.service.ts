@@ -12,7 +12,7 @@ import type {
   UpdateUserInput,
 } from '../models/user.types.ts';
 import type { UserRepository, UserUseCases } from './user.ports.ts';
-import type { UserChanges, UserId, UserPage } from './user.types.ts';
+import type { UserId, UserPage } from './user.types.ts';
 
 interface UserServiceDependencies {
   repository: UserRepository;
@@ -33,6 +33,12 @@ function omitUndefined<T extends object>(object: T): Partial<T> {
   ) as Partial<T>;
 }
 
+function requireActorId(actorId: UserId): void {
+  if (!Number.isSafeInteger(actorId) || actorId < 1) {
+    throw new TypeError('Administration requires a valid actor ID');
+  }
+}
+
 /** Coordinates user use cases using injected persistence and authentication ports. */
 export class UserService implements UserUseCases {
   readonly #deps: UserServiceDependencies;
@@ -41,12 +47,7 @@ export class UserService implements UserUseCases {
     this.#deps = dependencies;
   }
 
-  // confirm_password is validated upstream and must never be persisted.
-  async #buildUpdates({
-    confirm_password: _ignored,
-    password,
-    ...fields
-  }: UserChanges): Promise<UpdateUserInput> {
+  async #buildUpdates({ password, ...fields }: UpdateUserInput): Promise<UpdateUserInput> {
     const updates: UpdateUserInput = omitUndefined(fields);
     if (password !== undefined) {
       updates.password = await this.#deps.passwords.hash(password);
@@ -95,13 +96,16 @@ export class UserService implements UserUseCases {
     authMetrics?.registered();
   }
 
-  async update(id: UserId, changes: UserChanges, actorId?: UserId): Promise<PublicUser> {
+  async adminUpdate(actorId: UserId, id: UserId, changes: UpdateUserInput): Promise<PublicUser> {
+    requireActorId(actorId);
     if (actorId === id && changes.role === USER_ROLE.MEMBER) {
       throw new DomainError('SELF_ADMIN_CHANGE', 'Administrators cannot demote themselves');
     }
 
-    const updates = await this.#buildUpdates(changes);
+    return this.#persistUpdates(id, await this.#buildUpdates(changes));
+  }
 
+  async #persistUpdates(id: UserId, updates: UpdateUserInput): Promise<PublicUser> {
     if (Object.keys(updates).length === 0) {
       throw new DomainError('INVALID_USER_UPDATE', 'No update fields provided');
     }
@@ -117,7 +121,7 @@ export class UserService implements UserUseCases {
         (field) => Object.hasOwn(changes, field) && changes[field] !== undefined,
       ).map((field) => [field, changes[field]]),
     );
-    return this.update(id, updates);
+    return this.#persistUpdates(id, updates);
   }
 
   async changePassword(id: UserId, version: number, input: ChangePasswordInput): Promise<void> {
@@ -136,7 +140,8 @@ export class UserService implements UserUseCases {
     }
   }
 
-  async remove(id: UserId, actorId?: UserId): Promise<void> {
+  async adminRemove(actorId: UserId, id: UserId): Promise<void> {
+    requireActorId(actorId);
     if (actorId === id) {
       throw new DomainError('SELF_ADMIN_CHANGE', 'Administrators cannot delete themselves');
     }

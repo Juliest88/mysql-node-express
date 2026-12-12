@@ -1,10 +1,10 @@
-import type { Request } from 'express';
+import type { Request, RequestHandler } from 'express';
 import { validationResult } from 'express-validator';
 
 import HttpException from '../utils/HttpException.utils.ts';
 
 /** Return the standard HTTP error without selecting or mutating request fields. */
-export function requestValidationError(req: Request): HttpException | undefined {
+function requestValidationError(req: Request): HttpException | undefined {
   const result = validationResult(req);
   if (result.isEmpty()) return undefined;
 
@@ -15,3 +15,7 @@ export function requestValidationError(req: Request): HttpException | undefined 
 
   return new HttpException(400, 'Validation failed', details);
 }
+
+/** Stops a route on validation errors; controllers select their own validated input. */
+export const requireValidRequest: RequestHandler = (req, _res, next) =>
+  next(requestValidationError(req));

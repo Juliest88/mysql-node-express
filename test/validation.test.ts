@@ -5,18 +5,16 @@ import type { Request } from 'express';
 import { body, oneOf } from 'express-validator';
 
 import { createUserController } from '../src/modules/users/controllers/user.controller.ts';
-import {
-  createUserSchema,
-  validate,
-} from '../src/modules/users/middleware/validators/userValidator.middleware.ts';
+import { createUserSchema } from '../src/modules/users/middleware/validators/userValidator.middleware.ts';
+import { requireValidRequest } from '../src/shared/middleware/request-validation.ts';
 
 type ControllerService = Parameters<typeof createUserController>[0];
 type ListOptions = Parameters<ControllerService['list']>[0];
 type ControllerReqArg = Parameters<ReturnType<typeof createUserController>['list']>[0];
 type ControllerResArg = Parameters<ReturnType<typeof createUserController>['list']>[1];
-type ValidateReqArg = Parameters<typeof validate>[0];
-type ValidateResArg = Parameters<typeof validate>[1];
-type ValidateNextArg = Parameters<typeof validate>[2];
+type ValidateReqArg = Parameters<typeof requireValidRequest>[0];
+type ValidateResArg = Parameters<typeof requireValidRequest>[1];
+type ValidateNextArg = Parameters<typeof requireValidRequest>[2];
 
 interface ValidationHttpError {
   status?: number;
@@ -25,7 +23,6 @@ interface ValidationHttpError {
 
 interface MockValidatorRequest {
   body?: unknown;
-  validatedBody?: Record<string, unknown>;
 }
 
 const DEFAULT_PAGINATION: ListOptions = Object.freeze({ limit: 100, after: 0 });
@@ -44,19 +41,42 @@ test('controller supplies default pagination when query validation did not suppl
   );
 });
 
-test('validation handles missing bodies and does not persist undefined fields', () => {
-  const requests: MockValidatorRequest[] = [{}, { body: { age: undefined, username: 'fixture' } }];
+test('registration reads normalized request values without passing confirmation to the service', async () => {
+  const expected = {
+    username: 'fixture',
+    email: 'fixture@example.com',
+    first_name: 'First',
+    last_name: 'Last',
+    password: 'fixture-password',
+  };
+  const req = {
+    body: {
+      ...expected,
+      first_name: ' First ',
+      email: 'FIXTURE@EXAMPLE.COM',
+      confirm_password: expected.password,
+    },
+  } as unknown as Request;
 
-  for (const req of requests) {
-    validate(
-      req as unknown as ValidateReqArg,
-      {} as ValidateResArg,
-      ((error?: unknown) => {
-        assert.equal(error, undefined);
-      }) as ValidateNextArg,
-    );
-    assert.deepEqual(req.validatedBody, req.body ? { username: 'fixture' } : {});
-  }
+  for (const chain of createUserSchema) await chain.run(req);
+  requireValidRequest(
+    req,
+    {} as ValidateResArg,
+    ((error?: unknown) => assert.equal(error, undefined)) as ValidateNextArg,
+  );
+  const controller = createUserController({
+    async register(input: unknown) {
+      assert.deepEqual(input, expected);
+    },
+  } as unknown as ControllerService);
+  const response = {
+    status(code: number) {
+      assert.equal(code, 202);
+      return this;
+    },
+    json: () => {},
+  } as unknown as ControllerResArg;
+  await controller.register(req, response);
 });
 
 test('validation reports alternative validation errors against the request body', async () => {
@@ -66,7 +86,7 @@ test('validation reports alternative validation errors against the request body'
     req as unknown as Request,
   );
 
-  validate(
+  requireValidRequest(
     req as unknown as ValidateReqArg,
     {} as ValidateResArg,
     ((error?: unknown) => {
@@ -86,7 +106,7 @@ test('validation rejects non-object bodies before accepting field values', async
     const req: MockValidatorRequest = { body: rawBody };
 
     await bodyValidator.run(req as unknown as Request);
-    validate(
+    requireValidRequest(
       req as unknown as ValidateReqArg,
       {} as ValidateResArg,
       ((error?: unknown) => {
