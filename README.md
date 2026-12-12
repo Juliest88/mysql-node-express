@@ -4,7 +4,6 @@ A production-oriented REST API starter built with Node.js 24, Express 5 and MySQ
 
 [![CI](https://github.com/Juliest88/mysql-node-express/actions/workflows/ci.yaml/badge.svg)](https://github.com/Juliest88/mysql-node-express/actions/workflows/ci.yaml)
 [![Release](https://img.shields.io/github/v/release/Juliest88/mysql-node-express?display_name=tag)](https://github.com/Juliest88/mysql-node-express/releases)
-[![Source coverage at v2.0.0](https://img.shields.io/badge/src%20coverage%20v2.0.0-100%25-brightgreen)](docs/verification.md)
 ![Node.js](https://img.shields.io/badge/Node.js-24%20LTS-339933?logo=nodedotjs&logoColor=white)
 ![Express](https://img.shields.io/badge/Express-5-000000?logo=express)
 ![MySQL](https://img.shields.io/badge/MySQL-8.4-4479A1?logo=mysql&logoColor=white)
@@ -23,6 +22,7 @@ A production-oriented REST API starter built with Node.js 24, Express 5 and MySQ
 - [Security](#security)
 - [Performance and observability](#performance-and-observability)
 - [Container and CI](#container-and-ci)
+- [Changelog](CHANGELOG.md)
 
 ## Quick start
 
@@ -37,7 +37,7 @@ make tools-install
 make dev
 ```
 
-`make setup` installs root dependencies, creates missing local secrets, starts MySQL, copies its public RSA key and applies migrations. `make tools-install` installs the separate tools from their committed lockfile and is required for the TypeScript-based architecture checker. It also supplies the optional Scalar bundle.
+`make setup` installs root dependencies, creates missing local settings and secrets, starts MySQL and Redis, copies the MySQL public RSA key and applies migrations. `make tools-install` installs the separate tools from their committed lockfile and is required for the TypeScript-based architecture checker. It also supplies the optional Scalar bundle.
 
 Existing credentials and database volumes are preserved. An existing empty required secret causes setup to fail rather than silently rotating credentials. Do not remove `.env` or run `docker compose down -v` if you need the existing data.
 
@@ -317,25 +317,7 @@ npx eslint src scripts test integration \
 
 These stricter limits are an additional diagnostic, not the current default lint policy.
 
-The local verification on December 10, 2026, after the coverage tooling refactor, recorded:
-
-| Metric                    | Result                               |
-| ------------------------- | ------------------------------------ |
-| Unit and API tests        | 127/127 passed                       |
-| MySQL integration tests   | 1/1 passed                           |
-| Total automated tests     | 128/128 passed                       |
-| Coverage regression tests | 11/11 passed (included in unit/API)  |
-| Failed or skipped tests   | 0                                    |
-| Line coverage             | 100%                                 |
-| Branch coverage           | 100%                                 |
-| Function coverage         | 100%                                 |
-| Coverage scope            | Application source under `src/` only |
-| 100% coverage gate        | Passed                               |
-| ESLint errors / warnings  | 0 / 0                                |
-| Root npm audit            | 0 reported vulnerabilities           |
-| Static type checking      | Passed                               |
-
-Coverage does not include scripts, test files or integration tests. The local run also passed formatting, syntax checks, architecture validation, OpenAPI project checks and report generation. See [verification details](docs/verification.md) for the scope and limitations of the evidence.
+See the [verification record](docs/verification.md) for results tied to specific commits. Source coverage measures application JavaScript under `src/`; it does not include scripts, test files or integration tests.
 
 ## Security
 
@@ -347,7 +329,7 @@ Local setup starts Redis alongside MySQL. Set `REDIS_URL=redis://127.0.0.1:6379`
 
 Global, login and registration counters have separate key prefixes. If configured Redis cannot connect at startup, startup fails after bounded retries. After startup, the client keeps reconnecting with capped backoff. Readiness and rate-limited requests return `503` when Redis cannot respond; commands have a one-second client-side timeout, including the wait for replies. Requests fail closed rather than silently using independent local counters, and an exceeded limit still returns `429`. Redis is used only for rate limiting in this phase, not as a user-data cache or session store.
 
-Run `make redis-up`, `make redis-status` or `make redis-down` to manage the local service. `make integration` includes a real Redis shared-counter test; start both databases first. The existing v2.0.0 verification figures are historical and must be remeasured for this development branch.
+Run `make redis-up`, `make redis-status` or `make redis-down` to manage the local service. `make integration` includes a real Redis shared-counter test; start both databases first. See the [verification record](docs/verification.md) for the Redis integration and release checks.
 
 Never commit `.env`, certificates or generated monitoring credentials. Production should use restricted database grants, HTTPS at a trusted ingress, secret management, an appropriate shared rate-limit store and explicitly configured proxy trust. Metrics and readiness sit outside the general API rate limiter and should be network-restricted.
 
