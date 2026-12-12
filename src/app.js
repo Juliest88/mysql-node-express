@@ -21,7 +21,7 @@ export function createApp({
   tokens,
   logger = /** @type {AppLogger} */ (console),
   corsOrigins = [],
-  trustProxy = false,
+  trustProxy = /** @type {boolean | number | string | readonly string[]} */ (false),
   enableDocs = true,
   disableRateLimit = false,
   checkHealth,
@@ -32,11 +32,12 @@ export function createApp({
   const app = express();
 
   app.disable('x-powered-by');
-  const observability = createObservability(logger);
-  app.use(observability.middleware);
   if (trustProxy) {
     app.set('trust proxy', trustProxy);
   }
+
+  const observability = createObservability(logger);
+  app.use(observability.middleware);
 
   // Security & request parsing middleware
   app.use(helmet());
@@ -69,7 +70,12 @@ export function createApp({
     redis,
   });
 
-  // Health check (before auth & API routes)
+  // Liveness checks only the process; dependency readiness remains on /health.
+  app.get('/live', (_req, res) => {
+    res.set('Cache-Control', 'no-store').json({ status: 'ok' });
+  });
+
+  // Readiness check (before auth and the dependency-backed rate limiter).
   app.get('/health', async (_req, res, next) => {
     try {
       if (checkHealth) {

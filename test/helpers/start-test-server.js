@@ -1,6 +1,6 @@
 import { main } from '../../src/server.js';
 
-export async function startTestServer(t, { redis } = {}) {
+export async function startTestServer(t, { redis, trustProxy } = {}) {
   const database = { ready: async () => {}, query: async () => [], close: async () => {} };
   let registered;
   const server = await main({
@@ -9,6 +9,7 @@ export async function startTestServer(t, { redis } = {}) {
       bcryptRounds: 4,
       jwt: { secret: 'test-only-secret-material'.repeat(2), algorithm: 'HS256', expiresIn: '1h' },
       corsOrigins: [],
+      trustProxy,
       enableDocs: false,
       requestLimit: 100,
     },

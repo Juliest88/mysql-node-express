@@ -167,7 +167,9 @@ test('shutdown timeout forces exit without waiting in real time', async (t) => {
 });
 
 test('main starts a real HTTP server with injected database and shutdown registration', async (t) => {
-  const { server, database, registered } = await startTestServer(t);
+  const trustProxy = ['192.0.2.5', '2001:db8::/48'];
+  const { server, database, registered } = await startTestServer(t, { trustProxy });
+  assert.deepEqual(server.listeners('request')[0].get('trust proxy'), trustProxy);
   assert.equal(registered.server, server);
   assert.equal(registered.database, database);
   const response = await fetch(`http://127.0.0.1:${server.address().port}/health`);
