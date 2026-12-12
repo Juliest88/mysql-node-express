@@ -1,5 +1,10 @@
 import { fileURLToPath } from 'node:url';
 
+import {
+  type InfrastructureErrorCode,
+  REDIS_RATE_LIMIT_UNAVAILABLE,
+} from '../errors/infrastructure-error.ts';
+
 const SOURCE_URL = new URL('../../', import.meta.url);
 const SOURCE_PATH = fileURLToPath(SOURCE_URL);
 const MAX_STACK_FRAMES = 8;
@@ -20,12 +25,19 @@ const SAFE_NAMES: ReadonlySet<unknown> = new Set([
   'ConfigError',
 ]);
 
+const INFRASTRUCTURE_DIAGNOSTICS = {
+  DATABASE_CONFLICT: 'Database constraint conflict',
+  DATABASE_INVALID_VALUE: 'Database rejected a field value',
+  DATABASE_MISSING_REFERENCE: 'Database reference not found',
+  DB_DEADLOCK: 'Database deadlock',
+  DB_ACQUIRE_TIMEOUT: 'Database connection acquisition timed out',
+  DB_COMMAND_TIMEOUT: 'Database operation timed out',
+  DB_SCHEMA_NOT_READY: 'Database schema is not ready',
+  [REDIS_RATE_LIMIT_UNAVAILABLE]: 'Redis-backed rate limiter is unavailable',
+} satisfies Record<InfrastructureErrorCode | typeof REDIS_RATE_LIMIT_UNAVAILABLE, string>;
+
 const DIAGNOSTICS = new Map<string, string>([
-  ['DB_DEADLOCK', 'Database deadlock'],
-  ['DB_ACQUIRE_TIMEOUT', 'Database connection acquisition timed out'],
-  ['DB_COMMAND_TIMEOUT', 'Database operation timed out'],
-  ['DB_SCHEMA_NOT_READY', 'Database schema is not ready'],
-  ['REDIS_RATE_LIMIT_UNAVAILABLE', 'Redis-backed rate limiter is unavailable'],
+  ...Object.entries(INFRASTRUCTURE_DIAGNOSTICS),
   ['ECONNREFUSED', 'Dependency refused the connection'],
   ['ECONNRESET', 'Dependency connection reset'],
   ['ETIMEDOUT', 'Dependency connection timed out'],
