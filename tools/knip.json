@@ -1,5 +1,9 @@
 {
   "entry": ["scripts/*.ts", "integration/*.test.ts"],
   "project": ["src/**/*.ts", "scripts/*.ts", "test/**/*.ts", "integration/**/*.ts"],
-  "ignoreExportsUsedInFile": true
+  "ignoreExportsUsedInFile": true,
+  "ignoreIssues": {
+    "tools/architecture-parity.test.mjs": ["unlisted"],
+    "tools/redocly-parity.test.mjs": ["unlisted"]
+  }
 }

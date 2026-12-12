@@ -10,6 +10,13 @@ rules:
   operation-operationId-unique: error
   operation-2xx-response: error
   path-parameters-defined: error
+  rule/operation-id-nonblank:
+    subject:
+      type: Operation
+      property: operationId
+    assertions:
+      pattern: /\S/
+    severity: error
   rule/operation-summary:
     subject:
       type: Operation

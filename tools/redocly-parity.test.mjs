@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { inspectApi } from '../scripts/api-lint.ts';
+import { inspectApiPreflight } from '../scripts/api-preflight.ts';
 
 const cli = fileURLToPath(new URL('./node_modules/@redocly/cli/bin/cli.js', import.meta.url));
 const config = fileURLToPath(new URL('./redocly.yaml', import.meta.url));
@@ -36,7 +36,7 @@ function evaluate(mutate = () => {}) {
     const { problems } = JSON.parse(result.stdout);
     const errors = problems.filter(({ severity }) => severity === 'error');
     assert.equal(result.status === 0, errors.length === 0, result.stderr);
-    return { local: inspectApi(spec), rules: errors.map(({ ruleId }) => ruleId) };
+    return { local: inspectApiPreflight(spec), rules: errors.map(({ ruleId }) => ruleId) };
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -46,7 +46,7 @@ const health = (spec) => spec.paths['/health'].get;
 const login = (spec) => spec.paths['/api/v1/users/login'].post;
 const getUser = (spec) => spec.paths['/api/v1/users/id/{id}'].get;
 
-test('both OpenAPI linters accept the current contract', () => {
+test('OpenAPI preflight and Redocly accept the contract', () => {
   assert.deepEqual(evaluate(), { local: [], rules: [] });
 });
 
@@ -54,15 +54,23 @@ const checks = [
   [
     'missing operation ID',
     (spec) => delete health(spec).operationId,
-    /operationId/,
+    null,
     'operation-operationId',
+  ],
+  [
+    'blank operation ID',
+    (spec) => {
+      health(spec).operationId = ' ';
+    },
+    null,
+    'rule/operation-id-nonblank',
   ],
   [
     'duplicate operation ID',
     (spec) => {
       health(spec).operationId = spec.paths['/live'].get.operationId;
     },
-    /operationId/,
+    null,
     'operation-operationId-unique',
   ],
   [
@@ -70,7 +78,7 @@ const checks = [
     (spec) => {
       health(spec).summary = ' ';
     },
-    /summary or tags/,
+    null,
     'rule/operation-summary',
   ],
   [
@@ -78,19 +86,19 @@ const checks = [
     (spec) => {
       health(spec).tags = [];
     },
-    /summary or tags/,
+    null,
     'rule/operation-tags',
   ],
   [
     'implicit security',
     (spec) => delete health(spec).security,
-    /explicit security/,
+    null,
     'rule/operation-explicit-security',
   ],
   [
     'missing success response',
     (spec) => delete health(spec).responses['200'],
-    /success response/,
+    null,
     'operation-2xx-response',
   ],
   [
@@ -98,7 +106,7 @@ const checks = [
     (spec) => {
       health(spec).deprecated = true;
     },
-    /replacement or removal policy/,
+    null,
     'rule/deprecated-operation-replacement',
   ],
   [
@@ -138,14 +146,18 @@ const checks = [
       health(spec).deprecated = true;
       health(spec)['x-replacement'] = ' ';
     },
-    /replacement or removal policy/,
+    null,
     'rule/deprecated-operation-replacement',
   ],
 ];
 for (const [name, mutate, message, rule] of checks) {
-  test(`both linters reject: ${name}`, () => {
+  test(`Redocly rejects: ${name}`, () => {
     const { local, rules } = evaluate(mutate);
-    assert.match(local.join('\n'), message);
+    if (message) {
+      assert.match(local.join('\n'), message);
+    } else {
+      assert.deepEqual(local, []);
+    }
     assert.ok(rules.includes(rule), `Expected ${rule}; got ${rules.join(', ')}`);
   });
 }
@@ -166,9 +178,9 @@ test('non-deprecated operations and non-JSON bodies are not subject to the new r
   assert.deepEqual(result, { local: [], rules: [] });
 });
 
-test('both linters require 401 for an explicitly protected operation', () => {
+test('Redocly requires 401 for an explicitly protected operation', () => {
   const { local, rules } = evaluate((spec) => delete getUser(spec).responses['401']);
-  assert.match(local.join('\n'), /must document 401/);
+  assert.deepEqual(local, []);
   assert.ok(rules.includes('project/protected-operation-401'), rules.join(', '));
 });
 
@@ -176,7 +188,7 @@ test('Redocly checks inherited protection even without an explicit operation pol
   const { local, rules } = evaluate((spec) => {
     delete health(spec).security;
   });
-  assert.match(local.join('\n'), /explicit security policy/);
+  assert.deepEqual(local, []);
   assert.ok(rules.includes('rule/operation-explicit-security'), rules.join(', '));
   assert.ok(rules.includes('project/protected-operation-401'), rules.join(', '));
 });
@@ -203,4 +215,38 @@ test('both linters reject a resolvable reference to another file', () => {
   assert.match(local.join('\n'), /External reference not supported/);
   assert.ok(rules.includes('project/document-local-refs'), rules.join(', '));
   assert.ok(!rules.includes('no-unresolved-refs'), rules.join(', '));
+});
+
+test('the npm lint pipeline stops before launching Redocly on an external reference', () => {
+  const root = mkdtempSync(join(tmpdir(), 'mysql-openapi-preflight-'));
+  try {
+    for (const path of ['scripts', 'src/config', 'tools/node_modules/.bin']) {
+      mkdirSync(join(root, path), { recursive: true });
+    }
+    for (const path of ['package.json', 'scripts/api-preflight.ts']) {
+      copyFileSync(new URL(`../${path}`, import.meta.url), join(root, path));
+    }
+
+    const doc = structuredClone(projectSpec);
+    health(doc).responses['200'].content['application/json'].schema = { $ref: './schema.json' };
+    writeFileSync(join(root, 'src/config/openapi.json'), JSON.stringify(doc));
+    writeFileSync(join(root, 'src/config/schema.json'), '{"type":"object"}');
+
+    const marker = 'REDOCLY_WAS_LAUNCHED';
+    writeFileSync(join(root, 'tools/node_modules/.bin/redocly'), `#!/bin/sh\necho ${marker}\n`, {
+      mode: 0o755,
+    });
+    const result = spawnSync('npm', ['run', 'api:lint'], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 15_000,
+    });
+
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /External reference not supported by local gate/);
+    assert.ok(!result.stdout.includes(marker));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
