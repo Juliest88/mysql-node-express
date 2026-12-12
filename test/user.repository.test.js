@@ -3,19 +3,29 @@ import { test } from 'node:test';
 
 import { createUserRepository } from '../src/repositories/user.repository.js';
 
+const USER_ROW = { id: 1, username: 'alice' };
+
+const NEW_USER_INPUT = Object.freeze({
+  username: 'bob',
+  password: 'hash',
+  first_name: 'Bob',
+  last_name: 'Smith',
+  email: 'bob@example.com',
+});
+
 test('lookup statements bind values and expose credentials only for email lookup', async () => {
   const calls = [];
-  const row = { id: 1, username: 'alice' };
   const repository = createUserRepository(async (sql, params) => {
     calls.push({ sql, params });
-    return params[0] === 'missing' ? [] : [row];
+    return params[0] === 'missing' ? [] : [USER_ROW];
   });
 
-  assert.deepEqual(await repository.findById(1), row);
-  assert.deepEqual(await repository.findAuthUser(1), row);
-  assert.deepEqual(await repository.findByUsername('alice'), row);
-  assert.deepEqual(await repository.findCredentials('alice@example.com'), row);
+  assert.deepEqual(await repository.findById(1), USER_ROW);
+  assert.deepEqual(await repository.findAuthUser(1), USER_ROW);
+  assert.deepEqual(await repository.findByUsername('alice'), USER_ROW);
+  assert.deepEqual(await repository.findCredentials('alice@example.com'), USER_ROW);
   assert.equal(await repository.findByUsername('missing'), null);
+
   assert.match(calls[0].sql, /WHERE id = \? LIMIT 1$/);
   assert.match(calls[1].sql, /, auth_version FROM user WHERE id = \? LIMIT 1$/);
   assert.match(calls[2].sql, /WHERE username = \? LIMIT 1$/);
@@ -34,16 +44,8 @@ test('registration defaults age to zero and binds every field', async () => {
     assert.deepEqual(params, ['bob', 'hash', 'Bob', 'Smith', 'bob@example.com', 0, 'SuperUser']);
     return { insertId: 42 };
   });
-  assert.equal(
-    await repository.create({
-      username: 'bob',
-      password: 'hash',
-      first_name: 'Bob',
-      last_name: 'Smith',
-      email: 'bob@example.com',
-    }),
-    42,
-  );
+
+  assert.equal(await repository.create(NEW_USER_INPUT), 42);
 });
 
 test('update filters undefined values and reports whether a row changed', async () => {
@@ -52,10 +54,12 @@ test('update filters undefined values and reports whether a row changed', async 
     calls.push({ sql, params });
     return { affectedRows: params.at(-1) === 1 ? 1 : 0 };
   });
+
   assert.equal(await repository.update(1, { first_name: 'Ana', age: undefined }), true);
   assert.equal(await repository.update(999, { role: 'Admin' }), false);
   assert.equal(await repository.update(1, { password: 'hash', email: 'next@example.com' }), true);
   assert.equal(await repository.update(1, { email: 'next@example.com' }), true);
+
   assert.deepEqual(calls, [
     { sql: 'UPDATE user SET first_name = ? WHERE id = ?', params: ['Ana', 1] },
     { sql: 'UPDATE user SET role = ? WHERE id = ?', params: ['Admin', 999] },
@@ -72,6 +76,7 @@ test('update filters undefined values and reports whether a row changed', async 
 
 test('invalid updates never execute SQL', async () => {
   const repository = createUserRepository(() => assert.fail('Unexpected SQL'));
+
   for (const updates of [null, {}, { age: undefined }, { id: 5 }]) {
     await assert.rejects(repository.update(1, updates), /Invalid or empty update fields/);
   }
@@ -83,6 +88,7 @@ test('delete binds the ID and reports whether a row changed', async () => {
     assert.equal(sql, 'DELETE FROM user WHERE id = ?');
     return { affectedRows: id === 1 ? 1 : 0 };
   });
+
   assert.equal(await repository.delete(1), true);
   assert.equal(await repository.delete(999), false);
 });
