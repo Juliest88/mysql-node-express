@@ -308,7 +308,7 @@ make tools-install
 make verify-integration
 ```
 
-`make quality` enforces the source coverage thresholds and also generates the reports. `make coverage-report` generates reports without enforcing the gate. Open `coverage/index.html` for the HTML report and `coverage/lcov.info` for editor integration. Use disposable local database data for integration tests.
+`make quality` enforces the source coverage thresholds and also generates the reports. `make coverage-report` generates reports without enforcing the gate. Open `coverage/index.html` for the HTML report and `coverage/lcov.info` for editor integration. Use disposable local database data for integration tests. `make validate` includes TypeScript checking for application code, scripts, and tests; `make verify` also enforces the coverage gate.
 
 | Command                             | Purpose                                                                                   |
 | ----------------------------------- | ----------------------------------------------------------------------------------------- |

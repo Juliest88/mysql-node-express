@@ -27,7 +27,6 @@ jobs:
       - run: npm ci --prefix tools
 
       - run: make validate
-      - run: make types
       - run: make build
       - run: make quality
 
