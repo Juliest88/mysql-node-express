@@ -1,34 +1,24 @@
-import { randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
 import { pathToFileURL } from 'node:url';
 
-import bcrypt from 'bcryptjs';
 import type { Express } from 'express';
-import jwt from 'jsonwebtoken';
 
 import { createApp } from './app.ts';
 import { loadConfig } from './config/index.ts';
 import { createDatabase, DB_SCHEMA_NOT_READY } from './db/index.ts';
+import { createPasswordService, createTokenService } from './infrastructure/auth.adapters.ts';
+import type { JwtOptions } from './infrastructure/auth.adapters.types.ts';
 import { createRedis } from './infrastructure/redis.ts';
-import type { TokenPayload } from './middleware/auth.middleware.ts';
 import { createRefreshTokenRepository } from './repositories/refresh-token.repository.ts';
 import { createUserRepository } from './repositories/user.repository.ts';
-import { createRefreshTokenService } from './services/refresh-token.service.ts';
+import { RefreshTokenService } from './services/refresh-token.service.ts';
 import logger from './utils/logger.utils.ts';
 
-export type { TokenPayload };
+type DatabaseClient = ReturnType<typeof createDatabase>;
 
-export type DatabaseClient = ReturnType<typeof createDatabase>;
+type ManagedRedisClient = ReturnType<typeof createRedis>;
 
-export type ManagedRedisClient = ReturnType<typeof createRedis>;
-
-export interface JwtOptions {
-  secret: string;
-  algorithm: jwt.Algorithm;
-  expiresIn: jwt.SignOptions['expiresIn'];
-}
-
-export interface AppConfig {
+interface AppConfig {
   port: number;
   bcryptRounds: number;
   jwt: JwtOptions;
@@ -42,7 +32,7 @@ export interface AppConfig {
   requestLimit?: number;
 }
 
-export interface ShutdownOptions {
+interface ShutdownOptions {
   server: Server;
   database: DatabaseClient;
   redis?: ManagedRedisClient;
@@ -50,7 +40,7 @@ export interface ShutdownOptions {
   timeoutMs?: number;
 }
 
-export interface MainOptions {
+interface MainOptions {
   config?: AppConfig;
   database?: DatabaseClient;
   registerShutdown?: (options: ShutdownOptions) => () => void;
@@ -59,89 +49,59 @@ export interface MainOptions {
 }
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
-const STARTUP_ACTIONS: Readonly<Partial<Record<string, string>>> = Object.freeze({
+const STARTUP_ACTIONS: Partial<Record<string, string>> = {
   [DB_SCHEMA_NOT_READY]: 'Run make migrate before deploying',
-});
+};
 const SHUTDOWN_SIGNALS = ['SIGINT', 'SIGTERM'] as const;
 
-const errorMessage = (error: unknown) => (error as { message?: unknown } | null)?.message;
+type ShutdownSignal = (typeof SHUTDOWN_SIGNALS)[number];
 
-/**
- * Creates a bcrypt password hashing and constant-time comparison service.
- *
- */
-export async function createPasswordService(rounds: number) {
-  // Compared against when there is no stored hash, to keep login timing uniform.
-  const dummyHash = await bcrypt.hash(randomBytes(32).toString('hex'), rounds);
-
-  return {
-    hash: (password: string) => bcrypt.hash(password, rounds),
-
-    compare: (password: string, hash: string | undefined) =>
-      bcrypt.compare(password, hash ?? dummyHash),
-  };
-}
-
-/**
- * Creates a JWT signing and verification service.
- *
- */
-export function createTokenService({ secret, algorithm, expiresIn }: JwtOptions) {
-  return {
-    sign(id: number, authVersion?: number): string {
-      const subject = String(id);
-      return jwt.sign(
-        { sub: subject, user_id: subject, ...(authVersion !== undefined && { av: authVersion }) },
-        secret,
-        { algorithm, expiresIn },
-      );
-    },
-
-    verify(token: string): TokenPayload {
-      return jwt.verify(token, secret, { algorithms: [algorithm] }) as TokenPayload;
-    },
-  };
-}
+const errorMessage = (error: unknown): unknown => (error as { message?: unknown } | null)?.message;
 
 /**
  * Starts the HTTP server and resolves once it is actively listening.
- *
  */
 export function startHttpServer(app: Express, port: number): Promise<Server> {
   return new Promise((resolve, reject) => {
-    const server = app.listen(port, () => {
+    const server: Server = app.listen(port, (error?: Error) => {
+      if (error) {
+        reject(error);
+        return;
+      }
       server.off('error', reject);
       resolve(server);
-    }) as Server;
+    });
     server.once('error', reject);
   });
 }
 
 /**
  * Closes all infrastructure clients and rethrows the first rejection, if any.
- *
  */
-async function closeDependencies(database: DatabaseClient, redis?: ManagedRedisClient) {
+async function closeDependencies(
+  database: DatabaseClient,
+  redis?: ManagedRedisClient,
+): Promise<void> {
   // The async callback turns synchronous throws into rejections.
   const results = await Promise.allSettled(
     [database, redis].map(async (client) => client?.close()),
   );
-  const failed = results.find((result) => result.status === 'rejected');
-  if (failed?.status === 'rejected') throw failed.reason;
+
+  for (const result of results) {
+    if (result.status === 'rejected') throw result.reason;
+  }
 }
 
 /**
  * Verifies readiness of required and optional backing services.
- *
  */
-async function checkReadiness(database: DatabaseClient, redis?: ManagedRedisClient) {
+async function checkReadiness(database: DatabaseClient, redis?: ManagedRedisClient): Promise<void> {
   await database.ready();
   await redis?.ready();
 }
 
 /**
  * Registers SIGINT and SIGTERM handlers for graceful server and dependency shutdown.
- *
  */
 export function registerShutdownHandlers({
   server,
@@ -152,7 +112,7 @@ export function registerShutdownHandlers({
 }: ShutdownOptions): () => void {
   let shuttingDown = false;
 
-  const finishShutdown = async (serverError?: Error) => {
+  const finishShutdown = async (serverError?: Error): Promise<void> => {
     if (serverError) {
       logger.error('Error closing HTTP server', { message: serverError.message });
       processRef.exitCode = 1;
@@ -167,7 +127,7 @@ export function registerShutdownHandlers({
     }
   };
 
-  const shutdown = (signal: string) => {
+  const shutdown = (signal: ShutdownSignal): void => {
     if (shuttingDown) return;
     shuttingDown = true;
 
@@ -189,12 +149,12 @@ export function registerShutdownHandlers({
   };
 
   const listeners = SHUTDOWN_SIGNALS.map((signal) => {
-    const listener = () => shutdown(signal);
+    const listener = (): void => shutdown(signal);
     processRef.on(signal, listener);
     return { signal, listener };
   });
 
-  return () => {
+  return (): void => {
     for (const { signal, listener } of listeners) {
       processRef.off(signal, listener);
     }
@@ -203,13 +163,16 @@ export function registerShutdownHandlers({
 
 /**
  * Builds the Express app from configuration and connected infrastructure.
- *
  */
-async function buildApp(config: AppConfig, database: DatabaseClient, redis?: ManagedRedisClient) {
+async function buildApp(
+  config: AppConfig,
+  database: DatabaseClient,
+  redis?: ManagedRedisClient,
+): Promise<Express> {
   const { corsOrigins, trustProxy, enableDocs, metricsToken, requestLimit } = config;
 
   const tokens = createTokenService(config.jwt);
-  const refreshSessions = createRefreshTokenService({
+  const refreshSessions = new RefreshTokenService({
     repository: createRefreshTokenRepository(database),
     tokens,
   });
@@ -232,7 +195,6 @@ async function buildApp(config: AppConfig, database: DatabaseClient, redis?: Man
 
 /**
  * Bootstraps infrastructure dependencies, creates the Express app, and starts listening.
- *
  */
 export async function main({
   config = loadConfig(),
@@ -253,28 +215,31 @@ export async function main({
     registerShutdown({ server, database, redis });
     return server;
   } catch (error) {
-    await closeDependencies(database, redis).catch(() => {});
+    await closeDependencies(database, redis).catch((closeError) => {
+      logger.error('Startup cleanup failed', startupErrorContext(closeError, process.env.NODE_ENV));
+    });
     throw error;
   }
 }
 
 /**
  * Logs startup failures while hiding detailed error messages in production.
- *
  */
-function logStartupError(error: unknown) {
+export function startupErrorContext(error: unknown, nodeEnv: string | undefined) {
   const err = error as { name?: unknown; code?: unknown } | null;
-  logger.error('Startup failed', {
+  const code = typeof err?.code === 'string' ? err.code : undefined;
+
+  return {
     name: err?.name,
-    code: err?.code,
-    action: STARTUP_ACTIONS[err?.code as string],
-    ...(process.env.NODE_ENV !== 'production' && { message: errorMessage(error) }),
-  });
+    code,
+    action: code ? STARTUP_ACTIONS[code] : undefined,
+    ...(nodeEnv !== 'production' && { message: errorMessage(error) }),
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((error) => {
-    logStartupError(error);
+    logger.error('Startup failed', startupErrorContext(error, process.env.NODE_ENV));
     process.exitCode = 1;
   });
 }

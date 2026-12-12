@@ -4,40 +4,24 @@ import type {
   LoginInput,
   PublicUser,
   UpdateUserInput,
-  UserCredentialsRecord,
-} from '../models/user.model.ts';
+} from '../models/user.types.ts';
 import HttpException from '../utils/HttpException.utils.ts';
+import type { PasswordHasher, TokenSigner } from './auth.ports.ts';
+import type { RefreshSessions } from './refresh-token.ports.ts';
+import type { AuthMetrics, UserRepository, UserUseCases } from './user.ports.ts';
+import type {
+  LoginResult,
+  RegistrationResult,
+  UserChanges,
+  UserId,
+  UserPage,
+} from './user.types.ts';
 
-export interface UserRepository {
-  list: (options: { limit: number; after: number }) => Promise<PublicUser[]>;
-  findById: (id: number | string) => Promise<PublicUser | null>;
-  findByUsername: (username: string) => Promise<PublicUser | null>;
-  findCredentials: (email: string) => Promise<UserCredentialsRecord | null>;
-  create: (user: CreateUserInput) => Promise<number>;
-  update: (id: number | string, updates: UpdateUserInput) => Promise<boolean>;
-  delete: (id: number | string) => Promise<boolean>;
-}
-
-export interface PasswordHasher {
-  hash: (password: string) => Promise<string>;
-  compare: (password: string, hash: string | undefined) => Promise<boolean>;
-}
-
-export interface TokenSigner {
-  sign: (userId: number, authVersion?: number) => string | Promise<string>;
-}
-
-export interface AuthMetrics {
-  registered: () => void;
-  loginSucceeded: () => void;
-  loginRejected: () => void;
-}
-
-export interface UserServiceDependencies {
+interface UserServiceDependencies {
   repository: UserRepository;
   passwords: PasswordHasher;
   tokens: TokenSigner;
-  refreshSessions?: { issue: (userId: number, authVersion: number) => Promise<string> };
+  refreshSessions?: Pick<RefreshSessions, 'issue'>;
   authMetrics?: AuthMetrics;
 }
 
@@ -48,107 +32,99 @@ function assertFound<T>(result: T | null | false): T {
   return result;
 }
 
-function omitUndefined(object: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined));
+function omitUndefined<T extends object>(object: T): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(object).filter(([, value]) => value !== undefined),
+  ) as Partial<T>;
 }
 
-/**
- * Creates the user domain service orchestrating persistence, password hashing, and session tokens.
- *
- */
-export function createUserService({
-  repository,
-  passwords,
-  tokens,
-  refreshSessions,
-  authMetrics,
-}: UserServiceDependencies) {
-  /**
-   * Re-reads a user that was just written.
-   *
-   */
-  const reloadPublicUser = async (id: number | string) =>
-    toPublicUser(assertFound(await repository.findById(id)));
+/** Coordinates user use cases using injected persistence and authentication ports. */
+export class UserService implements UserUseCases {
+  readonly #deps: UserServiceDependencies;
 
-  /**
-   * confirm_password is validated upstream and must never be persisted.
-   *
-   */
-  const buildUpdates = async ({
+  constructor(dependencies: UserServiceDependencies) {
+    this.#deps = dependencies;
+  }
+
+  // confirm_password is validated upstream and must never be persisted.
+  async #buildUpdates({
     confirm_password: _ignored,
     password,
     ...fields
-  }: UpdateUserInput & { confirm_password?: unknown }): Promise<UpdateUserInput> => {
+  }: UserChanges): Promise<UpdateUserInput> {
     const updates: UpdateUserInput = omitUndefined(fields);
-
     if (password !== undefined) {
-      updates.password = await passwords.hash(password);
+      updates.password = await this.#deps.passwords.hash(password);
+    }
+    return updates;
+  }
+
+  async list(options: UserPage): Promise<PublicUser[]> {
+    const users = await this.#deps.repository.list(options);
+    return users.map((user) => toPublicUser(user));
+  }
+
+  async byId(id: UserId): Promise<PublicUser> {
+    return toPublicUser(assertFound(await this.#deps.repository.findById(id)));
+  }
+
+  async byUsername(username: string): Promise<PublicUser> {
+    return toPublicUser(assertFound(await this.#deps.repository.findByUsername(username)));
+  }
+
+  async register({
+    username,
+    first_name,
+    last_name,
+    email,
+    age,
+    password,
+  }: CreateUserInput): Promise<RegistrationResult> {
+    const { repository, passwords, authMetrics } = this.#deps;
+    // Fields are listed explicitly to prevent mass assignment.
+    const id = await repository.create({
+      username,
+      first_name,
+      last_name,
+      email,
+      age,
+      password: await passwords.hash(password),
+    });
+    authMetrics?.registered();
+    const user = await repository.findById(id);
+    return user ? toPublicUser(user) : { message: 'User created' };
+  }
+
+  async update(id: UserId, changes: UserChanges): Promise<PublicUser> {
+    const updates = await this.#buildUpdates(changes);
+
+    if (Object.keys(updates).length === 0) {
+      throw new HttpException(400, 'No update fields provided');
     }
 
-    return updates;
-  };
+    assertFound(await this.#deps.repository.update(id, updates));
+    return this.byId(id);
+  }
 
-  return {
-    async list(options: { limit: number; after: number }) {
-      const users = await repository.list(options);
-      return users.map((user) => toPublicUser(user));
-    },
+  async remove(id: UserId): Promise<void> {
+    assertFound(await this.#deps.repository.delete(id));
+  }
 
-    async byId(id: number | string) {
-      return toPublicUser(assertFound(await repository.findById(id)));
-    },
+  async login({ email, password }: LoginInput): Promise<LoginResult> {
+    const { repository, passwords, tokens, refreshSessions, authMetrics } = this.#deps;
+    const user = await repository.findCredentials(email);
+    // Compare even when there is no user, so response timing can stay uniform.
+    const isPasswordValid = await passwords.compare(password, user?.password);
 
-    async byUsername(username: string) {
-      return toPublicUser(assertFound(await repository.findByUsername(username)));
-    },
+    if (!user || !isPasswordValid) {
+      authMetrics?.loginRejected();
+      throw new HttpException(401, 'Invalid credentials');
+    }
 
-    async register({ username, first_name, last_name, email, age, password }: CreateUserInput) {
-      // Fields are listed explicitly to prevent mass assignment.
-      const id = await repository.create({
-        username,
-        first_name,
-        last_name,
-        email,
-        age,
-        password: await passwords.hash(password),
-      });
-
-      authMetrics?.registered();
-      const user = await repository.findById(id);
-      return user ? toPublicUser(user) : { message: 'User created' };
-    },
-
-    async update(id: number | string, changes: UpdateUserInput & { confirm_password?: unknown }) {
-      const updates = await buildUpdates(changes);
-
-      if (Object.keys(updates).length === 0) {
-        throw new HttpException(400, 'No update fields provided');
-      }
-
-      assertFound(await repository.update(id, updates));
-      return reloadPublicUser(id);
-    },
-
-    async remove(id: number | string) {
-      assertFound(await repository.delete(id));
-    },
-
-    async login({ email, password }: LoginInput) {
-      const user = await repository.findCredentials(email);
-      // Compare even when there is no user, so response timing can stay uniform.
-      const isPasswordValid = await passwords.compare(password, user?.password);
-
-      if (!user || !isPasswordValid) {
-        authMetrics?.loginRejected();
-        throw new HttpException(401, 'Invalid credentials');
-      }
-
-      const token = await tokens.sign(user.id, user.auth_version);
-
-      const refreshToken = await refreshSessions?.issue(user.id, user.auth_version);
-      authMetrics?.loginSucceeded();
-      const session = toUserSession(user, token);
-      return refreshToken === undefined ? session : { ...session, refresh_token: refreshToken };
-    },
-  };
+    const token = await tokens.sign(user.id, user.auth_version);
+    const refreshToken = await refreshSessions?.issue(user.id, user.auth_version);
+    authMetrics?.loginSucceeded();
+    const session = toUserSession(user, token);
+    return refreshToken === undefined ? session : { ...session, refresh_token: refreshToken };
+  }
 }

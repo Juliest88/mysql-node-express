@@ -1,8 +1,9 @@
 import type { RequestHandler } from 'express';
 import { Router } from 'express';
 
-import type { UserRole } from '../constants/user-role.ts';
 import { USER_ROLE } from '../constants/user-role.ts';
+import type { UserController } from '../controllers/user.controller.types.ts';
+import type { RequireAuthMiddleware } from '../middleware/auth.middleware.types.ts';
 import {
   createUserSchema,
   updateUserSchema,
@@ -13,31 +14,15 @@ import {
   validateUsername,
 } from '../middleware/validators/userValidator.middleware.ts';
 
-export type { RequestHandler };
-
-export type { UserRole };
-
-export interface UserController {
-  login: RequestHandler;
-  register: RequestHandler;
-  current: RequestHandler;
-  list: RequestHandler;
-  byId: RequestHandler;
-  byUsername: RequestHandler;
-  update: RequestHandler;
-  remove: RequestHandler;
-}
-
-export interface UserRouterDependencies {
+interface UserRouterDependencies {
   controller: UserController;
-  auth: (...roles: Array<UserRole | UserRole[]>) => RequestHandler;
+  auth: RequireAuthMiddleware;
   loginLimiter: RequestHandler;
   registerLimiter?: RequestHandler;
 }
 
 /**
  * Creates the Express router for user authentication, lookup, and admin management routes.
- *
  */
 export function createUserRouter({
   controller,

@@ -10,6 +10,11 @@ import { migrate } from '../src/db/migrate.ts';
 import { main } from '../src/server.ts';
 import { runMigrations } from './migrate.ts';
 
+type MigrationConnection = Parameters<typeof migrate>[0];
+type MainOptions = NonNullable<Parameters<typeof main>[0]>;
+type MainConfig = NonNullable<MainOptions['config']>;
+type RunMigrationsParams = Parameters<typeof runMigrations>[0];
+
 const config = loadConfig();
 assert.ok(
   process.env.CI === 'true' &&
@@ -29,12 +34,13 @@ try {
   const migrationDirectory = pathToFileURL(directory + sep);
   await runMigrations({
     config,
-    migrateFn: (connection, database) => migrate(connection, database, { migrationDirectory }),
-  });
+    migrateFn: (connection: MigrationConnection, database: string) =>
+      migrate(connection, database, { migrationDirectory }),
+  } as RunMigrationsParams);
   await assert.rejects(
     async () => {
       const server = await main({
-        config: { ...config, port: 0 },
+        config: { ...config, port: 0 } as unknown as MainConfig,
         registerShutdown: () => () => {},
       });
       server.close();

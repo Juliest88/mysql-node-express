@@ -14,6 +14,39 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
 
+type ExpectedPathType = 'file' | 'directory';
+type SecretGenerator = (bytes: number) => string;
+type GitValidator = (projectRoot: string) => void;
+type ParsedEnvRecord = Readonly<Record<string, string | undefined>>;
+
+interface ResolvedTokenResult {
+  token: string;
+  generated: boolean;
+}
+
+interface PreparedEnvironmentResult {
+  port: number;
+  token: string;
+  tokenUpdated: boolean;
+}
+
+interface PrepareLocalMonitoringOptions {
+  projectRoot?: string;
+  secretGenerator?: SecretGenerator;
+  gitValidator?: GitValidator;
+}
+
+interface LocalMonitoringReport {
+  success: boolean;
+  port: number;
+  localDir: string;
+  tokenUpdated: boolean;
+  metricsTokenUpdated: boolean;
+  grafanaPasswordCreated: boolean;
+  prometheusConfigUpdated: boolean;
+  restartRequired: boolean;
+}
+
 const PROJECT_ROOT = fileURLToPath(new URL('../', import.meta.url));
 
 const TOKEN_PATTERN = /^[A-Za-z0-9._~-]{32,}$/;
@@ -43,8 +76,7 @@ const FILES = Object.freeze({
 /**
  * File system safety.
  */
-
-function assertSafePath(path, expectedType) {
+function assertSafePath(path: string, expectedType: ExpectedPathType): void {
   let stats;
 
   try {
@@ -65,7 +97,7 @@ function assertSafePath(path, expectedType) {
   }
 }
 
-function ensurePrivateDirectory(path) {
+function ensurePrivateDirectory(path: string): void {
   assertSafePath(path, 'directory');
 
   mkdirSync(path, {
@@ -76,7 +108,7 @@ function ensurePrivateDirectory(path) {
   chmodSync(path, PERMISSIONS.privateDirectory);
 }
 
-function readOptionalFile(path) {
+function readOptionalFile(path: string): string | undefined {
   assertSafePath(path, 'file');
 
   if (!existsSync(path)) return undefined;
@@ -90,7 +122,7 @@ function readOptionalFile(path) {
  * Avoid leaving partially written configuration files
  * if the process fails during a write.
  */
-function atomicWrite(path, content, mode) {
+function atomicWrite(path: string, content: string, mode: number): void {
   assertSafePath(path, 'file');
 
   const temporaryPath = join(dirname(path), `.monitoring-${randomBytes(12).toString('hex')}.tmp`);
@@ -115,7 +147,7 @@ function atomicWrite(path, content, mode) {
   }
 }
 
-function writeIfChanged(path, content, mode) {
+function writeIfChanged(path: string, content: string, mode: number): boolean {
   const previous = readOptionalFile(path);
 
   if (previous === content) {
@@ -131,8 +163,7 @@ function writeIfChanged(path, content, mode) {
 /**
  * Git safety checks.
  */
-
-function runGit(projectRoot, args) {
+function runGit(projectRoot: string, args: readonly string[]) {
   const result = spawnSync('git', args, {
     cwd: projectRoot,
     encoding: 'utf8',
@@ -151,7 +182,7 @@ function runGit(projectRoot, args) {
   return result;
 }
 
-function assertNotTracked(projectRoot, path) {
+function assertNotTracked(projectRoot: string, path: string): void {
   const result = runGit(projectRoot, ['ls-files', '--', path]);
 
   if (result.status !== 0) {
@@ -163,7 +194,7 @@ function assertNotTracked(projectRoot, path) {
   }
 }
 
-function assertIgnored(projectRoot, path) {
+function assertIgnored(projectRoot: string, path: string): void {
   const result = runGit(projectRoot, ['check-ignore', '--quiet', '--', path]);
 
   if (result.status !== 0) {
@@ -171,7 +202,7 @@ function assertIgnored(projectRoot, path) {
   }
 }
 
-function validateGitSafety(projectRoot) {
+function validateGitSafety(projectRoot: string): void {
   const paths = [
     FILES.env,
     `${FILES.local}/${FILES.token}`,
@@ -190,8 +221,7 @@ function validateGitSafety(projectRoot) {
 /**
  * Environment configuration.
  */
-
-function resolvePort(env) {
+function resolvePort(env: ParsedEnvRecord): number {
   const port = Number(env.PORT || DEFAULTS.port);
 
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -201,7 +231,7 @@ function resolvePort(env) {
   return port;
 }
 
-function validateToken(token) {
+function validateToken(token: string): string {
   if (!TOKEN_PATTERN.test(token)) {
     throw new Error('METRICS_TOKEN must be URL-safe and contain at least 32 characters');
   }
@@ -209,7 +239,10 @@ function validateToken(token) {
   return token;
 }
 
-function resolveToken(env, generateSecret) {
+function resolveToken(
+  env: ParsedEnvRecord,
+  generateSecretFn: SecretGenerator,
+): ResolvedTokenResult {
   const existingToken = env.METRICS_TOKEN;
 
   if (existingToken) {
@@ -220,18 +253,21 @@ function resolveToken(env, generateSecret) {
   }
 
   return {
-    token: validateToken(generateSecret(DEFAULTS.tokenBytes)),
+    token: validateToken(generateSecretFn(DEFAULTS.tokenBytes)),
     generated: true,
   };
 }
 
-function appendMetricsToken(source, token) {
+function appendMetricsToken(source: string, token: string): string {
   const separator = source.length === 0 || source.endsWith('\n') ? '' : '\n';
 
   return `${source}${separator}METRICS_TOKEN=${token}\n`;
 }
 
-function prepareEnvironment(envPath, generateSecret) {
+function prepareEnvironment(
+  envPath: string,
+  generateSecretFn: SecretGenerator,
+): PreparedEnvironmentResult {
   const source = readOptionalFile(envPath);
 
   if (source === undefined) {
@@ -241,7 +277,7 @@ function prepareEnvironment(envPath, generateSecret) {
   const env = parseEnv(source);
   const port = resolvePort(env);
 
-  const { token, generated } = resolveToken(env, generateSecret);
+  const { token, generated } = resolveToken(env, generateSecretFn);
 
   if (generated) {
     const updated = appendMetricsToken(source, token);
@@ -265,17 +301,16 @@ function prepareEnvironment(envPath, generateSecret) {
 /**
  * Secret management.
  */
-
-function generateSecret(bytes) {
+function generateSecret(bytes: number): string {
   return randomBytes(bytes).toString('hex');
 }
 
-function prepareMetricsToken(path, token) {
+function prepareMetricsToken(path: string, token: string): boolean {
   // Write the token without a trailing newline.
   return writeIfChanged(path, token, PERMISSIONS.containerFile);
 }
 
-function prepareGrafanaPassword(path, secretGenerator) {
+function prepareGrafanaPassword(path: string, secretGenerator: SecretGenerator): boolean {
   const existing = readOptionalFile(path);
 
   if (existing !== undefined) {
@@ -308,8 +343,7 @@ function prepareGrafanaPassword(path, secretGenerator) {
 /**
  * Prometheus configuration builder.
  */
-
-export function buildPrometheusConfig(port) {
+export function buildPrometheusConfig(port: number): string {
   return [
     'global:',
     `  scrape_interval: ${DEFAULTS.scrapeInterval}`,
@@ -329,12 +363,11 @@ export function buildPrometheusConfig(port) {
 /**
  * Monitoring setup orchestrator.
  */
-
 export function prepareLocalMonitoring({
   projectRoot = PROJECT_ROOT,
   secretGenerator = generateSecret,
   gitValidator = validateGitSafety,
-} = {}) {
+}: PrepareLocalMonitoringOptions = {}): LocalMonitoringReport {
   const root = resolve(projectRoot);
 
   const envPath = join(root, FILES.env);
@@ -382,8 +415,7 @@ export function prepareLocalMonitoring({
 /**
  * CLI presentation.
  */
-
-function printReport(report) {
+function printReport(report: LocalMonitoringReport): void {
   console.log('Local monitoring prepared.');
 
   console.table({
@@ -406,7 +438,7 @@ function printReport(report) {
   console.log('Password file: .local/grafana-password');
 }
 
-function runCli() {
+function runCli(): void {
   try {
     const report = prepareLocalMonitoring();
 

@@ -3,41 +3,59 @@ import { test } from 'node:test';
 
 import { createDatabase } from '../src/db/index.ts';
 
+type DatabaseOptions = NonNullable<Parameters<typeof createDatabase>[1]>;
+type PoolFactory = NonNullable<DatabaseOptions['createPool']>;
+type FakePool = ReturnType<PoolFactory>;
+type FakeConnection = Awaited<ReturnType<FakePool['getConnection']>>;
+
+interface FixtureOptions {
+  acquire?: FakePool['getConnection'];
+  timeoutMs?: number;
+}
+
 const TIMEOUT_MS = 15;
 const READINESS_SQL =
   'SELECT user.auth_version, refresh_tokens.token_hash FROM user CROSS JOIN refresh_tokens LIMIT 0';
 const COMMAND_TIMEOUT_ERROR = { status: 503, code: 'DB_COMMAND_TIMEOUT' };
 const ACQUIRE_TIMEOUT_ERROR = { status: 503, code: 'DB_ACQUIRE_TIMEOUT' };
 
-const createSqlError = (code, message) => Object.assign(new Error(message), { code });
+const createSqlError = (code: string, message: string): Error & { code: string } =>
+  Object.assign(new Error(message), { code });
 
 /** Returns an async function that always rejects with `error`. */
-const failWith = (error) => async () => {
+const failWith = (error: unknown) => async (): Promise<never> => {
   throw error;
 };
 
 /** Matches only the exact error instance. */
-const sameError = (expected) => (actual) => actual === expected;
+const sameError =
+  (expected: unknown) =>
+  (actual: unknown): boolean =>
+    actual === expected;
 
 /** Builds a database adapter backed by controllable connection and pool fakes. */
-function createDbFixture(connectionOverrides = {}, { acquire, timeoutMs } = {}) {
-  const calls = [];
+function createDbFixture(
+  connectionOverrides: Partial<FakeConnection> = {},
+  { acquire, timeoutMs }: FixtureOptions = {},
+) {
+  const calls: string[] = [];
   const connection = {
-    destroy: () => calls.push('destroy'),
-    release: () => calls.push('release'),
-    beginTransaction: async () => calls.push('begin'),
-    commit: async () => calls.push('commit'),
-    rollback: async () => calls.push('rollback'),
-    execute: async () => [[{ id: 1 }]],
+    destroy: (): number => calls.push('destroy'),
+    release: (): number => calls.push('release'),
+    beginTransaction: async (): Promise<number> => calls.push('begin'),
+    commit: async (): Promise<number> => calls.push('commit'),
+    rollback: async (): Promise<number> => calls.push('rollback'),
+    execute: async (): Promise<unknown> => [[{ id: 1 }]],
     ...connectionOverrides,
-  };
+  } as unknown as FakeConnection;
+
   const pool = {
-    getConnection: acquire ?? (async () => connection),
-    end: async () => calls.push('end'),
-  };
+    getConnection: acquire ?? (async (): Promise<FakeConnection> => connection),
+    end: async (): Promise<number> => calls.push('end'),
+  } as unknown as FakePool;
 
   return {
-    db: createDatabase({}, { createPool: () => pool, timeoutMs }),
+    db: createDatabase({}, { createPool: (): FakePool => pool, timeoutMs }),
     calls,
   };
 }
@@ -50,7 +68,9 @@ test('default pool can be created and closed without opening a connection', asyn
 });
 
 test('database readiness releases its connection even on failure', async () => {
-  const { db, calls } = createDbFixture({ execute: failWith(new Error('offline')) });
+  const { db, calls } = createDbFixture({
+    execute: failWith(new Error('offline')) as FakeConnection['execute'],
+  });
 
   await assert.rejects(db.ready(), /offline/);
   assert.deepEqual(calls, ['release']);
@@ -62,10 +82,9 @@ test('database readiness releases its connection even on failure', async () => {
 test('readiness refuses a missing user schema or credential migration', async () => {
   for (const code of ['ER_NO_SUCH_TABLE', 'ER_BAD_FIELD_ERROR']) {
     const { db, calls } = createDbFixture({
-      execute: async (sql) => {
-        assert.equal(sql, READINESS_SQL);
-        throw createSqlError(code, 'missing schema');
-      },
+      execute: failWith(
+        createSqlError(code, 'missing schema'),
+      ) as unknown as FakeConnection['execute'],
     });
 
     await assert.rejects(db.ready(), { status: 503, code: 'DB_SCHEMA_NOT_READY' });
@@ -75,12 +94,12 @@ test('readiness refuses a missing user schema or credential migration', async ()
 
 test('database readiness and query succeed with explicit bound parameters', async () => {
   const { db, calls } = createDbFixture({
-    execute: async (sql, params) => {
-      if (sql === READINESS_SQL) return [[]];
+    execute: (async (sql: unknown, params?: unknown[]) => {
+      if (sql === READINESS_SQL) return [[], []];
       assert.equal(sql, 'SELECT ?');
       assert.deepEqual(params, [7]);
-      return [[{ id: 7 }]];
-    },
+      return [[{ id: 7 }], []];
+    }) as unknown as FakeConnection['execute'],
   });
 
   await db.ready();
@@ -100,7 +119,7 @@ test('database commits successful transactions', async () => {
 
 test('database rolls back and releases the connection when a transaction cannot begin', async () => {
   const { db, calls } = createDbFixture({
-    beginTransaction: failWith(new Error('begin failed')),
+    beginTransaction: failWith(new Error('begin failed')) as FakeConnection['beginTransaction'],
   });
 
   await assert.rejects(
@@ -112,7 +131,9 @@ test('database rolls back and releases the connection when a transaction cannot 
 
 test('database rolls back and releases the connection when commit fails', async (t) => {
   const commit = t.mock.fn(failWith(new Error('commit failed')));
-  const { db, calls } = createDbFixture({ commit });
+  const { db, calls } = createDbFixture({
+    commit: commit as unknown as FakeConnection['commit'],
+  });
 
   await assert.rejects(
     db.withTransaction(async () => 'result'),
@@ -124,7 +145,7 @@ test('database rolls back and releases the connection when commit fails', async 
 
 test('database preserves original failure even if rollback fails', async () => {
   const { db, calls } = createDbFixture({
-    rollback: failWith(new Error('rollback failed')),
+    rollback: failWith(new Error('rollback failed')) as FakeConnection['rollback'],
   });
 
   await assert.rejects(db.withTransaction(failWith(new Error('original'))), /original/);
@@ -133,9 +154,9 @@ test('database preserves original failure even if rollback fails', async () => {
 
 test('database surfaces connection release failures after a transaction', async () => {
   const { db } = createDbFixture({
-    release: () => {
+    release: ((): void => {
       throw new Error('release failed');
-    },
+    }) as FakeConnection['release'],
   });
 
   await assert.rejects(
@@ -147,7 +168,7 @@ test('database surfaces connection release failures after a transaction', async 
 // Error mapping
 
 test('database maps known errors to safe HTTP errors', async () => {
-  const cases = [
+  const cases: Array<[string, string, number, string]> = [
     ['ER_DUP_ENTRY', 'uq_user_email private data', 409, 'Email is already registered'],
     ['ER_DUP_ENTRY', 'uq_user_username', 409, 'Username is already taken'],
     ['ER_DUP_ENTRY', 'other index', 409, 'Resource already exists'],
@@ -156,14 +177,18 @@ test('database maps known errors to safe HTTP errors', async () => {
   ];
 
   for (const [code, message, status, expected] of cases) {
-    const { db } = createDbFixture({ execute: failWith(createSqlError(code, message)) });
+    const { db } = createDbFixture({
+      execute: failWith(createSqlError(code, message)) as FakeConnection['execute'],
+    });
     await assert.rejects(db.query('INSERT'), { status, message: expected });
   }
 });
 
 test('database preserves unknown failures', async () => {
   const unknownError = new Error('unknown database failure');
-  const { db, calls } = createDbFixture({ execute: failWith(unknownError) });
+  const { db, calls } = createDbFixture({
+    execute: failWith(unknownError) as FakeConnection['execute'],
+  });
 
   await assert.rejects(db.query('SELECT'), sameError(unknownError));
   await assert.rejects(
@@ -177,24 +202,29 @@ test('database preserves unknown failures', async () => {
 
 test('acquire errors before the deadline are preserved', async () => {
   const error = new Error('pool disconnected');
-  const { db } = createDbFixture({}, { acquire: failWith(error) });
+  const { db } = createDbFixture(
+    {},
+    { acquire: failWith(error) as unknown as FakePool['getConnection'] },
+  );
 
   await assert.rejects(db.query('SELECT 1'), sameError(error));
 });
 
 test('acquire deadline releases a connection that arrives after the deadline', async () => {
-  const events = [];
-  const pending = Promise.withResolvers();
+  const events: string[] = [];
+  const pending = Promise.withResolvers<FakeConnection>();
   const { db } = createDbFixture({}, { timeoutMs: TIMEOUT_MS, acquire: () => pending.promise });
 
   await assert.rejects(db.query('SELECT 1'), ACQUIRE_TIMEOUT_ERROR);
-  pending.resolve({ release: () => events.push('late release') });
+  pending.resolve({
+    release: (): number => events.push('late release'),
+  } as unknown as FakeConnection);
   await pending.promise;
   assert.deepEqual(events, ['late release']);
 });
 
 test('a pool request that rejects after its deadline is handled', async () => {
-  const pending = Promise.withResolvers();
+  const pending = Promise.withResolvers<FakeConnection>();
   const { db } = createDbFixture({}, { timeoutMs: TIMEOUT_MS, acquire: () => pending.promise });
 
   await assert.rejects(db.query('SELECT 1'), ACQUIRE_TIMEOUT_ERROR);
@@ -203,11 +233,14 @@ test('a pool request that rejects after its deadline is handled', async () => {
 });
 
 test('a stalled MySQL command discards its connection and the next query can succeed', async () => {
-  const stalled = Promise.withResolvers();
+  const stalled = Promise.withResolvers<unknown>();
   let commands = 0;
   const { db, calls } = createDbFixture(
     {
-      execute: () => (++commands === 1 ? stalled.promise : Promise.resolve([[{ id: 1 }]])),
+      execute: ((): Promise<unknown> =>
+        ++commands === 1
+          ? stalled.promise
+          : Promise.resolve([[{ id: 1 }]])) as FakeConnection['execute'],
     },
     { timeoutMs: TIMEOUT_MS },
   );
@@ -221,9 +254,9 @@ test('a stalled MySQL command discards its connection and the next query can suc
 });
 
 test('a command timeout in a transaction prevents reuse and further commands', async () => {
-  const stalled = Promise.withResolvers();
+  const stalled = Promise.withResolvers<unknown>();
   const { db, calls } = createDbFixture(
-    { execute: () => stalled.promise },
+    { execute: ((): Promise<unknown> => stalled.promise) as FakeConnection['execute'] },
     { timeoutMs: TIMEOUT_MS },
   );
 

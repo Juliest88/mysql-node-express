@@ -4,12 +4,12 @@ import mysql from 'mysql2/promise';
 import { DEFAULT_DB_OPERATION_TIMEOUT_MS } from '../config/index.ts';
 import HttpException from '../utils/HttpException.utils.ts';
 
-export type { PoolOptions };
-export type { Pool };
-export type { PoolConnection };
-export type { QueryResult };
-export type { ExecuteValues };
-export type QueryFn = (sql: string, params?: unknown[]) => Promise<QueryResult>;
+type QueryFn = (sql: string, params?: unknown[]) => Promise<QueryResult>;
+
+type CreateDatabaseOptions = {
+  createPool?: (options: PoolOptions) => Pool;
+  timeoutMs?: number;
+};
 
 export const DB_SCHEMA_NOT_READY = 'DB_SCHEMA_NOT_READY';
 const DB_ACQUIRE_TIMEOUT = 'DB_ACQUIRE_TIMEOUT';
@@ -39,13 +39,14 @@ const MYSQL_ERROR_MAPPERS: Readonly<Record<string, (error: Error) => HttpExcepti
     ER_NO_REFERENCED_ROW_2: () => new HttpException(422, 'Referenced resource does not exist'),
   });
 
+const getErrorCode = (error: unknown): unknown => (error as { code?: unknown } | null)?.code;
+
 /**
  * Translates known MySQL driver error codes into domain HttpExceptions.
- *
  */
 function mapDatabaseError(error: unknown): unknown {
-  const code = (error as { code?: string } | null)?.code;
-  const mapper = code ? MYSQL_ERROR_MAPPERS[code] : undefined;
+  const code = getErrorCode(error);
+  const mapper = typeof code === 'string' ? MYSQL_ERROR_MAPPERS[code] : undefined;
   return mapper ? mapper(error as Error) : error;
 }
 
@@ -54,7 +55,7 @@ function unavailable(code: string, message: string = 'Service unavailable', caus
 }
 
 function mapSchemaError(error: unknown) {
-  const code = (error as { code?: unknown } | null)?.code;
+  const code = getErrorCode(error);
   if (!SCHEMA_ERROR_CODES.has(code)) return error;
 
   return unavailable(DB_SCHEMA_NOT_READY, 'Database schema is not ready; run make migrate', error);
@@ -62,7 +63,6 @@ function mapSchemaError(error: unknown) {
 
 /**
  * Bounds the caller's wait. The owner of the resource is responsible for cleanup.
- *
  */
 async function withDeadline<T>(operation: Promise<T>, timeoutMs: number, code: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -81,14 +81,13 @@ async function withDeadline<T>(operation: Promise<T>, timeoutMs: number, code: s
 /**
  * A pool request cannot be cancelled. If its connection arrives late,
  * return it unused; errors on late cleanup must not become unhandled rejections.
- *
  */
 async function acquireConnection(pool: Pool, timeoutMs: number) {
   const pending = pool.getConnection();
   try {
     return await withDeadline(pending, timeoutMs, DB_ACQUIRE_TIMEOUT);
   } catch (error) {
-    if ((error as { code?: unknown } | null)?.code === DB_ACQUIRE_TIMEOUT) {
+    if (getErrorCode(error) === DB_ACQUIRE_TIMEOUT) {
       void pending.then((connection) => connection.release()).catch(() => {});
     }
     throw error;
@@ -97,7 +96,6 @@ async function acquireConnection(pool: Pool, timeoutMs: number) {
 
 /**
  * A timed-out command may still be in flight. Never return its connection to the pool.
- *
  */
 function createLease(connection: PoolConnection, timeoutMs: number) {
   let discarded = false;
@@ -113,7 +111,7 @@ function createLease(connection: PoolConnection, timeoutMs: number) {
     try {
       return await withDeadline(operation(), timeoutMs, DB_COMMAND_TIMEOUT);
     } catch (error) {
-      if ((error as { code?: unknown } | null)?.code === DB_COMMAND_TIMEOUT) discard();
+      if (getErrorCode(error) === DB_COMMAND_TIMEOUT) discard();
       throw error;
     }
   }
@@ -155,7 +153,7 @@ export function createDatabase(
   {
     createPool = mysql.createPool,
     timeoutMs = DEFAULT_DB_OPERATION_TIMEOUT_MS,
-  }: { createPool?: (options: PoolOptions) => Pool; timeoutMs?: number } = {},
+  }: CreateDatabaseOptions = {},
 ) {
   const pool = createPool(config);
 

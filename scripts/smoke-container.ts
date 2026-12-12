@@ -9,10 +9,34 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const IMAGE = process.env.SMOKE_IMAGE ?? 'mysql-node-express:local';
 const PORT = 3331;
-const REQUIRED_DB_ENV = ['DB_USER', 'DB_PASSWORD', 'DB_DATABASE'];
+const REQUIRED_DB_ENV = ['DB_USER', 'DB_PASSWORD', 'DB_DATABASE'] as const;
 const DB_KEY = '/tmp/mysql-public-key.pem';
 
-function docker(args: string[], options: Pick<ExecFileSyncOptions, 'stdio' | 'env'> = {}) {
+interface JsonRequestOptions {
+  body?: Record<string, unknown>;
+  token?: string;
+}
+
+interface HealthResponse {
+  status?: unknown;
+}
+
+interface RegisteredUserResponse {
+  id?: unknown;
+  email?: unknown;
+}
+
+interface SessionResponse {
+  token?: unknown;
+  refresh_token?: unknown;
+}
+
+interface WhoAmIResponse {
+  id?: unknown;
+  email?: unknown;
+}
+
+function docker(args: string[], options: Pick<ExecFileSyncOptions, 'stdio' | 'env'> = {}): string {
   return execFileSync('docker', args, {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -21,17 +45,19 @@ function docker(args: string[], options: Pick<ExecFileSyncOptions, 'stdio' | 'en
   }).trim();
 }
 
-function serviceNetworks(service) {
+function serviceNetworks(service: string): string[] {
   const id = docker(['compose', 'ps', '-q', service]);
   assert.ok(id, `Start the disposable Compose ${service} service first`);
   return Object.keys(dockerInspectNetworks(id));
 }
 
-function dockerInspectNetworks(id) {
-  return JSON.parse(docker(['inspect', '--format', '{{json .NetworkSettings.Networks}}', id]));
+function dockerInspectNetworks(id: string): Record<string, unknown> {
+  return JSON.parse(
+    docker(['inspect', '--format', '{{json .NetworkSettings.Networks}}', id]),
+  ) as Record<string, unknown>;
 }
 
-function runtimeArgs(name, keyPath, network) {
+function runtimeArgs(name: string, keyPath: string, network: string): string[] {
   return [
     'run',
     '--detach',
@@ -65,12 +91,13 @@ function runtimeArgs(name, keyPath, network) {
   ];
 }
 
-async function waitForHealth(baseUrl) {
+async function waitForHealth(baseUrl: string): Promise<void> {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     try {
       const response = await fetch(`${baseUrl}/health`, { signal: AbortSignal.timeout(1_000) });
-      if (response.status === 200 && (await response.json()).status === 'ok') {
+      const payload = (await response.json()) as HealthResponse;
+      if (response.status === 200 && payload.status === 'ok') {
         return;
       }
       await response.body?.cancel();
@@ -82,12 +109,12 @@ async function waitForHealth(baseUrl) {
   throw new Error('The built image did not become ready on /health within 30 seconds');
 }
 
-async function jsonRequest(
+async function jsonRequest<T>(
   baseUrl: string,
   path: string,
   expectedStatus: number,
-  { body, token }: { body?: Record<string, unknown>; token?: string } = {},
-) {
+  { body, token }: JsonRequestOptions = {},
+): Promise<T> {
   const response = await fetch(`${baseUrl}${path}`, {
     method: body === undefined ? 'GET' : 'POST',
     headers: {
@@ -98,14 +125,14 @@ async function jsonRequest(
     signal: AbortSignal.timeout(5_000),
   });
   assert.equal(response.status, expectedStatus, `${path}: unexpected HTTP status`);
-  return response.json();
+  return (await response.json()) as T;
 }
 
-async function smokeAuth(baseUrl, suffix) {
+async function smokeAuth(baseUrl: string, suffix: string): Promise<void> {
   const username = `smoke-${suffix}`;
   const email = `${username}@example.com`;
   const password = `Smoke1!${randomBytes(12).toString('hex')}`;
-  const registered = await jsonRequest(baseUrl, '/api/v1/users', 201, {
+  const registered = await jsonRequest<RegisteredUserResponse>(baseUrl, '/api/v1/users', 201, {
     body: {
       username,
       email,
@@ -116,7 +143,7 @@ async function smokeAuth(baseUrl, suffix) {
     },
   });
   assert.equal(registered.email, email);
-  const session = await jsonRequest(baseUrl, '/api/v1/users/login', 200, {
+  const session = await jsonRequest<SessionResponse>(baseUrl, '/api/v1/users/login', 200, {
     body: { email, password },
   });
   assert.ok(
@@ -124,19 +151,19 @@ async function smokeAuth(baseUrl, suffix) {
     'Login must return a token',
   );
   assert.ok(typeof session.refresh_token === 'string', 'Login must return a refresh token');
-  const refreshed = await jsonRequest(baseUrl, '/api/v1/users/refresh', 200, {
+  const refreshed = await jsonRequest<SessionResponse>(baseUrl, '/api/v1/users/refresh', 200, {
     body: { refresh_token: session.refresh_token },
   });
   assert.ok(typeof refreshed.token === 'string', 'Refresh must return an access token');
   assert.notEqual(refreshed.refresh_token, session.refresh_token);
-  const current = await jsonRequest(baseUrl, '/api/v1/users/whoami', 200, {
+  const current = await jsonRequest<WhoAmIResponse>(baseUrl, '/api/v1/users/whoami', 200, {
     token: refreshed.token,
   });
   assert.equal(current.id, registered.id);
   assert.equal(current.email, email);
 }
 
-async function main() {
+async function main(): Promise<void> {
   for (const key of REQUIRED_DB_ENV) {
     assert.ok(process.env[key], `Set ${key} for the disposable Compose stack`);
   }
@@ -185,7 +212,7 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error.message);
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
 });

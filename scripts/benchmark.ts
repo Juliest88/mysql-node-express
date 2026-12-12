@@ -22,11 +22,96 @@ const LIMITS = Object.freeze({
   warmup: 1_000,
 });
 
-function round(value, precision = 2) {
+type BenchmarkEnv = Readonly<Record<string, string | undefined>>;
+
+interface BenchmarkConfig {
+  readonly base: string;
+  readonly count: number;
+  readonly concurrency: number;
+  readonly timeoutMs: number;
+  readonly warmup: number;
+  readonly method: string;
+  readonly body: string | undefined;
+  readonly headers: Readonly<Record<string, string>>;
+}
+
+interface RequestAttemptResult {
+  ok: boolean;
+  status?: number;
+  latencyMs: number;
+  error?: string;
+}
+
+interface MetricsCollector {
+  samples: number[];
+  statuses: Map<number, number>;
+  errorReasons: Map<string, number>;
+  successful: number;
+  httpErrors: number;
+  networkErrors: number;
+}
+
+interface LatencySummary {
+  min: number | null;
+  avg: number | null;
+  p50: number | null;
+  p90: number | null;
+  p95: number | null;
+  p99: number | null;
+  max: number | null;
+  stdDev: number | null;
+}
+
+interface MeasurementResult {
+  metrics: MetricsCollector;
+  seconds: number;
+  clientEventLoopP99Ms: number | null;
+}
+
+interface BenchmarkReport {
+  target: string;
+  count: number;
+  concurrency: number;
+  warmup: number;
+  timeoutMs: number;
+  seconds: number;
+  requestsPerSecond: number;
+  successfulPerSecond: number;
+  successful: number;
+  errors: number;
+  successRate: number;
+  errorRate: number;
+  httpErrors: number;
+  networkErrors: number;
+  statuses: Record<string, number>;
+  errorReasons: Record<string, number>;
+  latencyMs: LatencySummary;
+  clientEventLoopP99Ms: number | null;
+}
+
+interface RunBenchmarkOptions {
+  fetchImpl?: typeof globalThis.fetch;
+}
+
+interface ErrorLike {
+  code?: unknown;
+  name?: unknown;
+  cause?: {
+    code?: unknown;
+  };
+}
+
+function round(value: number, precision = 2): number {
   return Number(value.toFixed(precision));
 }
 
-function parseInteger(value, fallback, min, max, name) {
+function parseInteger(
+  value: string | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+  name: string,
+): number {
   const result = Number(value ?? fallback);
 
   if (!Number.isInteger(result) || result < min || result > max) {
@@ -36,7 +121,7 @@ function parseInteger(value, fallback, min, max, name) {
   return result;
 }
 
-function parseTarget(value) {
+function parseTarget(value: string | undefined): URL {
   const url = new URL(value ?? DEFAULTS.url);
 
   if (!ALLOWED_PROTOCOLS.has(url.protocol)) {
@@ -54,7 +139,7 @@ function parseTarget(value) {
   return url;
 }
 
-function parseMethod(env) {
+function parseMethod(env: BenchmarkEnv): string {
   const method = (env.BENCH_METHOD ?? DEFAULTS.method).trim().toUpperCase();
 
   if (SAFE_METHODS.has(method)) return method;
@@ -70,7 +155,7 @@ function parseMethod(env) {
   return method;
 }
 
-function parseBody(value, method) {
+function parseBody(value: string | undefined, method: string): string | undefined {
   if (value === undefined) return undefined;
 
   if (method === 'GET' || method === 'HEAD') {
@@ -85,7 +170,10 @@ function parseBody(value, method) {
   }
 }
 
-function createHeaders(token, body) {
+function createHeaders(
+  token: string | undefined,
+  body: string | undefined,
+): Readonly<Record<string, string>> {
   return Object.freeze({
     accept: 'application/json',
     ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
@@ -96,7 +184,7 @@ function createHeaders(token, body) {
 /**
  * Parse and validate benchmark configuration.
  */
-export function parseConfig(env = process.env) {
+export function parseConfig(env: BenchmarkEnv = process.env): BenchmarkConfig {
   const count = parseInteger(
     env.BENCH_REQUESTS,
     DEFAULTS.requests,
@@ -145,10 +233,14 @@ export function parseConfig(env = process.env) {
  *
  * Executes exactly count tasks with bounded concurrency.
  */
-async function runWorkerPool(count, concurrency, task) {
+async function runWorkerPool(
+  count: number,
+  concurrency: number,
+  task: (index: number) => Promise<void>,
+): Promise<void> {
   let cursor = 0;
 
-  async function worker() {
+  async function worker(): Promise<void> {
     while (cursor < count) {
       const index = cursor++;
       await task(index);
@@ -161,13 +253,17 @@ async function runWorkerPool(count, concurrency, task) {
 /**
  * Benchmark request adapter.
  */
-
-function getErrorReason(error) {
-  return error?.cause?.code ?? error?.code ?? error?.name ?? 'UnknownError';
+function getErrorReason(error: unknown): string {
+  const err = error as ErrorLike | null | undefined;
+  const reason = err?.cause?.code ?? err?.code ?? err?.name;
+  return typeof reason === 'string' && reason.length > 0 ? reason : 'UnknownError';
 }
 
-function createRequester(config, fetchImpl) {
-  return async function request() {
+function createRequester(
+  config: BenchmarkConfig,
+  fetchImpl: typeof globalThis.fetch,
+): () => Promise<RequestAttemptResult> {
+  return async function request(): Promise<RequestAttemptResult> {
     const started = performance.now();
 
     try {
@@ -206,23 +302,22 @@ function createRequester(config, fetchImpl) {
 /**
  * Metrics collector.
  */
-
-function increment(map, key) {
+function increment<K>(map: Map<K, number>, key: K): void {
   map.set(key, (map.get(key) ?? 0) + 1);
 }
 
-function createMetrics() {
+function createMetrics(): MetricsCollector {
   return {
     samples: [],
-    statuses: new Map(),
-    errorReasons: new Map(),
+    statuses: new Map<number, number>(),
+    errorReasons: new Map<string, number>(),
     successful: 0,
     httpErrors: 0,
     networkErrors: 0,
   };
 }
 
-function recordResult(metrics, result) {
+function recordResult(metrics: MetricsCollector, result: RequestAttemptResult): void {
   if (result.status !== undefined) {
     increment(metrics.statuses, result.status);
   }
@@ -239,18 +334,17 @@ function recordResult(metrics, result) {
     metrics.httpErrors++;
   }
 
-  increment(metrics.errorReasons, result.error);
+  increment(metrics.errorReasons, result.error ?? 'UnknownError');
 }
 
-function totalErrors(metrics) {
+function totalErrors(metrics: MetricsCollector): number {
   return metrics.httpErrors + metrics.networkErrors;
 }
 
 /**
  * Statistical analysis.
  */
-
-function percentile(samples, fraction) {
+function percentile(samples: readonly number[], fraction: number): number | null {
   if (samples.length === 0) return null;
 
   const index = Math.ceil(samples.length * fraction) - 1;
@@ -258,7 +352,7 @@ function percentile(samples, fraction) {
   return round(samples[Math.max(index, 0)]);
 }
 
-export function summarizeLatency(samples) {
+export function summarizeLatency(samples: readonly number[]): LatencySummary {
   if (samples.length === 0) {
     return {
       min: null,
@@ -285,7 +379,7 @@ export function summarizeLatency(samples) {
     p90: percentile(sorted, 0.9),
     p95: percentile(sorted, 0.95),
     p99: percentile(sorted, 0.99),
-    max: round(sorted.at(-1)),
+    max: round(sorted.at(-1) ?? sorted[sorted.length - 1]),
     stdDev: round(Math.sqrt(variance)),
   };
 }
@@ -293,8 +387,10 @@ export function summarizeLatency(samples) {
 /**
  * Warmup phase.
  */
-
-async function runWarmup(config, request) {
+async function runWarmup(
+  config: BenchmarkConfig,
+  request: () => Promise<RequestAttemptResult>,
+): Promise<number> {
   const metrics = createMetrics();
 
   await runWorkerPool(config.warmup, config.concurrency, async () => {
@@ -311,8 +407,10 @@ async function runWarmup(config, request) {
 /**
  * Measurement phase.
  */
-
-async function measure(config, request) {
+async function measure(
+  config: BenchmarkConfig,
+  request: () => Promise<RequestAttemptResult>,
+): Promise<MeasurementResult> {
   const metrics = createMetrics();
   const delay = monitorEventLoopDelay({ resolution: 10 });
 
@@ -338,8 +436,11 @@ async function measure(config, request) {
 /**
  * Report builder.
  */
-
-function createReport(config, warmup, measurement) {
+function createReport(
+  config: BenchmarkConfig,
+  warmup: number,
+  measurement: MeasurementResult,
+): BenchmarkReport {
   const { metrics, seconds, clientEventLoopP99Ms } = measurement;
   const errors = totalErrors(metrics);
 
@@ -378,8 +479,10 @@ function createReport(config, warmup, measurement) {
 /**
  * Public benchmark orchestrator.
  */
-
-export async function runBenchmark(env = process.env, { fetchImpl = globalThis.fetch } = {}) {
+export async function runBenchmark(
+  env: BenchmarkEnv = process.env,
+  { fetchImpl = globalThis.fetch }: RunBenchmarkOptions = {},
+): Promise<BenchmarkReport> {
   const config = parseConfig(env);
   const request = createRequester(config, fetchImpl);
 
@@ -392,8 +495,7 @@ export async function runBenchmark(env = process.env, { fetchImpl = globalThis.f
 /**
  * CLI adapter.
  */
-
-async function runCli() {
+async function runCli(): Promise<void> {
   try {
     const report = await runBenchmark();
 

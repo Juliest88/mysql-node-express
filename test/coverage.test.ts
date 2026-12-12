@@ -2,17 +2,23 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 
 import { findMissingSourceFiles, parseCliArgs, runCoverage } from '../scripts/coverage.ts';
-import { analyzeCoverage, parseLcov, renderHtml } from '../scripts/coverage-html.ts';
+import { analyzeCoverage, parseLcov } from '../scripts/coverage-analysis.ts';
+import { renderHtml } from '../scripts/coverage-html.ts';
 import { QUALITY_THRESHOLDS } from '../scripts/coverage-policy.ts';
+
+type CoverageOptions = NonNullable<Parameters<typeof runCoverage>[0]>;
+type CoverageExecute = NonNullable<CoverageOptions['execute']>;
+type RunnerOutput = ReturnType<CoverageExecute>;
 
 const DEFAULT_SUITE_GLOB = 'test/**/*.test.ts';
 const LOADED_FILE = 'src/loaded.ts';
 const MISSING_FILE = 'src/nested/missing.ts';
 
-function createProjectFixture(t) {
+function createProjectFixture(t: TestContext): string {
   const root = mkdtempSync(join(tmpdir(), 'coverage-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
@@ -24,7 +30,7 @@ function createProjectFixture(t) {
   return root;
 }
 
-function buildLcovRecord(file, covered = 1) {
+function buildLcovRecord(file: string, covered = 1): string {
   return `SF:${file}\nLH:${covered}\nLF:1\nBRH:1\nBRF:1\nFNH:1\nFNF:1\nend_of_record\n`;
 }
 
@@ -32,8 +38,8 @@ const PARTIAL_TRACE = buildLcovRecord(LOADED_FILE);
 const COMPLETE_TRACE = PARTIAL_TRACE + buildLcovRecord(MISSING_FILE);
 
 /** Fakes the native test run by writing `trace` to the requested LCOV destination. */
-function createRunner(trace, status = 0) {
-  return (_command, args) => {
+function createRunner(trace: string, status = 0): CoverageExecute {
+  return ((_command: string, args: readonly string[] = []): RunnerOutput => {
     const prefix = '--test-reporter-destination=';
     const destination = args.find((arg) => arg.startsWith(prefix) && arg !== `${prefix}stdout`);
     assert.ok(destination);
@@ -43,15 +49,16 @@ function createRunner(trace, status = 0) {
     }
 
     writeFileSync(destination.slice(prefix.length), trace);
-    return { status };
-  };
+    return { status } as RunnerOutput;
+  }) as CoverageExecute;
 }
 
 /** Stops a broken input guard from launching the real test suite. */
-const unexpectedRun = () => assert.fail('the test runner should not be started');
+const unexpectedRun: CoverageExecute = (): never =>
+  assert.fail('the test runner should not be started');
 
 test('coverage report defaults to the same 100% thresholds as the native gate', () => {
-  const analyze = (covered) =>
+  const analyze = (covered: number) =>
     analyzeCoverage(parseLcov(buildLcovRecord('src/example.ts', covered)));
 
   const failedReport = analyze(0);
@@ -72,15 +79,33 @@ test('coverage report encodes filename punctuation in text and quoted attributes
   assert.ok(!html.includes(name));
 });
 
-test('source inventory ignores JSON and recognizes relative and absolute LCOV paths', (t) => {
+test('source inventory ignores JSON and TS declarations and handles relative and absolute LCOV paths', (t) => {
   const root = createProjectFixture(t);
   const trace = join(root, 'report.info');
+  writeFileSync(join(root, 'src', 'ports.d.ts'), 'export interface Port { ready(): boolean }');
 
   writeFileSync(trace, PARTIAL_TRACE);
   assert.deepEqual(findMissingSourceFiles(root, trace), [join(root, MISSING_FILE)]);
 
   writeFileSync(trace, PARTIAL_TRACE + buildLcovRecord(join(root, MISSING_FILE)));
   assert.deepEqual(findMissingSourceFiles(root, trace), []);
+});
+
+test('source inventory skips erased type modules but covers runtime code regardless of filename', (t) => {
+  const root = createProjectFixture(t);
+  const trace = join(root, 'report.info');
+  const types = join(root, 'src', 'model.types.ts');
+  const ports = join(root, 'src', 'model.ports.ts');
+  const runtime = join(root, 'src', 'runtime.types.ts');
+  const sideEffect = join(root, 'src', 'side-effect.types.ts');
+
+  writeFileSync(types, 'export interface Model { id: number }\nexport type Id = number;');
+  writeFileSync(ports, "import type { Model } from './model.types.ts';\nexport type { Model };");
+  writeFileSync(runtime, 'export const marker = true;');
+  writeFileSync(sideEffect, "import './runtime.types.ts';");
+  writeFileSync(trace, COMPLETE_TRACE);
+
+  assert.deepEqual(findMissingSourceFiles(root, trace), [runtime, sideEffect]);
 });
 
 test('source inventory reports a missing or empty source directory', (t) => {
@@ -110,7 +135,7 @@ test('quality gate rejects missing source files even when native tests pass', (t
 
 test('quality gate succeeds for complete coverage and preserves native failures', (t) => {
   const options = { projectRoot: createProjectFixture(t), quality: true };
-  const run = (status) =>
+  const run = (status: number) =>
     runCoverage({ ...options, execute: createRunner(COMPLETE_TRACE, status) });
 
   assert.equal(run(0).success, true);
@@ -131,7 +156,12 @@ test('quality gate normalizes and deduplicates the default suite glob', (t) => {
 });
 
 test('quality gate refuses targeted tests and alternate coverage profiles', () => {
-  for (const override of [{ patterns: ['test/coverage.test.ts'] }, { profile: 'scripts' }]) {
+  const overrides: Array<Partial<CoverageOptions>> = [
+    { patterns: ['test/coverage.test.ts'] },
+    { profile: 'scripts' },
+  ];
+
+  for (const override of overrides) {
     assert.throws(
       () => runCoverage({ ...override, quality: true, execute: unexpectedRun }),
       /complete application source test suite/,
@@ -185,7 +215,7 @@ test('coverage removes stale reports and preserves the HTML path on failure', (t
   const report = runCoverage({
     projectRoot: root,
     quality: true,
-    execute: () => ({ status: 1 }),
+    execute: ((): RunnerOutput => ({ status: 1 }) as RunnerOutput) as CoverageExecute,
   });
 
   assert.equal(report.htmlPath, htmlPath);

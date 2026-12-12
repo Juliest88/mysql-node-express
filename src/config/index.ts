@@ -3,13 +3,17 @@ import { isIP } from 'node:net';
 
 import type { SignOptions } from 'jsonwebtoken';
 
-export type JwtAlgorithm = 'HS256' | 'HS384' | 'HS512';
+type JwtAlgorithm = 'HS256' | 'HS384' | 'HS512';
 
-export type NodeEnv = 'development' | 'test' | 'production';
+type NodeEnv = 'development' | 'test' | 'production';
 
-export type ReadFileFn = (path: string, encoding: 'utf8') => string;
+type ReadFileFn = (path: string, encoding: 'utf8') => string;
 
-export interface EnvReader {
+type LoadConfigOptions = {
+  readFile?: ReadFileFn;
+};
+
+interface EnvReader {
   optional: (key: string) => string | undefined;
   string: (key: string, fallback?: string) => string;
   secret: (key: string, fallback?: string) => string;
@@ -18,11 +22,11 @@ export interface EnvReader {
   list: (key: string) => string[];
 }
 
-const JWT_SECRET_BYTES = Object.freeze({
+const JWT_SECRET_BYTES = {
   HS256: 32,
   HS384: 48,
   HS512: 64,
-});
+} as const;
 
 const JWT_ALGORITHMS: ReadonlySet<JwtAlgorithm> = new Set(
   Object.keys(JWT_SECRET_BYTES) as JwtAlgorithm[],
@@ -30,18 +34,18 @@ const JWT_ALGORITHMS: ReadonlySet<JwtAlgorithm> = new Set(
 
 const ENVIRONMENTS: ReadonlySet<NodeEnv> = new Set(['development', 'test', 'production']);
 
-const DURATION_SECONDS = Object.freeze({
+const DURATION_SECONDS = {
   s: 1,
   m: 60,
   h: 3600,
   d: 86400,
-});
+} as const;
 
 const METRICS_TOKEN_PATTERN = /^[A-Za-z0-9._~-]{32,}$/;
 
 export const DEFAULT_DB_OPERATION_TIMEOUT_MS = 5_000;
 
-const DEFAULTS = Object.freeze({
+const DEFAULTS = {
   port: 3331,
   environment: 'development' as NodeEnv,
   dbPort: 3306,
@@ -52,7 +56,7 @@ const DEFAULTS = Object.freeze({
   jwtExpiresIn: '15m',
   requestLimit: 100,
   bcryptRounds: 12,
-});
+} as const;
 
 export class ConfigError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -63,7 +67,6 @@ export class ConfigError extends Error {
 
 /**
  * Environment reader: centralizes parsing and validation of single variables.
- *
  */
 function createEnvReader(env: Record<string, string | undefined>): EnvReader {
   function optional(key: string) {
@@ -82,7 +85,6 @@ function createEnvReader(env: Record<string, string | undefined>): EnvReader {
 
   /**
    * Trimmed value.
-   *
    */
   function string(key: string, fallback?: string) {
     return withFallback(key, optional(key), fallback);
@@ -90,7 +92,6 @@ function createEnvReader(env: Record<string, string | undefined>): EnvReader {
 
   /**
    * Untrimmed value, since whitespace can be part of a secret.
-   *
    */
   function secret(key: string, fallback?: string) {
     return withFallback(key, optional(key) ? env[key] : undefined, fallback);
@@ -145,7 +146,6 @@ function parseUrl(value: string, errorMessage: string): URL {
 
 /**
  * JWT configuration.
- *
  */
 function validateJwtSecret(secret: string, algorithm: JwtAlgorithm) {
   const minBytes = JWT_SECRET_BYTES[algorithm];
@@ -188,7 +188,6 @@ function loadJwtConfig(read: EnvReader) {
 
 /**
  * Database configuration.
- *
  */
 function loadCertificate(path: string, name: string, readFile: ReadFileFn) {
   let content;
@@ -208,7 +207,6 @@ function loadCertificate(path: string, name: string, readFile: ReadFileFn) {
 
 /**
  * Transport security. A CA takes precedence over a server public key.
- *
  */
 function loadDbSecurity(read: EnvReader, production: boolean, readFile: ReadFileFn) {
   const caPath = read.optional('DB_TLS_CA');
@@ -255,7 +253,6 @@ function loadDbConfig(read: EnvReader, production: boolean, readFile: ReadFileFn
 
 /**
  * Network configuration.
- *
  */
 function validateOrigin(value: string) {
   const url = parseUrl(value, 'CORS_ORIGINS contains an invalid URL');
@@ -272,7 +269,7 @@ function loadCorsOrigins(read: EnvReader) {
 }
 
 function isProxyEntry(entry: string): boolean {
-  const [address, prefix, ...extra] = entry.split('/');
+  const [address = '', prefix, ...extra] = entry.split('/');
   const family = isIP(address);
 
   if (!family || extra.length > 0) return false;
@@ -312,7 +309,6 @@ function loadRedisUrl(read: EnvReader, production: boolean) {
 /**
  * Metrics authentication. Metrics remain disabled when no token is configured.
  * Reads the raw value so surrounding whitespace is rejected, not trimmed.
- *
  */
 function loadMetricsToken(env: Record<string, string | undefined>) {
   const token = env.METRICS_TOKEN;
@@ -329,11 +325,10 @@ function loadMetricsToken(env: Record<string, string | undefined>) {
  * Public configuration API.
  *
  * The environment and file reader can be injected for isolated unit testing.
- *
  */
 export function loadConfig(
   env: Record<string, string | undefined> = process.env,
-  { readFile = readFileSync }: { readFile?: ReadFileFn } = {},
+  { readFile = readFileSync }: LoadConfigOptions = {},
 ) {
   const read = createEnvReader(env);
   const environment = read.enumValue('NODE_ENV', DEFAULTS.environment, ENVIRONMENTS);

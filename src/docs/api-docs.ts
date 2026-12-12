@@ -5,14 +5,26 @@ import type { Express } from 'express';
 import helmet from 'helmet';
 import swaggerUi from 'swagger-ui-express';
 
-const spec = JSON.parse(readFileSync(new URL('../config/openapi.json', import.meta.url), 'utf8'));
+type MountApiDocsOptions = {
+  scalarBundle?: string;
+};
+
+const spec: unknown = JSON.parse(
+  readFileSync(new URL('../config/openapi.json', import.meta.url), 'utf8'),
+);
 
 const defaultScalarBundle = resolve(
   'tools/node_modules/@scalar/api-reference/dist/browser/standalone.js',
 );
 
-export function mountApiDocs(app: Express, { scalarBundle = defaultScalarBundle } = {}) {
-  app.get('/openapi.json', (_req, res) => res.json(spec));
+export function mountApiDocs(
+  app: Express,
+  { scalarBundle = defaultScalarBundle }: MountApiDocsOptions = {},
+): void {
+  app.get('/openapi.json', (_req, res) => {
+    res.json(spec);
+  });
+
   // Swagger's bundled UI may require inline styles/scripts. Scope relaxation to docs only.
   const docsHeaders = helmet.contentSecurityPolicy({
     directives: {
@@ -22,11 +34,12 @@ export function mountApiDocs(app: Express, { scalarBundle = defaultScalarBundle 
       upgradeInsecureRequests: null,
     },
   });
+
   app.use(
     '/api-docs',
     docsHeaders,
     swaggerUi.serve,
-    swaggerUi.setup(spec, {
+    swaggerUi.setup(spec as swaggerUi.JsonObject, {
       customSiteTitle: 'MySQL Node Express | API Reference',
       swaggerOptions: {
         persistAuthorization: false,
@@ -38,7 +51,10 @@ export function mountApiDocs(app: Express, { scalarBundle = defaultScalarBundle 
   );
 
   if (existsSync(scalarBundle)) {
-    app.get('/reference/scalar.js', (_req, res) => res.sendFile(scalarBundle));
+    app.get('/reference/scalar.js', (_req, res) => {
+      res.sendFile(scalarBundle);
+    });
+
     app.get('/reference', docsHeaders, (_req, res) => {
       res
         .type('html')

@@ -3,9 +3,18 @@ import { test } from 'node:test';
 
 import { createUserRepository } from '../src/repositories/user.repository.ts';
 
+type UserRepoQueryFn = Parameters<typeof createUserRepository>[0];
+type UserCreateInput = Parameters<ReturnType<typeof createUserRepository>['create']>[0];
+type UserUpdateInput = Parameters<ReturnType<typeof createUserRepository>['update']>[1];
+
+interface QueryCall {
+  sql: string;
+  params?: unknown[];
+}
+
 const USER_ROW = { id: 1, username: 'alice' };
 
-const NEW_USER_INPUT = Object.freeze({
+const NEW_USER_INPUT: UserCreateInput = Object.freeze({
   username: 'bob',
   password: 'hash',
   first_name: 'Bob',
@@ -14,11 +23,12 @@ const NEW_USER_INPUT = Object.freeze({
 });
 
 test('lookup statements bind values and expose credentials only for email lookup', async () => {
-  const calls = [];
-  const repository = createUserRepository(async (sql, params) => {
+  const calls: QueryCall[] = [];
+  const query = (async (sql: string, params?: unknown[]): Promise<unknown> => {
     calls.push({ sql, params });
-    return params[0] === 'missing' ? [] : [USER_ROW];
-  });
+    return params?.[0] === 'missing' ? [] : [USER_ROW];
+  }) as unknown as UserRepoQueryFn;
+  const repository = createUserRepository(query);
 
   assert.deepEqual(await repository.findById(1), USER_ROW);
   assert.deepEqual(await repository.findAuthUser(1), USER_ROW);
@@ -39,21 +49,23 @@ test('lookup statements bind values and expose credentials only for email lookup
 });
 
 test('registration defaults age to zero and binds every field', async () => {
-  const repository = createUserRepository(async (sql, params) => {
+  const query = (async (sql: string, params?: unknown[]): Promise<unknown> => {
     assert.match(sql, /INSERT INTO user/);
     assert.deepEqual(params, ['bob', 'hash', 'Bob', 'Smith', 'bob@example.com', 0, 'SuperUser']);
     return { insertId: 42 };
-  });
+  }) as unknown as UserRepoQueryFn;
+  const repository = createUserRepository(query);
 
   assert.equal(await repository.create(NEW_USER_INPUT), 42);
 });
 
 test('update filters undefined values and reports whether a row changed', async () => {
-  const calls = [];
-  const repository = createUserRepository(async (sql, params) => {
+  const calls: QueryCall[] = [];
+  const query = (async (sql: string, params?: unknown[]): Promise<unknown> => {
     calls.push({ sql, params });
-    return { affectedRows: params.at(-1) === 1 ? 1 : 0 };
-  });
+    return { affectedRows: params?.at(-1) === 1 ? 1 : 0 };
+  }) as unknown as UserRepoQueryFn;
+  const repository = createUserRepository(query);
 
   assert.equal(await repository.update(1, { first_name: 'Ana', age: undefined }), true);
   assert.equal(await repository.update(999, { role: 'Admin' }), false);
@@ -75,19 +87,29 @@ test('update filters undefined values and reports whether a row changed', async 
 });
 
 test('invalid updates never execute SQL', async () => {
-  const repository = createUserRepository(() => assert.fail('Unexpected SQL'));
+  const query = (() => assert.fail('Unexpected SQL')) as unknown as UserRepoQueryFn;
+  const repository = createUserRepository(query);
 
-  for (const updates of [null, {}, { age: undefined }, { id: 5 }]) {
-    await assert.rejects(repository.update(1, updates), /Invalid or empty update fields/);
+  const invalidPayloads: unknown[] = [null, {}, { age: undefined }, { id: 5 }];
+  for (const updates of invalidPayloads) {
+    await assert.rejects(
+      repository.update(1, updates as UserUpdateInput),
+      /Invalid or empty update fields/,
+    );
   }
-  await assert.rejects(repository.update(1, { role: 'InvalidRole' }), /Invalid user role/);
+  await assert.rejects(
+    repository.update(1, { role: 'InvalidRole' } as unknown as UserUpdateInput),
+    /Invalid user role/,
+  );
 });
 
 test('delete binds the ID and reports whether a row changed', async () => {
-  const repository = createUserRepository(async (sql, [id]) => {
+  const query = (async (sql: string, params?: unknown[]): Promise<unknown> => {
+    const [id] = params ?? [];
     assert.equal(sql, 'DELETE FROM user WHERE id = ?');
     return { affectedRows: id === 1 ? 1 : 0 };
-  });
+  }) as unknown as UserRepoQueryFn;
+  const repository = createUserRepository(query);
 
   assert.equal(await repository.delete(1), true);
   assert.equal(await repository.delete(999), false);

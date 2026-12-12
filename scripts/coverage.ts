@@ -4,26 +4,76 @@ import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { parseLcov } from './coverage-html.ts';
+import {
+  createSourceFile,
+  isExportDeclaration,
+  isImportDeclaration,
+  isInterfaceDeclaration,
+  isTypeAliasDeclaration,
+  ScriptTarget,
+} from 'typescript';
+
+import { parseLcov } from './coverage-analysis.ts';
 import { QUALITY_THRESHOLDS } from './coverage-policy.ts';
 
 const PROJECT_ROOT = fileURLToPath(new URL('../', import.meta.url));
 
-const DEFAULT_PROFILE = 'source';
-const DEFAULT_TEST_PATTERNS = Object.freeze(['test/**/*.test.ts']);
+type CoverageProfileName = 'source' | 'scripts' | 'all';
 
-const COVERAGE_PROFILES = Object.freeze({
+interface ReportPaths {
+  lcovPath: string;
+  htmlPath: string;
+}
+
+interface CoverageEvaluation {
+  success: boolean;
+  exitCode: number;
+  missingFiles: string[];
+  reportExists: boolean;
+}
+
+interface RunCoverageOptions {
+  patterns?: readonly string[];
+  profile?: CoverageProfileName;
+  projectRoot?: string;
+  execute?: typeof spawnSync;
+  quality?: boolean;
+}
+
+interface CoverageRunReport extends CoverageEvaluation {
+  profile: CoverageProfileName;
+  targeted: boolean;
+  patterns: string[];
+  lcovPath: string;
+  htmlPath: string;
+  durationMs: number;
+}
+
+interface ParsedCoverageCliArgs {
+  patterns: string[];
+  profile: CoverageProfileName;
+  quality: boolean;
+}
+
+const DEFAULT_PROFILE: CoverageProfileName = 'source';
+const DEFAULT_TEST_PATTERNS: readonly string[] = Object.freeze(['test/**/*.test.ts']);
+
+const COVERAGE_PROFILES: Readonly<Record<CoverageProfileName, readonly string[]>> = Object.freeze({
   source: Object.freeze(['src/**/*.ts']),
   scripts: Object.freeze(['scripts/**/*.ts']),
   all: Object.freeze(['src/**/*.ts', 'scripts/**/*.ts']),
 });
 
-const EXCLUDED_COVERAGE_PATTERNS = Object.freeze(['test/**', 'integration/**', 'node_modules/**']);
+const EXCLUDED_COVERAGE_PATTERNS: readonly string[] = Object.freeze([
+  'test/**',
+  'integration/**',
+  'node_modules/**',
+]);
 
 /**
  * Resolve a coverage profile.
  */
-function resolveProfile(profile) {
+function resolveProfile(profile: string): readonly string[] {
   if (!Object.hasOwn(COVERAGE_PROFILES, profile)) {
     throw new Error(
       `Unknown coverage profile: ${profile}. ` +
@@ -31,7 +81,7 @@ function resolveProfile(profile) {
     );
   }
 
-  return COVERAGE_PROFILES[profile];
+  return COVERAGE_PROFILES[profile as CoverageProfileName];
 }
 
 /**
@@ -40,7 +90,7 @@ function resolveProfile(profile) {
  * Prevent Node.js CLI options from being injected
  * through positional test arguments.
  */
-function validatePatterns(patterns) {
+function validatePatterns(patterns: readonly string[]): string[] {
   if (!Array.isArray(patterns) || patterns.length === 0) {
     throw new Error('At least one test pattern is required');
   }
@@ -55,7 +105,7 @@ function validatePatterns(patterns) {
   return [...new Set(patterns.map(normalizePattern))];
 }
 
-function normalizePattern(pattern) {
+function normalizePattern(pattern: string): string {
   const normalized = pattern.replace(/^(?:\.\/)+/, '');
   return DEFAULT_TEST_PATTERNS.includes(normalized) ? normalized : pattern;
 }
@@ -63,7 +113,11 @@ function normalizePattern(pattern) {
 /**
  * Keep full, script and targeted coverage reports separate.
  */
-function resolveReportDirectory(projectRoot, profile, targeted) {
+function resolveReportDirectory(
+  projectRoot: string,
+  profile: CoverageProfileName,
+  targeted: boolean,
+): string {
   const root = resolve(projectRoot, 'coverage');
 
   if (targeted) {
@@ -76,7 +130,7 @@ function resolveReportDirectory(projectRoot, profile, targeted) {
 /**
  * Remove stale artifacts before starting a new run.
  */
-function prepareReports(directory) {
+function prepareReports(directory: string): ReportPaths {
   mkdirSync(directory, { recursive: true });
 
   const lcovPath = join(directory, 'lcov.info');
@@ -91,7 +145,7 @@ function prepareReports(directory) {
   };
 }
 
-function buildQualityArguments(quality) {
+function buildQualityArguments(quality: boolean): string[] {
   return quality
     ? Object.entries(QUALITY_THRESHOLDS).map(
         ([metric, threshold]) => `--test-coverage-${metric}=${threshold}`,
@@ -102,7 +156,12 @@ function buildQualityArguments(quality) {
 /**
  * Build native Node.js test runner arguments.
  */
-function buildArguments(patterns, includes, lcovPath, quality) {
+function buildArguments(
+  patterns: readonly string[],
+  includes: readonly string[],
+  lcovPath: string,
+  quality: boolean,
+): string[] {
   return [
     '--test',
     '--experimental-test-coverage',
@@ -126,7 +185,11 @@ function buildArguments(patterns, includes, lcovPath, quality) {
 /**
  * Execute the test runner using the current Node runtime.
  */
-function executeTests(args, projectRoot, execute) {
+function executeTests(
+  args: readonly string[],
+  projectRoot: string,
+  execute: typeof spawnSync,
+): number {
   const result = execute(process.execPath, args, {
     cwd: projectRoot,
     stdio: 'inherit',
@@ -150,7 +213,7 @@ function executeTests(args, projectRoot, execute) {
 /**
  * Verify that a usable coverage artifact was created.
  */
-function hasCoverageReport(path) {
+function hasCoverageReport(path: string): boolean {
   try {
     const stats = statSync(path);
 
@@ -164,7 +227,7 @@ function hasCoverageReport(path) {
   }
 }
 
-function readSourceDirectory(sourceRoot) {
+function readSourceDirectory(sourceRoot: string) {
   try {
     return readdirSync(sourceRoot, { recursive: true, withFileTypes: true });
   } catch (error) {
@@ -176,10 +239,26 @@ function readSourceDirectory(sourceRoot) {
   }
 }
 
-function collectSourceFiles(projectRoot) {
+// Exclude only syntax known to erase; a *.types.ts file may still contain runtime code.
+function emitsRuntimeCode(file: string): boolean {
+  const source = createSourceFile(file, readFileSync(file, 'utf8'), ScriptTarget.Latest);
+
+  return source.statements.some(
+    (statement) =>
+      !isInterfaceDeclaration(statement) &&
+      !isTypeAliasDeclaration(statement) &&
+      !(isImportDeclaration(statement) && statement.importClause?.isTypeOnly) &&
+      !(isExportDeclaration(statement) && statement.isTypeOnly),
+  );
+}
+
+function collectSourceFiles(projectRoot: string): string[] {
   const files = readSourceDirectory(resolve(projectRoot, 'src'))
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.ts'))
-    .map((entry) => resolve(entry.parentPath, entry.name));
+    .filter(
+      (entry) => entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts'),
+    )
+    .map((entry) => resolve(entry.parentPath, entry.name))
+    .filter(emitsRuntimeCode);
 
   if (files.length === 0) {
     throw new Error('No application source files found');
@@ -188,7 +267,7 @@ function collectSourceFiles(projectRoot) {
   return files;
 }
 
-function collectRecordedFiles(projectRoot, lcovPath) {
+function collectRecordedFiles(projectRoot: string, lcovPath: string): Set<string> {
   return new Set(
     parseLcov(readFileSync(lcovPath, 'utf8')).flatMap(({ file }) =>
       file === null ? [] : [resolve(projectRoot, file)],
@@ -200,7 +279,7 @@ function collectRecordedFiles(projectRoot, lcovPath) {
  * Native coverage only records loaded modules. A full source gate must also
  * reject a missing source file, even if recorded coverage is 100%.
  */
-export function findMissingSourceFiles(projectRoot, lcovPath) {
+export function findMissingSourceFiles(projectRoot: string, lcovPath: string): string[] {
   const files = collectSourceFiles(projectRoot);
   const recorded = collectRecordedFiles(projectRoot, lcovPath);
   return files.filter((file) => !recorded.has(file)).sort();
@@ -209,7 +288,7 @@ export function findMissingSourceFiles(projectRoot, lcovPath) {
 /**
  * Determine whether the run uses the complete default test suite.
  */
-function isTargetedRun(targets) {
+function isTargetedRun(targets: readonly string[]): boolean {
   return (
     targets.length !== DEFAULT_TEST_PATTERNS.length ||
     targets.some((pattern, index) => pattern !== DEFAULT_TEST_PATTERNS[index])
@@ -219,7 +298,15 @@ function isTargetedRun(targets) {
 /**
  * Enforce the full source profile for quality gate runs.
  */
-function validateQualityRun({ quality, profile, targeted }) {
+function validateQualityRun({
+  quality,
+  profile,
+  targeted,
+}: {
+  quality: boolean;
+  profile: CoverageProfileName;
+  targeted: boolean;
+}): void {
   if (quality && (profile !== DEFAULT_PROFILE || targeted)) {
     throw new Error('Quality gate requires the complete application source test suite');
   }
@@ -228,7 +315,17 @@ function validateQualityRun({ quality, profile, targeted }) {
 /**
  * Evaluate the native runner result and coverage artifacts.
  */
-function evaluateCoverage({ quality, projectRoot, lcovPath, exitCode }) {
+function evaluateCoverage({
+  quality,
+  projectRoot,
+  lcovPath,
+  exitCode,
+}: {
+  quality: boolean;
+  projectRoot: string;
+  lcovPath: string;
+  exitCode: number;
+}): CoverageEvaluation {
   const reportExists = hasCoverageReport(lcovPath);
   const missingFiles =
     quality && exitCode === 0 && reportExists ? findMissingSourceFiles(projectRoot, lcovPath) : [];
@@ -251,7 +348,7 @@ export function runCoverage({
   projectRoot = PROJECT_ROOT,
   execute = spawnSync,
   quality = false,
-} = {}) {
+}: RunCoverageOptions = {}): CoverageRunReport {
   const started = performance.now();
 
   const targets = validatePatterns(patterns);
@@ -288,7 +385,7 @@ export function runCoverage({
 /**
  * CLI presentation.
  */
-function printReport(report) {
+function printReport(report: CoverageRunReport): void {
   console.log(`\nCoverage profile: ${report.profile}`);
   console.log(`Duration: ${report.durationMs}ms`);
 
@@ -314,15 +411,21 @@ function printReport(report) {
 /**
  * Parse CLI options before the positional separator.
  */
-export function parseCliArgs(argv, env = process.env) {
+export function parseCliArgs(
+  argv: readonly string[],
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): ParsedCoverageCliArgs {
   const separator = argv.indexOf('--');
   const options = separator === -1 ? argv : argv.slice(0, separator);
   const positional = separator === -1 ? [] : argv.slice(separator + 1);
   const patterns = [...options.filter((arg) => arg !== '--quality'), ...positional];
+  const rawProfile = env.COVERAGE_PROFILE ?? DEFAULT_PROFILE;
 
   return {
-    patterns: patterns.length ? patterns : DEFAULT_TEST_PATTERNS,
-    profile: env.COVERAGE_PROFILE ?? DEFAULT_PROFILE,
+    patterns: patterns.length ? patterns : [...DEFAULT_TEST_PATTERNS],
+    profile: Object.hasOwn(COVERAGE_PROFILES, rawProfile)
+      ? (rawProfile as CoverageProfileName)
+      : DEFAULT_PROFILE,
     quality: options.includes('--quality'),
   };
 }
@@ -330,7 +433,7 @@ export function parseCliArgs(argv, env = process.env) {
 /**
  * CLI entry point.
  */
-function runCli() {
+function runCli(): void {
   try {
     const report = runCoverage(parseCliArgs(process.argv.slice(2)));
 

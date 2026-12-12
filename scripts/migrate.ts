@@ -12,13 +12,31 @@ const DEFAULTS = Object.freeze({
   lockTimeoutSeconds: 60,
 });
 
-const POOL_OPTIONS = Object.freeze([
+const POOL_OPTIONS: readonly string[] = Object.freeze([
   'waitForConnections',
   'connectionLimit',
   'queueLimit',
   'maxIdle',
   'idleTimeout',
 ]);
+
+type MigrationDatabaseConfig = PoolOptions & { database: string };
+
+interface MigrationRunConfig {
+  db: MigrationDatabaseConfig;
+}
+
+interface RunMigrationsOptions {
+  config?: MigrationRunConfig;
+  env?: Readonly<Record<string, string | undefined>>;
+  connect?: (options: ConnectionOptions) => Promise<Connection>;
+  migrateFn?: typeof migrate;
+}
+
+interface MigrationRunReport {
+  success: boolean;
+  durationMs: number;
+}
 
 class MigrationConfigError extends Error {
   constructor(message: string) {
@@ -30,14 +48,13 @@ class MigrationConfigError extends Error {
 /**
  * Configuration validation.
  */
-
 function parseInteger(
   value: string | undefined,
   fallback: number,
   min: number,
   max: number,
   name: string,
-) {
+): number {
   const number = Number(value ?? fallback);
 
   if (!Number.isInteger(number) || number < min || number > max) {
@@ -47,7 +64,7 @@ function parseInteger(
   return number;
 }
 
-function validateCredentials(user: string | undefined, password: string | undefined) {
+function validateCredentials(user: string | undefined, password: string | undefined): void {
   if (user && !password) {
     throw new MigrationConfigError('DB_MIGRATION_PASSWORD is required for the migration account');
   }
@@ -62,7 +79,7 @@ function validateCredentials(user: string | undefined, password: string | undefi
 function validateProductionUser(
   migrationUser: string | undefined,
   runtimeUser: string | undefined,
-) {
+): void {
   if (!migrationUser) {
     throw new MigrationConfigError('A separate DB_MIGRATION_USER is required in production');
   }
@@ -74,7 +91,10 @@ function validateProductionUser(
   }
 }
 
-function resolveCredentials(dbConfig: PoolOptions, env: NodeJS.ProcessEnv) {
+function resolveCredentials(
+  dbConfig: PoolOptions,
+  env: Readonly<Record<string, string | undefined>>,
+): Pick<ConnectionOptions, 'user' | 'password'> {
   const migrationUser = env.DB_MIGRATION_USER?.trim();
   const migrationPassword = env.DB_MIGRATION_PASSWORD;
 
@@ -99,15 +119,15 @@ function resolveCredentials(dbConfig: PoolOptions, env: NodeJS.ProcessEnv) {
 function withoutPoolOptions(dbConfig: PoolOptions): ConnectionOptions {
   return Object.fromEntries(
     Object.entries(dbConfig).filter(([key]) => !POOL_OPTIONS.includes(key)),
-  );
+  ) as ConnectionOptions;
 }
 
 /**
  * Resolve a dedicated migration connection configuration.
  */
 export function resolveMigrationConnectionOptions(
-  dbConfig: PoolOptions & { database: string },
-  env = process.env,
+  dbConfig: MigrationDatabaseConfig,
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): ConnectionOptions & { database: string } {
   const credentials = resolveCredentials(dbConfig, env);
 
@@ -128,7 +148,7 @@ export function resolveMigrationConnectionOptions(
   };
 }
 
-function resolveLockTimeout(env: NodeJS.ProcessEnv) {
+function resolveLockTimeout(env: Readonly<Record<string, string | undefined>>): number {
   return parseInteger(
     env.DB_MIGRATION_LOCK_TIMEOUT_SECONDS,
     DEFAULTS.lockTimeoutSeconds,
@@ -143,7 +163,7 @@ function resolveLockTimeout(env: NodeJS.ProcessEnv) {
  *
  * These settings affect only the migration connection.
  */
-async function configureSession(connection: Connection, lockTimeout: number) {
+async function configureSession(connection: Connection, lockTimeout: number): Promise<void> {
   await connection.query('SET SESSION lock_wait_timeout = ?', [lockTimeout]);
 
   await connection.query('SET SESSION innodb_lock_wait_timeout = ?', [lockTimeout]);
@@ -158,11 +178,11 @@ async function configureSession(connection: Connection, lockTimeout: number) {
 async function withConnection(
   connection: Connection,
   operation: (client: Connection) => Promise<void>,
-) {
+): Promise<void> {
   let operationFailed = false;
-  let operationError;
+  let operationError: unknown;
   let cleanupFailed = false;
-  let cleanupError;
+  let cleanupError: unknown;
 
   try {
     await operation(connection);
@@ -201,17 +221,12 @@ async function withConnection(
 export async function runMigrations({
   config,
   env = process.env,
-  connect = mysql.createConnection,
+  connect = mysql.createConnection as (options: ConnectionOptions) => Promise<Connection>,
   migrateFn = migrate,
-}: {
-  config?: { db: PoolOptions & { database: string } };
-  env?: NodeJS.ProcessEnv;
-  connect?: (options: ConnectionOptions) => Promise<Connection>;
-  migrateFn?: typeof migrate;
-} = {}) {
+}: RunMigrationsOptions = {}): Promise<MigrationRunReport> {
   const started = performance.now();
 
-  const resolvedConfig = config ?? loadConfig();
+  const resolvedConfig = (config ?? loadConfig()) as MigrationRunConfig;
 
   const connectionOptions = resolveMigrationConnectionOptions(resolvedConfig.db, env);
 
@@ -237,7 +252,7 @@ export async function runMigrations({
  * Avoid printing SQL statements, credentials,
  * connection options or raw database errors.
  */
-function formatMigrationError(error: unknown) {
+function formatMigrationError(error: unknown): string {
   if (error instanceof MigrationConfigError) {
     return error.message;
   }
@@ -254,7 +269,7 @@ function formatMigrationError(error: unknown) {
 /**
  * CLI adapter.
  */
-async function runCli() {
+async function runCli(): Promise<void> {
   try {
     const report = await runMigrations();
 

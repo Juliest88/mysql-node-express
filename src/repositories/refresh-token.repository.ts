@@ -1,7 +1,10 @@
 import type { createDatabase } from '../db/index.ts';
-export type Database = ReturnType<typeof createDatabase>;
+import type { RefreshRepository } from '../services/refresh-token.ports.ts';
+import type { NewRefreshSession } from '../services/refresh-token.types.ts';
 
-export interface RefreshRow {
+type Database = ReturnType<typeof createDatabase>;
+
+interface RefreshRow {
   user_id: number;
   auth_version: number;
   family_id: Buffer;
@@ -16,7 +19,7 @@ const REMOVE_FAMILY = 'DELETE FROM refresh_tokens WHERE family_id = ?';
 
 export function createRefreshTokenRepository(
   database: Pick<Database, 'query' | 'withTransaction'>,
-) {
+): RefreshRepository {
   return {
     async issue({
       hash,
@@ -24,13 +27,7 @@ export function createRefreshTokenRepository(
       userId,
       authVersion,
       lifetimeSeconds,
-    }: {
-      hash: Buffer;
-      family: Buffer;
-      userId: number;
-      authVersion: number;
-      lifetimeSeconds: number;
-    }) {
+    }: NewRefreshSession): Promise<void> {
       await database.query(
         'DELETE FROM refresh_tokens WHERE user_id = ? AND expires_at <= UTC_TIMESTAMP(6)',
         [userId],
@@ -43,25 +40,25 @@ export function createRefreshTokenRepository(
     },
 
     async rotate(hash: Buffer, replacementHash: Buffer) {
-      const owner = first(
+      const owner = first<{ user_id: number }>(
         await database.query('SELECT user_id FROM refresh_tokens WHERE token_hash = ?', [hash]),
-      ) as { user_id: number } | undefined;
+      );
       if (!owner) return null;
 
       return database.withTransaction(async ({ query }) => {
         // Serialize rotations for this account and check the current credential version.
-        const user = first(
+        const user = first<{ auth_version: number }>(
           await query('SELECT auth_version FROM user WHERE id = ? FOR UPDATE', [owner.user_id]),
-        ) as { auth_version: number } | undefined;
+        );
         if (!user) return null;
 
-        const row = first(
+        const row = first<RefreshRow>(
           await query(
             `SELECT user_id, auth_version, family_id, used FROM refresh_tokens
              WHERE token_hash = ? AND expires_at > UTC_TIMESTAMP(6) FOR UPDATE`,
             [hash],
           ),
-        ) as RefreshRow | undefined;
+        );
         if (!row) return null;
 
         if (row.used || row.auth_version !== user.auth_version) {

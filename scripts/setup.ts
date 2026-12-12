@@ -5,9 +5,33 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
 
+type SecretGenerator = (bytes: number) => string;
+type GitValidator = (projectRoot: string) => void;
+type EnvRecord = Record<string, string | undefined>;
+
+interface SetupLocalEnvOptions {
+  projectRoot?: string;
+  secretGenerator?: SecretGenerator;
+  gitValidator?: GitValidator;
+}
+
+interface LocalEnvReport {
+  success: boolean;
+  created: boolean;
+  updated: boolean;
+  addedKeys: string[];
+  addedCount: number;
+  preservedCount: number;
+  generatedSecretKeys: string[];
+}
+
 const PROJECT_ROOT = fileURLToPath(new URL('../', import.meta.url));
 
-const REQUIRED_SECRET_KEYS = Object.freeze(['DB_PASSWORD', 'DB_ROOT_PASSWORD', 'SECRET_JWT']);
+const REQUIRED_SECRET_KEYS: readonly string[] = Object.freeze([
+  'DB_PASSWORD',
+  'DB_ROOT_PASSWORD',
+  'SECRET_JWT',
+]);
 
 const DEFAULTS = Object.freeze({
   secretBytes: 48,
@@ -22,8 +46,7 @@ const SECRET_PATTERN = /^[a-f0-9]{96}$/;
 /**
  * File system safety.
  */
-
-function readOptionalFile(path) {
+function readOptionalFile(path: string): string | undefined {
   let stats;
 
   try {
@@ -40,7 +63,7 @@ function readOptionalFile(path) {
   return readFileSync(path, 'utf8');
 }
 
-function readTemplate(path) {
+function readTemplate(path: string): EnvRecord {
   const source = readOptionalFile(path);
 
   if (source === undefined) {
@@ -61,8 +84,7 @@ function readTemplate(path) {
  *
  * Prevent partially written environment files.
  */
-
-function atomicWrite(path, content) {
+function atomicWrite(path: string, content: string): void {
   const temporaryPath = join(dirname(path), `.env-${randomBytes(12).toString('hex')}.tmp`);
 
   try {
@@ -88,8 +110,7 @@ function atomicWrite(path, content) {
 /**
  * Git safety.
  */
-
-function runGit(projectRoot, args) {
+function runGit(projectRoot: string, args: readonly string[]) {
   const result = spawnSync('git', args, {
     cwd: projectRoot,
     encoding: 'utf8',
@@ -104,7 +125,7 @@ function runGit(projectRoot, args) {
   return result;
 }
 
-function assertNotTracked(projectRoot) {
+function assertNotTracked(projectRoot: string): void {
   const result = runGit(projectRoot, ['ls-files', '--', DEFAULTS.envFile]);
 
   if (result.status !== 0) {
@@ -116,7 +137,7 @@ function assertNotTracked(projectRoot) {
   }
 }
 
-function assertIgnored(projectRoot) {
+function assertIgnored(projectRoot: string): void {
   const result = runGit(projectRoot, ['check-ignore', '--quiet', '--', DEFAULTS.envFile]);
 
   if (result.status !== 0) {
@@ -124,7 +145,7 @@ function assertIgnored(projectRoot) {
   }
 }
 
-function validateGitSafety(projectRoot) {
+function validateGitSafety(projectRoot: string): void {
   assertNotTracked(projectRoot);
   assertIgnored(projectRoot);
 }
@@ -132,13 +153,12 @@ function validateGitSafety(projectRoot) {
 /**
  * Secret generation.
  */
-
-function generateSecret(bytes) {
+function generateSecret(bytes: number): string {
   return randomBytes(bytes).toString('hex');
 }
 
-function createSecret(secretGenerator) {
-  const secret = secretGenerator(DEFAULTS.secretBytes);
+function createSecret(secretGeneratorFn: SecretGenerator): string {
+  const secret = secretGeneratorFn(DEFAULTS.secretBytes);
 
   if (typeof secret !== 'string' || !SECRET_PATTERN.test(secret)) {
     throw new Error('Generated secret has an invalid format');
@@ -147,7 +167,7 @@ function createSecret(secretGenerator) {
   return secret;
 }
 
-function validateExistingSecret(key, value) {
+function validateExistingSecret(key: string, value: string | undefined): void {
   if (!value || !value.trim()) {
     throw new Error(`Existing ${key} is empty; configure it without rotating existing credentials`);
   }
@@ -159,8 +179,7 @@ function validateExistingSecret(key, value) {
  * Verify every serialized value using Node's native parser.
  * Never silently change a value from the template.
  */
-
-export function formatEnvEntry(key, value) {
+export function formatEnvEntry(key: string, value: string): string {
   if (!ENV_KEY_PATTERN.test(key)) {
     throw new Error(`Invalid environment variable name: ${key}`);
   }
@@ -182,16 +201,27 @@ export function formatEnvEntry(key, value) {
 /**
  * Environment merge policies.
  */
-
-function isRequiredSecret(key) {
+function isRequiredSecret(key: string): boolean {
   return REQUIRED_SECRET_KEYS.includes(key);
 }
 
-function resolveDefaultValue(key, value, secretGenerator) {
-  return isRequiredSecret(key) ? createSecret(secretGenerator) : value;
+function resolveDefaultValue(
+  key: string,
+  value: string | undefined,
+  secretGeneratorFn: SecretGenerator,
+): string {
+  if (isRequiredSecret(key)) {
+    return createSecret(secretGeneratorFn);
+  }
+
+  if (typeof value !== 'string') {
+    throw new Error(`Invalid default value for environment key: ${key}`);
+  }
+
+  return value;
 }
 
-function validateExistingValues(existing) {
+function validateExistingValues(existing: Readonly<EnvRecord>): void {
   for (const key of REQUIRED_SECRET_KEYS) {
     if (Object.hasOwn(existing, key)) {
       validateExistingSecret(key, existing[key]);
@@ -199,7 +229,7 @@ function validateExistingValues(existing) {
   }
 }
 
-function validateRequiredDefaults(defaults) {
+function validateRequiredDefaults(defaults: Readonly<EnvRecord>): void {
   for (const key of REQUIRED_SECRET_KEYS) {
     if (!Object.hasOwn(defaults, key)) {
       throw new Error(`Missing required environment key in template: ${key}`);
@@ -210,17 +240,20 @@ function validateRequiredDefaults(defaults) {
 /**
  * Build additions without mutating existing configuration.
  */
-
-export function buildAdditions(existing, defaults, secretGenerator = generateSecret) {
+export function buildAdditions(
+  existing: Readonly<EnvRecord>,
+  defaults: Readonly<EnvRecord>,
+  secretGeneratorFn: SecretGenerator = generateSecret,
+): Map<string, string> {
   validateRequiredDefaults(defaults);
   validateExistingValues(existing);
 
-  const additions = new Map();
+  const additions = new Map<string, string>();
 
   for (const [key, value] of Object.entries(defaults)) {
     if (Object.hasOwn(existing, key)) continue;
 
-    additions.set(key, resolveDefaultValue(key, value, secretGenerator));
+    additions.set(key, resolveDefaultValue(key, value, secretGeneratorFn));
   }
 
   return additions;
@@ -229,8 +262,7 @@ export function buildAdditions(existing, defaults, secretGenerator = generateSec
 /**
  * Preserve the original environment file contents.
  */
-
-function mergeEnvironment(source, additions) {
+function mergeEnvironment(source: string, additions: ReadonlyMap<string, string>): string {
   if (additions.size === 0) {
     return source;
   }
@@ -245,15 +277,17 @@ function mergeEnvironment(source, additions) {
 /**
  * Validate the complete merged document before writing.
  */
-
 function validateMergedEnvironment(
   source: string,
-  existing: NodeJS.Dict<string>,
+  existing: Readonly<EnvRecord>,
   additions: ReadonlyMap<string, string>,
-) {
+): void {
   const actual = parseEnv(source);
 
-  const expected = new Map([...Object.entries(existing), ...additions]);
+  const existingEntries: Array<[string, string]> = Object.entries(existing).flatMap(
+    ([key, value]) => (value === undefined ? [] : [[key, value]]),
+  );
+  const expected = new Map<string, string>([...existingEntries, ...additions]);
 
   if (Object.keys(actual).length !== expected.size) {
     throw new Error('Environment merge changed the number of keys');
@@ -271,12 +305,11 @@ function validateMergedEnvironment(
  *
  * Dependencies can be injected for isolated unit tests.
  */
-
 export function setupLocalEnv({
   projectRoot = PROJECT_ROOT,
   secretGenerator = generateSecret,
   gitValidator = validateGitSafety,
-} = {}) {
+}: SetupLocalEnvOptions = {}): LocalEnvReport {
   const root = resolve(projectRoot);
 
   const envPath = join(root, DEFAULTS.envFile);
@@ -324,8 +357,7 @@ export function setupLocalEnv({
  *
  * Only key names are printed, never secret values.
  */
-
-function printReport(report) {
+function printReport(report: LocalEnvReport): void {
   console.log('Local environment prepared.');
 
   console.table({
@@ -347,7 +379,7 @@ function printReport(report) {
   console.log('\nExisting values preserved.');
 }
 
-function runCli() {
+function runCli(): void {
   try {
     const report = setupLocalEnv();
 

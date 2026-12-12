@@ -1,15 +1,21 @@
+import { isUserRole } from '../constants/user-role.ts';
+import { registrationRole, USER_PUBLIC_FIELDS } from '../models/user.model.ts';
 import type {
   AuthUserRecord,
   CreateUserInput,
   PublicUser,
   UpdateUserInput,
   UserCredentialsRecord,
-} from '../models/user.model.ts';
-import { isUserRole, registrationRole, USER_PUBLIC_FIELDS } from '../models/user.model.ts';
+} from '../models/user.types.ts';
+import type { AuthUserReader } from '../services/auth.ports.ts';
+import type { UserRepository } from '../services/user.ports.ts';
+import type { UserId, UserPage } from '../services/user.types.ts';
 
-export type QueryResultHeader = { insertId: number; affectedRows: number };
+type QueryResultHeader = { insertId: number; affectedRows: number };
 
-export type QueryFn = (sql: string, params?: unknown[]) => Promise<unknown>;
+type QueryFn = (sql: string, params?: unknown[]) => Promise<unknown>;
+
+type UpdateEntry = [string, unknown];
 
 const PUBLIC_COLUMNS = USER_PUBLIC_FIELDS.join(', ');
 const PUBLIC_SELECT = `SELECT ${PUBLIC_COLUMNS} FROM user`;
@@ -33,12 +39,11 @@ const MUTABLE_COLUMNS = new Set([
 
 /**
  * Validates that update entries target allowed mutable columns and valid role values.
- *
  */
 function validateUpdates(
   updates: UpdateUserInput | null | undefined,
-  entries: [string, unknown][],
-) {
+  entries: UpdateEntry[],
+): void {
   if (entries.length === 0 || entries.some(([key]) => !MUTABLE_COLUMNS.has(key))) {
     throw new TypeError('Invalid or empty update fields');
   }
@@ -51,17 +56,15 @@ function validateUpdates(
 
 /**
  * Determines whether updating the given entries requires invalidating existing user tokens.
- *
  */
-function invalidatesExistingTokens(entries: [string, unknown][]): boolean {
+function invalidatesExistingTokens(entries: UpdateEntry[]): boolean {
   return entries.some(([key]) => key === 'password' || key === 'email');
 }
 
 /**
  * Creates a MySQL user repository backed by parameterized queries.
- *
  */
-export function createUserRepository(query: QueryFn) {
+export function createUserRepository(query: QueryFn): UserRepository & AuthUserReader {
   async function findBy<T>(sql: string, value: unknown): Promise<T | null> {
     const rows = (await query(sql, [value])) as T[];
 
@@ -69,15 +72,15 @@ export function createUserRepository(query: QueryFn) {
   }
 
   return {
-    async list({ limit, after }: { limit: number; after: number }): Promise<PublicUser[]> {
+    async list({ limit, after }: UserPage): Promise<PublicUser[]> {
       return (await query(LIST_USERS, [after, limit])) as PublicUser[];
     },
 
-    findById(id: number | string): Promise<PublicUser | null> {
+    findById(id: UserId): Promise<PublicUser | null> {
       return findBy(FIND_BY_ID, id);
     },
 
-    findAuthUser(id: number | string): Promise<AuthUserRecord | null> {
+    findAuthUser(id: UserId): Promise<AuthUserRecord | null> {
       return findBy(FIND_AUTH_USER, id);
     },
 
@@ -106,8 +109,10 @@ export function createUserRepository(query: QueryFn) {
       return result.insertId;
     },
 
-    async update(id: number | string, updates: UpdateUserInput): Promise<boolean> {
-      const entries = Object.entries(updates ?? {}).filter(([, value]) => value !== undefined);
+    async update(id: UserId, updates: UpdateUserInput): Promise<boolean> {
+      const entries: UpdateEntry[] = Object.entries(updates ?? {}).filter(
+        ([, value]) => value !== undefined,
+      );
 
       validateUpdates(updates, entries);
 
@@ -125,7 +130,7 @@ export function createUserRepository(query: QueryFn) {
       return result.affectedRows > 0;
     },
 
-    async delete(id: number | string): Promise<boolean> {
+    async delete(id: UserId): Promise<boolean> {
       const result = (await query('DELETE FROM user WHERE id = ?', [id])) as QueryResultHeader;
       return result.affectedRows > 0;
     },

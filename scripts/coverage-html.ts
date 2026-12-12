@@ -1,35 +1,20 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { QUALITY_THRESHOLDS } from './coverage-policy.ts';
+import type {
+  AnalyzeCoverageOptions,
+  CoverageReport,
+  FileCoverageSummary,
+  MetricsById,
+  MetricSummary,
+  ThresholdsById,
+} from './coverage.types.ts';
+import { analyzeCoverage, METRICS, parseLcov } from './coverage-analysis.ts';
 
 const PROJECT_ROOT = fileURLToPath(new URL('../', import.meta.url));
 
-const METRICS = Object.freeze([
-  Object.freeze({
-    id: 'lines',
-    label: 'Lines',
-    hit: 'LH',
-    found: 'LF',
-  }),
-  Object.freeze({
-    id: 'branches',
-    label: 'Branches',
-    hit: 'BRH',
-    found: 'BRF',
-  }),
-  Object.freeze({
-    id: 'functions',
-    label: 'Functions',
-    hit: 'FNH',
-    found: 'FNF',
-  }),
-]);
-
-const SUMMARY_FIELDS = new Set(METRICS.flatMap(({ hit, found }) => [hit, found]));
-
-const HTML_ENTITIES = Object.freeze({
+const HTML_ENTITIES: Readonly<Record<string, string>> = Object.freeze({
   '&': '&amp;',
   '<': '&lt;',
   '>': '&gt;',
@@ -38,347 +23,18 @@ const HTML_ENTITIES = Object.freeze({
 });
 
 // For plain text and double-quoted attributes only, never URLs, scripts, or markup.
-function escapeHtmlText(value) {
+function escapeHtmlText(value: unknown): string {
   return String(value).replace(/[&<>"']/g, (character) => HTML_ENTITIES[character]);
-}
-
-function parseCount(value, field) {
-  if (!/^\d+$/.test(value)) {
-    throw new Error(`Invalid LCOV value for ${field}: ${value}`);
-  }
-
-  const count = Number(value);
-
-  if (!Number.isSafeInteger(count)) {
-    throw new Error(`Invalid LCOV count for ${field}`);
-  }
-
-  return count;
-}
-
-function parseLineNumber(value) {
-  const line = parseCount(value, 'line number');
-
-  if (line < 1) {
-    throw new Error('Invalid LCOV line number');
-  }
-
-  return line;
-}
-
-/**
- * Convert line numbers into compact ranges.
- *
- * Example: [1, 2, 3, 7, 9, 10] => "1-3, 7, 9-10"
- */
-export function compressRanges(lineNumbers: Iterable<number>) {
-  const sorted = [...new Set(lineNumbers)].sort((a, b) => a - b);
-  const ranges: [number, number][] = [];
-
-  for (const line of sorted) {
-    const last = ranges.at(-1);
-
-    if (last && line === last[1] + 1) {
-      last[1] = line;
-    } else {
-      ranges.push([line, line]);
-    }
-  }
-
-  return ranges
-    .map(([start, end]) => (start === end ? String(start) : `${start}-${end}`))
-    .join(', ');
-}
-
-/**
- * LCOV parser.
- */
-
-type CoverageRecord = {
-  file: string | null;
-  summary: Map<string, number>;
-  uncoveredLines: Set<number>;
-  uncoveredBranches: Set<number>;
-};
-
-function createRecord(): CoverageRecord {
-  return {
-    file: null,
-    summary: new Map(),
-    uncoveredLines: new Set(),
-    uncoveredBranches: new Set(),
-  };
-}
-
-function parseLineCoverage(record, value) {
-  const [line, hits] = value.split(',');
-
-  const lineNumber = parseLineNumber(line);
-
-  if (parseCount(hits, 'DA hits') === 0) {
-    record.uncoveredLines.add(lineNumber);
-  }
-}
-
-function parseBranchCoverage(record, value) {
-  const [line, block, branch, taken] = value.split(',');
-
-  const lineNumber = parseLineNumber(line);
-
-  parseCount(block, 'BRDA block');
-  parseCount(branch, 'BRDA branch');
-
-  const hits = taken === '-' ? 0 : parseCount(taken, 'BRDA taken');
-
-  if (hits === 0) {
-    record.uncoveredBranches.add(lineNumber);
-  }
-}
-
-const RECORD_HANDLERS = Object.freeze({
-  SF(record, value) {
-    record.file = value;
-  },
-
-  DA: parseLineCoverage,
-  BRDA: parseBranchCoverage,
-});
-
-function parseRecordLine(record, line) {
-  const separator = line.indexOf(':');
-
-  if (separator === -1) return;
-
-  const field = line.slice(0, separator);
-  const value = line.slice(separator + 1);
-
-  if (SUMMARY_FIELDS.has(field)) {
-    if (record.summary.has(field)) {
-      throw new Error(`Duplicate LCOV summary field: ${field}`);
-    }
-
-    record.summary.set(field, parseCount(value, field));
-    return;
-  }
-
-  if (Object.hasOwn(RECORD_HANDLERS, field)) {
-    RECORD_HANDLERS[field](record, value);
-  }
-}
-
-function validateRecord(record) {
-  if (!record.file) {
-    throw new Error('LCOV record is missing its source file');
-  }
-
-  for (const { hit, found } of METRICS) {
-    const hasHit = record.summary.has(hit);
-    const hasFound = record.summary.has(found);
-
-    if (hasHit !== hasFound) {
-      throw new Error(`Incomplete LCOV metric ${hit}/${found}: ${record.file}`);
-    }
-
-    if (hasHit && record.summary.get(hit) > record.summary.get(found)) {
-      throw new Error(`Invalid LCOV metric ${hit}/${found}: ${record.file}`);
-    }
-  }
-}
-
-export function parseLcov(source) {
-  const records: CoverageRecord[] = [];
-  let record = createRecord();
-
-  for (const line of source.split(/\r?\n/)) {
-    if (line === 'end_of_record') {
-      validateRecord(record);
-      records.push(record);
-      record = createRecord();
-      continue;
-    }
-
-    if (line.trim()) {
-      parseRecordLine(record, line);
-    }
-  }
-
-  if (record.file) {
-    throw new Error('Incomplete LCOV record: missing end_of_record');
-  }
-
-  if (records.length === 0) {
-    throw new Error('No coverage records found in LCOV report');
-  }
-
-  return records;
-}
-
-/**
- * Coverage analysis.
- */
-
-function calculateMetric(covered, total) {
-  return {
-    covered,
-    total,
-    percent: total > 0 ? (covered / total) * 100 : null,
-  };
-}
-
-function extractMetrics(record) {
-  return Object.fromEntries(
-    METRICS.map(({ id, hit, found }) => [
-      id,
-      calculateMetric(record.summary.get(hit) ?? 0, record.summary.get(found) ?? 0),
-    ]),
-  );
-}
-
-function normalizeFile(file, projectRoot) {
-  const path = isAbsolute(file) ? relative(projectRoot, file) : file;
-
-  return path.replaceAll('\\', '/');
-}
-
-function recordedPercentages(metrics: Record<string, ReturnType<typeof calculateMetric>>) {
-  return Object.values(metrics)
-    .map(({ percent }) => percent)
-    .filter((percent) => percent !== null);
-}
-
-function minimumCoverage(metrics) {
-  const percentages = recordedPercentages(metrics);
-
-  return percentages.length ? Math.min(...percentages) : null;
-}
-
-function isPerfect(metrics) {
-  const percentages = recordedPercentages(metrics);
-
-  return percentages.length > 0 && percentages.every((percent) => percent === 100);
-}
-
-function validateThresholds(thresholds) {
-  for (const { id } of METRICS) {
-    const value = thresholds[id];
-
-    if (!Number.isFinite(value) || value < 0 || value > 100) {
-      throw new Error(`Invalid coverage threshold: ${id}`);
-    }
-  }
-}
-
-function evaluateGates(metrics, thresholds) {
-  return Object.fromEntries(
-    METRICS.map(({ id }) => {
-      const percent = metrics[id].percent;
-
-      return [id, percent === null ? null : percent >= thresholds[id]];
-    }),
-  );
-}
-
-function coverageStatus(metrics, thresholds) {
-  const gates = Object.values(evaluateGates(metrics, thresholds));
-
-  if (gates.includes(false)) return 'failed';
-
-  if (gates.every((gate) => gate === null)) {
-    return 'unknown';
-  }
-
-  return isPerfect(metrics) ? 'perfect' : 'passed';
-}
-
-function createFileSummary(record, projectRoot, thresholds) {
-  const metrics = extractMetrics(record);
-
-  return {
-    file: normalizeFile(record.file, projectRoot),
-    metrics,
-    minimum: minimumCoverage(metrics),
-    status: coverageStatus(metrics, thresholds),
-    uncoveredLines: compressRanges(record.uncoveredLines),
-    uncoveredBranches: compressRanges(record.uncoveredBranches),
-  };
-}
-
-function calculateTotals(rows) {
-  return Object.fromEntries(
-    METRICS.map(({ id }) => {
-      const totals = rows.reduce(
-        (sum, row) => ({
-          covered: sum.covered + row.metrics[id].covered,
-          total: sum.total + row.metrics[id].total,
-        }),
-        { covered: 0, total: 0 },
-      );
-
-      return [id, calculateMetric(totals.covered, totals.total)];
-    }),
-  );
-}
-
-function ensureUniqueFiles(rows) {
-  const seen = new Set();
-
-  for (const { file } of rows) {
-    if (seen.has(file)) {
-      throw new Error(`Multiple LCOV records for ${file}; merge LCOV traces first`);
-    }
-
-    seen.add(file);
-  }
-}
-
-export function analyzeCoverage(
-  records,
-  { projectRoot = PROJECT_ROOT, thresholds = QUALITY_THRESHOLDS } = {},
-) {
-  validateThresholds(thresholds);
-
-  const rows = records.map((record) => createFileSummary(record, projectRoot, thresholds));
-
-  ensureUniqueFiles(rows);
-
-  rows.sort(
-    (a, b) => (a.minimum ?? Infinity) - (b.minimum ?? Infinity) || a.file.localeCompare(b.file),
-  );
-
-  const totals = calculateTotals(rows);
-  const gates = evaluateGates(totals, thresholds);
-
-  const summary = {
-    files: rows.length,
-    perfect: 0,
-    passed: 0,
-    failed: 0,
-    unknown: 0,
-  };
-
-  for (const row of rows) {
-    summary[row.status]++;
-  }
-
-  return {
-    rows,
-    totals,
-    gates,
-    thresholds,
-    summary,
-    passed: Object.values(gates).every((gate) => gate === true),
-  };
 }
 
 /**
  * HTML rendering.
  */
-
-function formatPercent(value) {
+function formatPercent(value: number | null): string {
   return value === null ? 'N/A' : `${value.toFixed(2)}%`;
 }
 
-function metricClass(percent, threshold) {
+function metricClass(percent: number | null, threshold: number): string {
   if (percent === null) return 'neutral';
   if (percent === 100) return 'perfect';
   if (percent >= threshold) return 'passed';
@@ -386,7 +42,7 @@ function metricClass(percent, threshold) {
   return 'failed';
 }
 
-function renderProgress(percent) {
+function renderProgress(percent: number | null): string {
   if (percent === null) return '';
 
   return `
@@ -398,7 +54,7 @@ function renderProgress(percent) {
   `;
 }
 
-function renderMetric(metric, threshold) {
+function renderMetric(metric: MetricSummary, threshold: number): string {
   const { percent, covered, total } = metric;
   const status = metricClass(percent, threshold);
 
@@ -411,7 +67,7 @@ function renderMetric(metric, threshold) {
   `;
 }
 
-function renderMetricCards(report) {
+function renderMetricCards(report: CoverageReport): string {
   return METRICS.map(
     ({ id, label }) => `
     <article class="card">
@@ -425,7 +81,7 @@ function renderMetricCards(report) {
   ).join('');
 }
 
-function renderMetricCells(metrics, thresholds) {
+function renderMetricCells(metrics: MetricsById, thresholds: ThresholdsById): string {
   return METRICS.map(
     ({ id }) => `
     <td>
@@ -435,7 +91,7 @@ function renderMetricCells(metrics, thresholds) {
   ).join('');
 }
 
-function renderGaps(row) {
+function renderGaps(row: FileCoverageSummary): string {
   const gaps = [
     ['Lines', row.uncoveredLines],
     ['Branch locations', row.uncoveredBranches],
@@ -455,7 +111,7 @@ function renderGaps(row) {
     : '—';
 }
 
-function renderFileRow(row, thresholds) {
+function renderFileRow(row: FileCoverageSummary, thresholds: ThresholdsById): string {
   return `
     <tr
       data-file="${escapeHtmlText(row.file)}"
@@ -479,7 +135,7 @@ function renderFileRow(row, thresholds) {
   `;
 }
 
-function renderSummary({ summary, passed }) {
+function renderSummary({ summary, passed }: CoverageReport): string {
   return `
     <div class="summary">
       <span>Files: <strong>${summary.files}</strong></span>
@@ -745,7 +401,7 @@ const CLIENT_SCRIPT = `
   update();
 `;
 
-export function renderHtml(report) {
+export function renderHtml(report: CoverageReport): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -847,12 +503,11 @@ export function renderHtml(report) {
 /**
  * File system adapter.
  */
-
 export function generateHtmlReport(
   lcovPath = 'coverage/lcov.info',
   outputPath = 'coverage/index.html',
-  options = {},
-) {
+  options: AnalyzeCoverageOptions = {},
+): string {
   const input = resolve(PROJECT_ROOT, lcovPath);
   const output = resolve(PROJECT_ROOT, outputPath);
 
@@ -870,8 +525,7 @@ export function generateHtmlReport(
 /**
  * CLI adapter.
  */
-
-function runCli() {
+function runCli(): void {
   try {
     const output = generateHtmlReport();
 

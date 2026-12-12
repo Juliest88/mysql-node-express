@@ -22,11 +22,55 @@ const DEFAULTS = Object.freeze({
   maxBuffer: 1024 * 1024,
 });
 
-function isSourceFile(name) {
+type ExecFileFn = (
+  file: string,
+  args: readonly string[],
+  options: { timeout: number; maxBuffer: number; windowsHide: boolean },
+) => Promise<{ stdout: string | Buffer; stderr: string | Buffer }>;
+
+interface SyntaxCheckSuccess {
+  file: string;
+  success: true;
+}
+
+interface SyntaxCheckFailure {
+  file: string;
+  success: false;
+  code: string | number | null;
+  signal: string | null;
+  output: string;
+}
+
+type SyntaxCheckResult = SyntaxCheckSuccess | SyntaxCheckFailure;
+
+interface CheckFileOptions {
+  timeoutMs?: number;
+  execute?: ExecFileFn;
+}
+
+interface CheckSyntaxOptions {
+  roots?: readonly string[];
+  projectRoot?: string;
+  concurrency?: number;
+  timeoutMs?: number;
+  execute?: ExecFileFn;
+}
+
+interface SyntaxCheckReport {
+  success: boolean;
+  checkedCount: number;
+  passedCount: number;
+  failedCount: number;
+  concurrency: number;
+  durationMs: number;
+  failures: SyntaxCheckFailure[];
+}
+
+function isSourceFile(name: string): boolean {
   return SOURCE_EXTENSIONS.has(extname(name));
 }
 
-function shouldSkipDirectory(name) {
+function shouldSkipDirectory(name: string): boolean {
   return name.startsWith('.') || IGNORED_DIRECTORIES.has(name);
 }
 
@@ -34,9 +78,9 @@ function shouldSkipDirectory(name) {
  * Discover source files without traversing ignored directories
  * or symbolic links.
  */
-async function collectDirectory(root) {
+async function collectDirectory(root: string): Promise<string[]> {
   const files: string[] = [];
-  const pending = [root];
+  const pending: string[] = [root];
 
   while (pending.length > 0) {
     const directory = pending.pop()!;
@@ -65,7 +109,7 @@ async function collectDirectory(root) {
   return files;
 }
 
-async function collectOptionalRoot(root) {
+async function collectOptionalRoot(root: string): Promise<string[]> {
   try {
     return await collectDirectory(root);
   } catch (error) {
@@ -77,7 +121,10 @@ async function collectOptionalRoot(root) {
   }
 }
 
-export async function collectFiles(roots = DEFAULT_ROOTS, projectRoot = PROJECT_ROOT) {
+export async function collectFiles(
+  roots: readonly string[] = DEFAULT_ROOTS,
+  projectRoot: string = PROJECT_ROOT,
+): Promise<string[]> {
   const groups = await Promise.all(
     roots.map((root) => collectOptionalRoot(resolve(projectRoot, root))),
   );
@@ -88,7 +135,13 @@ export async function collectFiles(roots = DEFAULT_ROOTS, projectRoot = PROJECT_
 /**
  * Validate execution options before starting subprocesses.
  */
-function validateOptions({ concurrency, timeoutMs }) {
+function validateOptions({
+  concurrency,
+  timeoutMs,
+}: {
+  concurrency: number;
+  timeoutMs: number;
+}): void {
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 32) {
     throw new Error('Invalid syntax check concurrency');
   }
@@ -103,9 +156,12 @@ function validateOptions({ concurrency, timeoutMs }) {
  * Does not execute the source file.
  */
 export async function checkFile(
-  file,
-  { timeoutMs = DEFAULTS.timeoutMs, execute = execFileAsync } = {},
-) {
+  file: string,
+  {
+    timeoutMs = DEFAULTS.timeoutMs,
+    execute = execFileAsync as unknown as ExecFileFn,
+  }: CheckFileOptions = {},
+): Promise<SyntaxCheckResult> {
   try {
     await execute(process.execPath, ['--check', file], {
       timeout: timeoutMs,
@@ -118,7 +174,11 @@ export async function checkFile(
       success: true,
     };
   } catch (error) {
-    const failure = error as NodeJS.ErrnoException & { signal?: string; stderr?: string | Buffer };
+    const failure = error as NodeJS.ErrnoException & {
+      signal?: string | null;
+      stderr?: string | Buffer;
+    };
+
     return {
       file,
       success: false,
@@ -136,19 +196,23 @@ export async function checkFile(
  * Workers share a synchronous cursor and write results
  * to their original positions for deterministic output.
  */
-async function runWorkers(files, worker, concurrency) {
-  const results = new Array(files.length);
+async function runWorkers<TItem, TResult>(
+  items: readonly TItem[],
+  worker: (item: TItem) => Promise<TResult>,
+  concurrency: number,
+): Promise<TResult[]> {
+  const results = new Array<TResult>(items.length);
   let cursor = 0;
 
-  async function consume() {
-    while (cursor < files.length) {
+  async function consume(): Promise<void> {
+    while (cursor < items.length) {
       const index = cursor++;
 
-      results[index] = await worker(files[index]);
+      results[index] = await worker(items[index]);
     }
   }
 
-  const workerCount = Math.min(concurrency, files.length);
+  const workerCount = Math.min(concurrency, items.length);
 
   await Promise.all(Array.from({ length: workerCount }, consume));
 
@@ -165,8 +229,8 @@ export async function checkSyntax({
   projectRoot = PROJECT_ROOT,
   concurrency = DEFAULTS.concurrency,
   timeoutMs = DEFAULTS.timeoutMs,
-  execute = execFileAsync,
-} = {}) {
+  execute = execFileAsync as unknown as ExecFileFn,
+}: CheckSyntaxOptions = {}): Promise<SyntaxCheckReport> {
   validateOptions({ concurrency, timeoutMs });
 
   const started = performance.now();
@@ -182,7 +246,7 @@ export async function checkSyntax({
     concurrency,
   );
 
-  const failures = results.filter((result) => !result.success);
+  const failures = results.filter((result): result is SyntaxCheckFailure => !result.success);
 
   return {
     success: failures.length === 0,
@@ -198,7 +262,7 @@ export async function checkSyntax({
 /**
  * CLI presentation.
  */
-function printReport(report) {
+function printReport(report: SyntaxCheckReport): void {
   for (const failure of report.failures) {
     console.error(`\nSyntax check failed: ${failure.file}`);
 
@@ -218,7 +282,7 @@ function printReport(report) {
   console.log(`Duration: ${report.durationMs}ms | Workers: ${report.concurrency}`);
 }
 
-async function runCli() {
+async function runCli(): Promise<void> {
   try {
     const report = await checkSyntax();
 

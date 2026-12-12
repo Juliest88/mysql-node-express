@@ -1,27 +1,35 @@
 import { domainToASCII } from 'node:url';
 
-import type { NextFunction, Request, Response } from 'express';
+import type { NextFunction, Response } from 'express';
 import type { ValidationChain } from 'express-validator';
 import { body, param, query, validationResult } from 'express-validator';
 
 import { PAGINATION } from '../../config/pagination.ts';
 import { USER_ROLES } from '../../constants/user-role.ts';
 import HttpException from '../../utils/HttpException.utils.ts';
+import type { ValidatedRequest } from './user-validator.types.ts';
 
-export type ValidatedRequest = Request & { validatedBody?: Record<string, unknown> };
+type ValidationErrorDetail = {
+  field: string;
+  message: unknown;
+};
 
-const CONSTRAINTS = Object.freeze({
-  username: Object.freeze({ min: 3, max: 25 }),
-  name: Object.freeze({ min: 3, max: 50 }),
-  email: Object.freeze({ max: 254 }),
-  password: Object.freeze({ min: 8, maxBytes: 72 }),
-  age: Object.freeze({ min: 0, max: 150 }),
-  id: Object.freeze({ min: 1, max: 4_294_967_295 }), // MySQL INT UNSIGNED
+type FieldRulesOptions = {
+  partial: boolean;
+};
+
+const CONSTRAINTS = {
+  username: { min: 3, max: 25 },
+  name: { min: 3, max: 50 },
+  email: { max: 254 },
+  password: { min: 8, maxBytes: 72 },
+  age: { min: 0, max: 150 },
+  id: { min: 1, max: 4_294_967_295 }, // MySQL INT UNSIGNED
   pagination: PAGINATION,
   roles: USER_ROLES,
-});
+} as const;
 
-const CREATE_FIELDS = Object.freeze([
+const CREATE_FIELDS = [
   'username',
   'first_name',
   'last_name',
@@ -29,24 +37,21 @@ const CREATE_FIELDS = Object.freeze([
   'password',
   'confirm_password',
   'age',
-]);
+] as const;
 
-const UPDATE_FIELDS = Object.freeze([...CREATE_FIELDS, 'role']);
-const PERSISTABLE_FIELDS = Object.freeze(
-  UPDATE_FIELDS.filter((field) => field !== 'confirm_password'),
-);
+const UPDATE_FIELDS = [...CREATE_FIELDS, 'role'] as const;
+const PERSISTABLE_FIELDS = UPDATE_FIELDS.filter((field) => field !== 'confirm_password');
 
 const isWithinBcryptByteLimit = (value: string): boolean =>
   Buffer.byteLength(value, 'utf8') <= CONSTRAINTS.password.maxBytes;
 
 /**
  * Rejects non-object bodies, empty payloads, and keys outside the allowlist.
- *
  */
 function requireAllowedKeys(allowedKeys: readonly string[]): ValidationChain {
   const allowedSet = new Set(allowedKeys);
 
-  return body().custom((value) => {
+  return body().custom((value: unknown) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       throw new Error('Request body must be a JSON object');
     }
@@ -73,7 +78,7 @@ function applyEmailRules(chain: ValidationChain): ValidationChain {
     .isEmail({ allow_utf8_local_part: false })
     .withMessage('email must be a valid email address')
     .bail()
-    .customSanitizer((value) => {
+    .customSanitizer((value: string) => {
       const split = value.lastIndexOf('@');
       const domain = domainToASCII(value.slice(split + 1));
       return domain ? value.slice(0, split + 1).toLowerCase() + domain : '';
@@ -92,9 +97,8 @@ function applyBcryptByteLimit(chain: ValidationChain): ValidationChain {
 
 /**
  * Builds field-level validation chains shared between user creation and partial updates.
- *
  */
-function buildUserFieldRules({ partial }: { partial: boolean }): ValidationChain[] {
+function buildUserFieldRules({ partial }: FieldRulesOptions): ValidationChain[] {
   const field = (name: string) =>
     partial
       ? body(name).optional()
@@ -145,12 +149,12 @@ function buildUserFieldRules({ partial }: { partial: boolean }): ValidationChain
   ];
 }
 
-export const createUserSchema = [
+export const createUserSchema: ValidationChain[] = [
   requireAllowedKeys(CREATE_FIELDS),
   ...buildUserFieldRules({ partial: false }),
 ];
 
-export const updateUserSchema = [
+export const updateUserSchema: ValidationChain[] = [
   requireAllowedKeys(UPDATE_FIELDS),
   ...buildUserFieldRules({ partial: true }),
   body('role')
@@ -159,17 +163,19 @@ export const updateUserSchema = [
     .withMessage(`role must be one of: ${CONSTRAINTS.roles.join(', ')}`),
 ];
 
-export const validateLogin = [
+export const validateLogin: ValidationChain[] = [
   requireAllowedKeys(['email', 'password']),
   applyEmailRules(body('email')),
   applyBcryptByteLimit(body('password').isString().bail().notEmpty()),
 ];
 
-export const validateId = param('id').isInt(CONSTRAINTS.id).toInt();
+export const validateId: ValidationChain = param('id').isInt(CONSTRAINTS.id).toInt();
 
-export const validateUsername = param('username').trim().isLength(CONSTRAINTS.username);
+export const validateUsername: ValidationChain = param('username')
+  .trim()
+  .isLength(CONSTRAINTS.username);
 
-export const validateList = [
+export const validateList: ValidationChain[] = [
   query('limit')
     .optional()
     .isString()
@@ -186,7 +192,6 @@ export const validateList = [
 
 /**
  * Picks only defined, persistable fields from a validated request body.
- *
  */
 function extractPersistableBody(bodyData: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(
@@ -199,13 +204,12 @@ function extractPersistableBody(bodyData: Record<string, unknown>): Record<strin
 /**
  * Terminal validation middleware that converts express-validator errors into a 400 HttpException
  * and attaches sanitized persistable fields to `req.validatedBody`.
- *
  */
-export function validate(req: ValidatedRequest, _res: Response, next: NextFunction) {
+export function validate(req: ValidatedRequest, _res: Response, next: NextFunction): void {
   const result = validationResult(req);
 
   if (!result.isEmpty()) {
-    const details = result.array({ onlyFirstError: true }).map((err) => ({
+    const details: ValidationErrorDetail[] = result.array({ onlyFirstError: true }).map((err) => ({
       field: err.type === 'field' ? err.path : 'body',
       message: err.msg,
     }));
@@ -213,6 +217,6 @@ export function validate(req: ValidatedRequest, _res: Response, next: NextFuncti
     return next(new HttpException(400, 'Validation failed', details));
   }
 
-  req.validatedBody = extractPersistableBody(req.body ?? {});
+  req.validatedBody = extractPersistableBody((req.body ?? {}) as Record<string, unknown>);
   next();
 }

@@ -2,25 +2,31 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { TestContext } from 'node:test';
 import { describe, test } from 'node:test';
 
 import { loadConfig } from '../src/config/index.ts';
 
-const BASE_ENV = Object.freeze({
+type LoadConfigOptions = Parameters<typeof loadConfig>[1];
+type AppConfig = ReturnType<typeof loadConfig>;
+
+const BASE_ENV = {
   SECRET_JWT: 'a'.repeat(48),
   DB_HOST: '127.0.0.1',
   DB_USER: 'app_user',
   DB_DATABASE: 'test_db',
-});
+} as const;
 
 const METRICS_TOKEN = 'a'.repeat(64);
 const CERTIFICATE = 'fixture certificate';
 const DB_PASSWORD = 'test-db-password';
 
-const createConfig = (overrides = {}, options = {}) =>
-  loadConfig({ ...BASE_ENV, ...overrides }, options);
+const createConfig = (
+  overrides: Record<string, string | undefined> = {},
+  options: LoadConfigOptions = {},
+): AppConfig => loadConfig({ ...BASE_ENV, ...overrides }, options);
 
-const createCertificate = (t) => {
+const createCertificate = (t: TestContext): string => {
   const directory = mkdtempSync(join(tmpdir(), 'mysql-config-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const certificate = join(directory, 'ca.pem');
@@ -28,7 +34,7 @@ const createCertificate = (t) => {
   return certificate;
 };
 
-const createProductionConfig = (overrides = {}) =>
+const createProductionConfig = (overrides: Record<string, string | undefined> = {}): AppConfig =>
   createConfig(
     {
       NODE_ENV: 'production',
@@ -39,7 +45,7 @@ const createProductionConfig = (overrides = {}) =>
     { readFile: () => CERTIFICATE },
   );
 
-const throwingReadFile = () => {
+const throwingReadFile = (): string => {
   throw new Error('File not found');
 };
 
@@ -124,7 +130,7 @@ describe('Environment validation', () => {
   });
 
   test('rejects invalid numeric configuration', () => {
-    const cases = [
+    const cases: Array<[string, string]> = [
       ['PORT', '0'],
       ['PORT', '65536'],
       ['PORT', '1.5'],
@@ -173,7 +179,7 @@ describe('JWT configuration', () => {
   });
 
   test('enforces minimum secret size for each algorithm', () => {
-    const algorithms = [
+    const algorithms: Array<[string, number]> = [
       ['HS256', 32],
       ['HS384', 48],
       ['HS512', 64],
@@ -274,7 +280,7 @@ describe('Database transport security', () => {
     for (const [key, pattern] of [
       ['DB_TLS_CA', /Unable to read DB_TLS_CA/],
       ['DB_SERVER_PUBLIC_KEY', /Unable to read DB_SERVER_PUBLIC_KEY/],
-    ]) {
+    ] as const) {
       assert.throws(
         () => createConfig({ [key]: 'missing.pem' }, { readFile: throwingReadFile }),
         pattern,
@@ -285,7 +291,11 @@ describe('Database transport security', () => {
   test('rejects empty or invalid certificate contents', () => {
     for (const content of ['', ' ', null]) {
       assert.throws(
-        () => createConfig({ DB_TLS_CA: 'fixture.pem' }, { readFile: () => content }),
+        () =>
+          createConfig(
+            { DB_TLS_CA: 'fixture.pem' },
+            { readFile: () => content as unknown as string },
+          ),
         /DB_TLS_CA must not be empty/,
       );
     }

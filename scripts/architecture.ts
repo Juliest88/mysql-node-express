@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const require = createRequire(new URL('../tools/package.json', import.meta.url));
 
@@ -10,8 +10,80 @@ const SOURCE_ROOT = new URL('../src/', import.meta.url);
 const SOURCE_EXTENSIONS = Object.freeze(['.ts']);
 
 type Rules = Readonly<Record<string, readonly string[]>>;
+type DependencyGraph = Map<string, string[]>;
 
-function freezePolicies(policies: Rules) {
+interface TsModuleShape {
+  default?: TsApi;
+}
+
+interface TsExpressionNode {
+  kind: number;
+  text?: string;
+}
+
+interface TsCallExpressionNode {
+  expression: TsExpressionNode;
+  arguments: readonly TsExpressionNode[];
+  getStart(sourceFile?: unknown): number;
+}
+
+interface TsImportClauseNode {
+  isTypeOnly?: boolean;
+}
+
+interface TsImportOrExportNode {
+  importClause?: TsImportClauseNode;
+  isTypeOnly?: boolean;
+  moduleSpecifier?: TsExpressionNode;
+}
+
+interface TsSourceFile {
+  getLineAndCharacterOfPosition(position: number): { line: number; character: number };
+}
+
+interface TsApi {
+  SyntaxKind: {
+    ImportKeyword: number;
+  };
+  ScriptTarget: {
+    Latest: number;
+  };
+  ScriptKind: {
+    TS: number;
+  };
+  createSourceFile(
+    fileName: string,
+    sourceText: string,
+    languageVersion: number,
+    setParentNodes: boolean,
+    scriptKind: number,
+  ): TsSourceFile;
+  isStringLiteral(node: unknown): node is { text: string };
+  isNoSubstitutionTemplateLiteral(node: unknown): node is { text: string };
+  isCallExpression(node: unknown): node is TsCallExpressionNode;
+  isIdentifier(node: unknown): node is { text: string };
+  isImportDeclaration(node: unknown): node is TsImportOrExportNode;
+  isExportDeclaration(node: unknown): node is TsImportOrExportNode;
+  forEachChild(node: unknown, cbNode: (child: unknown) => void): void;
+}
+
+interface TraversalFrame {
+  file: string;
+  index: number;
+  dependencies: string[];
+}
+
+interface CollectedImports {
+  imports: string[];
+  issues: string[];
+}
+
+interface GraphReadResult {
+  graph: DependencyGraph;
+  issues: string[];
+}
+
+function freezePolicies(policies: Rules): Rules {
   return Object.freeze(
     Object.fromEntries(
       Object.entries(policies).map(([key, values]) => [key, Object.freeze([...values])]),
@@ -19,9 +91,10 @@ function freezePolicies(policies: Rules) {
   );
 }
 
-const LAYER_POLICIES = freezePolicies({
+const LAYER_POLICIES: Rules = freezePolicies({
   'server.ts': ['app.ts', 'config', 'db', 'infrastructure', 'repositories', 'services', 'utils'],
 
+  'app.types.ts': [],
   'app.ts': [
     'config',
     'controllers',
@@ -48,7 +121,7 @@ const LAYER_POLICIES = freezePolicies({
   utils: ['constants'],
 });
 
-const FORBIDDEN_PACKAGES = freezePolicies({
+const FORBIDDEN_PACKAGES: Rules = freezePolicies({
   constants: ['express', 'mysql2', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
 
   models: ['express', 'mysql2', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
@@ -60,36 +133,36 @@ const FORBIDDEN_PACKAGES = freezePolicies({
   controllers: ['mysql2', 'bcryptjs', 'jsonwebtoken'],
 });
 
-function loadTypeScript() {
-  const module = require('typescript');
-  const ts = module.default ?? module;
+function loadTypeScript(): TsApi {
+  const loaded = require('typescript') as TsModuleShape & Partial<TsApi>;
+  const ts = (loaded.default ?? loaded) as Partial<TsApi>;
 
   if (typeof ts.createSourceFile !== 'function' || !ts.ScriptTarget || !ts.ScriptKind) {
     throw new Error('Installed TypeScript package does not expose the required Compiler API');
   }
 
-  return ts;
+  return ts as TsApi;
 }
 
-function layerOf(file) {
+function layerOf(file: string): string {
   return file.split('/')[0];
 }
 
-function normalizePath(root, file) {
+function normalizePath(root: string, file: string): string {
   return relative(root, file).split(sep).join('/');
 }
 
-function isInsideRoot(root, file) {
+function isInsideRoot(root: string, file: string): boolean {
   const path = relative(root, file);
 
   return path !== '' && path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path);
 }
 
-function isSourceFile(file) {
+function isSourceFile(file: string): boolean {
   return SOURCE_EXTENSIONS.some((extension) => file.endsWith(extension));
 }
 
-function packageName(specifier) {
+function packageName(specifier: string): string {
   const parts = specifier.split('/');
 
   return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
@@ -98,8 +171,7 @@ function packageName(specifier) {
 /**
  * Architectural dependency rules.
  */
-
-function validateLayer(file, rules, issues) {
+function validateLayer(file: string, rules: Rules, issues: string[]): boolean {
   const layer = layerOf(file);
 
   if (!Object.hasOwn(rules, layer)) {
@@ -110,7 +182,12 @@ function validateLayer(file, rules, issues) {
   return true;
 }
 
-function validateLayerDependencies(file, imports, rules, issues) {
+function validateLayerDependencies(
+  file: string,
+  imports: readonly string[],
+  rules: Rules,
+  issues: string[],
+): void {
   if (!validateLayer(file, rules, issues)) return;
 
   const sourceLayer = layerOf(file);
@@ -125,7 +202,11 @@ function validateLayerDependencies(file, imports, rules, issues) {
   }
 }
 
-function validateDependencies(graph, rules, issues) {
+function validateDependencies(
+  graph: ReadonlyMap<string, readonly string[]>,
+  rules: Rules,
+  issues: string[],
+): void {
   for (const [file, imports] of graph) {
     validateLayerDependencies(file, imports, rules, issues);
   }
@@ -136,8 +217,7 @@ function validateDependencies(graph, rules, issues) {
  *
  * Detects cycles without recursive stack growth.
  */
-
-function createFrame(graph, file) {
+function createFrame(graph: ReadonlyMap<string, readonly string[]>, file: string): TraversalFrame {
   return {
     file,
     index: 0,
@@ -145,7 +225,12 @@ function createFrame(graph, file) {
   };
 }
 
-function reportCycle(target, active, stack, issues) {
+function reportCycle(
+  target: string,
+  active: ReadonlyMap<string, number>,
+  stack: readonly TraversalFrame[],
+  issues: string[],
+): void {
   const start = active.get(target);
 
   const cycle = [...stack.slice(start).map(({ file }) => file), target];
@@ -153,9 +238,14 @@ function reportCycle(target, active, stack, issues) {
   issues.push(`Circular dependency: ${cycle.join(' -> ')}`);
 }
 
-function traverseGraph(graph, root, visited, issues) {
-  const active = new Map([[root, 0]]);
-  const stack = [createFrame(graph, root)];
+function traverseGraph(
+  graph: ReadonlyMap<string, readonly string[]>,
+  root: string,
+  visited: Set<string>,
+  issues: string[],
+): void {
+  const active = new Map<string, number>([[root, 0]]);
+  const stack: TraversalFrame[] = [createFrame(graph, root)];
 
   while (stack.length > 0) {
     const frame = stack[stack.length - 1];
@@ -181,8 +271,8 @@ function traverseGraph(graph, root, visited, issues) {
   }
 }
 
-function validateCycles(graph, issues) {
-  const visited = new Set();
+function validateCycles(graph: ReadonlyMap<string, readonly string[]>, issues: string[]): void {
+  const visited = new Set<string>();
 
   for (const file of [...graph.keys()].sort()) {
     if (!visited.has(file)) {
@@ -194,8 +284,10 @@ function validateCycles(graph, issues) {
 /**
  * Pure architectural graph validation.
  */
-
-export function checkGraph(graph: ReadonlyMap<string, readonly string[]>, rules = LAYER_POLICIES) {
+export function checkGraph(
+  graph: ReadonlyMap<string, readonly string[]>,
+  rules: Rules = LAYER_POLICIES,
+): string[] {
   const issues: string[] = [];
 
   validateDependencies(graph, rules, issues);
@@ -207,18 +299,17 @@ export function checkGraph(graph: ReadonlyMap<string, readonly string[]>, rules 
 /**
  * AST-based import extraction.
  */
-
-function isLiteralSpecifier(ts, node) {
+function isLiteralSpecifier(ts: TsApi, node: unknown): node is { text: string } {
   return (
     node !== undefined && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
   );
 }
 
-function isImportCall(ts, node) {
+function isImportCall(ts: TsApi, node: unknown): node is TsCallExpressionNode {
   return ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword;
 }
 
-function isRequireCall(ts, node) {
+function isRequireCall(ts: TsApi, node: unknown): node is TsCallExpressionNode {
   return (
     ts.isCallExpression(node) &&
     ts.isIdentifier(node.expression) &&
@@ -226,7 +317,7 @@ function isRequireCall(ts, node) {
   );
 }
 
-function readImportSpecifier(ts, node) {
+function readImportSpecifier(ts: TsApi, node: unknown): unknown {
   if (ts.isImportDeclaration(node) && node.importClause?.isTypeOnly) return undefined;
   if (ts.isExportDeclaration(node) && node.isTypeOnly) return undefined;
   if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
@@ -240,12 +331,12 @@ function readImportSpecifier(ts, node) {
   return undefined;
 }
 
-function collectImports(ts, source, file) {
+function collectImports(ts: TsApi, source: string, file: string): CollectedImports {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 
-  const imports = new Set();
+  const imports = new Set<string>();
   const issues: string[] = [];
-  const pending = [tree];
+  const pending: unknown[] = [tree];
 
   while (pending.length > 0) {
     const node = pending.pop();
@@ -254,7 +345,8 @@ function collectImports(ts, source, file) {
     if (isLiteralSpecifier(ts, specifier)) {
       imports.add(specifier.text);
     } else if (isImportCall(ts, node) || isRequireCall(ts, node)) {
-      const { line } = tree.getLineAndCharacterOfPosition(node.getStart(tree));
+      const callNode = node as TsCallExpressionNode;
+      const { line } = tree.getLineAndCharacterOfPosition(callNode.getStart(tree));
 
       issues.push(`Non-literal module import: ${file}:${line + 1}`);
     }
@@ -273,8 +365,7 @@ function collectImports(ts, source, file) {
 /**
  * Module resolution.
  */
-
-function validateExternalImport(file, specifier, issues) {
+function validateExternalImport(file: string, specifier: string, issues: string[]): void {
   const layer = layerOf(file);
   const blocked = FORBIDDEN_PACKAGES[layer] ?? [];
 
@@ -283,11 +374,16 @@ function validateExternalImport(file, specifier, issues) {
   }
 }
 
-function resolveLocalImport(root, file, specifier, issues) {
+function resolveLocalImport(
+  root: string,
+  file: string,
+  specifier: string,
+  issues: string[],
+): string | undefined {
   const source = normalizePath(root, file);
   const candidate = resolve(dirname(file), specifier);
 
-  let target;
+  let target: string;
 
   try {
     target = realpathSync(candidate);
@@ -308,7 +404,12 @@ function resolveLocalImport(root, file, specifier, issues) {
   return normalizePath(root, target);
 }
 
-function resolveImport(root, file, specifier, issues) {
+function resolveImport(
+  root: string,
+  file: string,
+  specifier: string,
+  issues: string[],
+): string | undefined {
   if (specifier.startsWith('.')) {
     return resolveLocalImport(root, file, specifier, issues);
   }
@@ -327,8 +428,7 @@ function resolveImport(root, file, specifier, issues) {
 /**
  * File system adapter.
  */
-
-function discoverFiles(root) {
+function discoverFiles(root: string): string[] {
   return readdirSync(root, {
     recursive: true,
     withFileTypes: true,
@@ -338,7 +438,7 @@ function discoverFiles(root) {
     .sort();
 }
 
-function readModule(ts, root, file, issues) {
+function readModule(ts: TsApi, root: string, file: string, issues: string[]): string[] {
   const relativePath = normalizePath(root, file);
   const source = readFileSync(file, 'utf8');
   const result = collectImports(ts, source, relativePath);
@@ -347,17 +447,17 @@ function readModule(ts, root, file, issues) {
 
   const dependencies = result.imports
     .map((specifier) => resolveImport(root, file, specifier, issues))
-    .filter((target) => target !== undefined);
+    .filter((target): target is string => target !== undefined);
 
   return [...new Set(dependencies)].sort();
 }
 
-export function readGraph(root) {
+export function readGraph(root: string): GraphReadResult {
   const ts = loadTypeScript();
   const sourceRoot = realpathSync(resolve(root));
 
-  const graph = new Map();
-  const issues = [];
+  const graph: DependencyGraph = new Map();
+  const issues: string[] = [];
 
   for (const file of discoverFiles(sourceRoot)) {
     const relativePath = normalizePath(sourceRoot, file);
@@ -374,10 +474,9 @@ export function readGraph(root) {
 /**
  * CLI entry point.
  */
-
-function runCli() {
+function runCli(): void {
   try {
-    const { graph, issues } = readGraph(require('node:url').fileURLToPath(SOURCE_ROOT));
+    const { graph, issues } = readGraph(fileURLToPath(SOURCE_ROOT));
 
     const violations = [...new Set([...issues, ...checkGraph(graph)])].sort();
 

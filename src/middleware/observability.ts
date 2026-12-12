@@ -1,52 +1,41 @@
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 
-import type { NextFunction, Request, Response } from 'express';
+import type {
+  AuthEvents,
+  AuthMetrics,
+  Observability,
+  ObservabilityMiddleware,
+} from './observability.types.ts';
 
-export interface Logger {
+interface Logger {
   info?: (message: string, meta?: Record<string, unknown>) => void;
 }
 
-export interface HistogramEntry {
+interface HistogramEntry {
   count: number;
   sum: number;
-  buckets: number[];
+  buckets: Array<{ limit: number; count: number }>;
 }
 
-export interface AuthEvents {
-  registrations: number;
-  loginSuccesses: number;
-  loginFailures: number;
-}
-
-export interface RequestMetrics {
+interface RequestMetrics {
   record: (status: number, duration: number) => void;
   entries: () => IterableIterator<[string, HistogramEntry]>;
 }
 
-export interface AuthMetrics {
-  registered: () => void;
-  loginSucceeded: () => void;
-  loginRejected: () => void;
-  snapshot: () => AuthEvents;
-}
-
-export type ObservableRequest = Request & { requestId?: string };
-
-const BUCKETS = Object.freeze([5, 10, 25, 50, 100, 250, 500, 1000, 5000]);
+const BUCKETS = [5, 10, 25, 50, 100, 250, 500, 1000, 5000] as const;
 const HISTOGRAM_METRIC = 'http_request_duration_seconds';
 
 /**
  * Creates request tracking middleware, auth counters, and a Prometheus metrics renderer.
- *
  */
-export function createObservability(logger: Logger) {
+export function createObservability(logger: Logger): Observability {
   const requestMetrics = createRequestMetrics();
   const authMetrics = createAuthMetrics();
 
   return {
     middleware: createMiddleware(logger, requestMetrics),
-    metrics: () => renderMetrics(requestMetrics, authMetrics),
+    metrics: (): string => renderMetrics(requestMetrics, authMetrics),
     authMetrics,
   };
 }
@@ -55,21 +44,21 @@ function createRequestMetrics(): RequestMetrics {
   const counts: Map<string, HistogramEntry> = new Map();
 
   return {
-    record(status, duration) {
+    record(status, duration): void {
       const key = String(status);
       const entry = counts.get(key) ?? {
         count: 0,
         sum: 0,
-        buckets: BUCKETS.map(() => 0),
+        buckets: BUCKETS.map((limit) => ({ limit, count: 0 })),
       };
 
       entry.count++;
       entry.sum += duration;
-      BUCKETS.forEach((limit, index) => {
-        if (duration <= limit) {
-          entry.buckets[index]++;
+      for (const bucket of entry.buckets) {
+        if (duration <= bucket.limit) {
+          bucket.count++;
         }
-      });
+      }
 
       counts.set(key, entry);
     },
@@ -88,26 +77,23 @@ function createAuthMetrics(): AuthMetrics {
   };
 
   return {
-    registered() {
+    registered(): void {
       authEvents.registrations++;
     },
-    loginSucceeded() {
+    loginSucceeded(): void {
       authEvents.loginSuccesses++;
     },
-    loginRejected() {
+    loginRejected(): void {
       authEvents.loginFailures++;
     },
-    snapshot() {
+    snapshot(): AuthEvents {
       return { ...authEvents };
     },
   };
 }
 
-function createMiddleware(
-  logger: Logger,
-  requestMetrics: RequestMetrics,
-): (req: ObservableRequest, res: Response, next: NextFunction) => void {
-  return function middleware(req, res, next) {
+function createMiddleware(logger: Logger, requestMetrics: RequestMetrics): ObservabilityMiddleware {
+  return function middleware(req, res, next): void {
     const requestId = randomUUID();
     const started = performance.now();
     req.requestId = requestId;
@@ -115,7 +101,7 @@ function createMiddleware(
 
     let recorded = false;
 
-    function record(aborted: boolean) {
+    function record(aborted: boolean): void {
       if (recorded) {
         return;
       }
@@ -158,12 +144,10 @@ function renderMetrics(requestMetrics: RequestMetrics, authMetrics: AuthMetrics)
   return `${lines.join('\n')}\n`;
 }
 
-function appendHistogram(lines: string[], status: string, entry: HistogramEntry) {
-  BUCKETS.forEach((limit, index) => {
-    lines.push(
-      `${HISTOGRAM_METRIC}_bucket{status="${status}",le="${limit / 1000}"} ${entry.buckets[index]}`,
-    );
-  });
+function appendHistogram(lines: string[], status: string, entry: HistogramEntry): void {
+  for (const { limit, count } of entry.buckets) {
+    lines.push(`${HISTOGRAM_METRIC}_bucket{status="${status}",le="${limit / 1000}"} ${count}`);
+  }
   lines.push(
     `${HISTOGRAM_METRIC}_bucket{status="${status}",le="+Inf"} ${entry.count}`,
     `${HISTOGRAM_METRIC}_count{status="${status}"} ${entry.count}`,

@@ -1,47 +1,50 @@
 import { createHash, randomBytes } from 'node:crypto';
 
-import type { createRefreshTokenRepository } from '../repositories/refresh-token.repository.ts';
 import HttpException from '../utils/HttpException.utils.ts';
-import type { TokenSigner } from './user.service.ts';
+import type { TokenSigner } from './auth.ports.ts';
+import type { RefreshRepository, RefreshSessions } from './refresh-token.ports.ts';
+import type { RefreshResponse } from './refresh-token.types.ts';
 
-export type { TokenSigner };
-
-export type RefreshRepository = ReturnType<typeof createRefreshTokenRepository>;
-
-const LIFETIME_SECONDS = 7 * 24 * 60 * 60;
-const generateToken = () => randomBytes(32).toString('base64url');
-
-const hashToken = (token: string) => createHash('sha256').update(token).digest();
-
-export function createRefreshTokenService({
-  repository,
-  tokens,
-}: {
+interface RefreshTokenServiceDependencies {
   repository: RefreshRepository;
   tokens: TokenSigner;
-}) {
-  return {
-    async issue(userId: number, authVersion: number) {
-      const token = generateToken();
-      await repository.issue({
-        hash: hashToken(token),
-        family: randomBytes(16),
-        userId,
-        authVersion,
-        lifetimeSeconds: LIFETIME_SECONDS,
-      });
-      return token;
-    },
+}
 
-    async refresh(refreshToken: string) {
-      const replacement = generateToken();
-      const session = await repository.rotate(hashToken(refreshToken), hashToken(replacement));
-      if (!session) throw new HttpException(401, 'Invalid or expired refresh token');
+const LIFETIME_SECONDS = 7 * 24 * 60 * 60;
+const generateToken = (): string => randomBytes(32).toString('base64url');
 
-      return {
-        token: await tokens.sign(session.userId, session.authVersion),
-        refresh_token: replacement,
-      };
-    },
-  };
+const hashToken = (token: string): Buffer => createHash('sha256').update(token).digest();
+
+/** Issues and rotates refresh sessions without depending on SQL or Express. */
+export class RefreshTokenService implements RefreshSessions {
+  readonly #repository: RefreshRepository;
+  readonly #tokens: TokenSigner;
+
+  constructor({ repository, tokens }: RefreshTokenServiceDependencies) {
+    this.#repository = repository;
+    this.#tokens = tokens;
+  }
+
+  async issue(userId: number, authVersion: number): Promise<string> {
+    const token = generateToken();
+    await this.#repository.issue({
+      hash: hashToken(token),
+      family: randomBytes(16),
+      userId,
+      authVersion,
+      lifetimeSeconds: LIFETIME_SECONDS,
+    });
+    return token;
+  }
+
+  async refresh(refreshToken: string): Promise<RefreshResponse> {
+    const replacement = generateToken();
+    const session = await this.#repository.rotate(hashToken(refreshToken), hashToken(replacement));
+    if (!session) throw new HttpException(401, 'Invalid or expired refresh token');
+
+    return {
+      token: await this.#tokens.sign(session.userId, session.authVersion),
+      refresh_token: replacement,
+    };
+  }
 }

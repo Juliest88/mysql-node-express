@@ -4,21 +4,49 @@ import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { migrate } from '../src/db/migrate.ts';
 
+type MigrationConnection = Parameters<typeof migrate>[0];
+
+interface MigrationRecord {
+  version: string;
+  checksum: string;
+}
+
+interface IndexRow {
+  Column_name: string;
+  Key_name: string;
+  Non_unique: number;
+  Seq_in_index: number;
+  Sub_part: number | null;
+}
+
+interface InvalidSchemaCase {
+  Non_unique?: number;
+  Seq_in_index?: number;
+  Sub_part?: number | null;
+  composite?: boolean;
+}
+
+interface FakeConnection {
+  query(sql: string, params?: unknown[]): Promise<unknown>;
+  execute(sql: string, params?: [string, string]): Promise<unknown>;
+}
+
 const TEST_DB = 'test_db';
 
-const readMigrationChecksum = (file) =>
+const readMigrationChecksum = (file: string): string =>
   createHash('sha256')
     .update(readFileSync(new URL(`../src/db/migrations/${file}`, import.meta.url)))
     .digest('hex');
 
 const USERS_MIGRATION_CHECKSUM = readMigrationChecksum('001-users.sql');
 const AUTH_VERSION_CHECKSUM = readMigrationChecksum('002-auth-version.sql');
-const REFRESH_MIGRATION = {
+const REFRESH_MIGRATION: MigrationRecord = {
   version: '003-refresh-tokens',
   checksum: readMigrationChecksum('003-refresh-tokens.sql'),
 };
@@ -37,20 +65,20 @@ const LEGACY_BASE_COLUMNS = [
 const UNIQUE_INDEX_COLUMNS = ['id', 'username', 'email'];
 
 /** Creates an in-memory fake MySQL connection and records executed statements and history. */
-function createMigrationFixture(initialHistory = []) {
-  const history = [...initialHistory];
-  const names = [...LEGACY_BASE_COLUMNS];
-  const statements = [];
+function createMigrationFixture(initialHistory: MigrationRecord[] = []) {
+  const history: MigrationRecord[] = [...initialHistory];
+  const names: string[] = [...LEGACY_BASE_COLUMNS];
+  const statements: string[] = [];
 
-  const connection = {
-    async query(sql) {
+  const connection: FakeConnection = {
+    async query(sql: string): Promise<unknown> {
       statements.push(sql);
 
       if (sql.includes('GET_LOCK')) return [[{ acquired: 1 }]];
       if (sql.includes('information_schema.COLUMNS')) return [names.map((name) => ({ name }))];
       if (sql.includes('SHOW INDEX')) {
         return [
-          UNIQUE_INDEX_COLUMNS.map((name) => ({
+          UNIQUE_INDEX_COLUMNS.map((name): IndexRow => ({
             Column_name: name,
             Key_name: name,
             Non_unique: 0,
@@ -66,13 +94,21 @@ function createMigrationFixture(initialHistory = []) {
 
       return [[]];
     },
-    async execute(sql, [version, hash]) {
+    async execute(sql: string, params?: [string, string]): Promise<unknown> {
       statements.push(sql);
+      const [version, hash] = params ?? ['', ''];
       history.push({ version, checksum: hash });
+      return [[]];
     },
   };
 
-  return { connection, statements, history, names };
+  return {
+    connection: connection as unknown as MigrationConnection,
+    rawConnection: connection,
+    statements,
+    history,
+    names,
+  };
 }
 
 test('legacy migration adds missing timestamps and is repeatable', async () => {
@@ -96,17 +132,17 @@ test('migration refuses altered checksum and releases lock', async () => {
   ]);
 
   await assert.rejects(migrate(connection, TEST_DB), /history mismatch/);
-  assert.ok(statements.at(-1).includes('RELEASE_LOCK'));
+  assert.ok(statements.at(-1)?.includes('RELEASE_LOCK'));
   assert.ok(!statements.some((sql) => sql.startsWith('ALTER TABLE')));
 });
 
 test('migration rejects invalid locks without modifying the schema', async () => {
-  const { connection, statements } = createMigrationFixture();
+  const { connection, rawConnection, statements } = createMigrationFixture();
 
   await assert.rejects(migrate(connection, 'x'.repeat(65)), /too long/);
   assert.deepEqual(statements, []);
 
-  connection.query = async (sql) => {
+  rawConnection.query = async (sql: string): Promise<unknown> => {
     assert.match(sql, /GET_LOCK/);
     return [[{ acquired: 0 }]];
   };
@@ -115,7 +151,7 @@ test('migration rejects invalid locks without modifying the schema', async () =>
 });
 
 test('migration rejects missing columns and unsafe unique indexes and releases lock', async () => {
-  const invalidSchemas = [
+  const invalidSchemas: Array<InvalidSchemaCase | null> = [
     null,
     { Non_unique: 1 },
     { Seq_in_index: 2 },
@@ -124,16 +160,16 @@ test('migration rejects missing columns and unsafe unique indexes and releases l
   ];
 
   for (const index of invalidSchemas) {
-    const { connection, statements } = createMigrationFixture();
-    const baseQuery = connection.query;
+    const { connection, rawConnection, statements } = createMigrationFixture();
+    const baseQuery = rawConnection.query.bind(rawConnection);
 
-    connection.query = async (sql) => {
-      const result = await baseQuery(sql);
+    rawConnection.query = async (sql: string): Promise<unknown> => {
+      const result = (await baseQuery(sql)) as [Array<Record<string, unknown>>];
       if (index === null && sql.includes('information_schema.COLUMNS')) {
         return [result[0].filter(({ name }) => name !== 'email')];
       }
       if (index && sql.includes('SHOW INDEX')) {
-        const rows = result[0];
+        const rows = result[0] as unknown as IndexRow[];
         if (index.composite) {
           rows.push({ ...rows[0], Column_name: 'age', Seq_in_index: 2 });
         } else {
@@ -144,11 +180,11 @@ test('migration rejects missing columns and unsafe unique indexes and releases l
     };
 
     await assert.rejects(migrate(connection, TEST_DB), /Unsupported legacy schema/);
-    assert.match(statements.at(-1), /RELEASE_LOCK/);
+    assert.match(statements.at(-1) ?? '', /RELEASE_LOCK/);
   }
 });
 
-test('fresh baseline executes SQL and later migrations run in order', async (t) => {
+test('fresh baseline executes SQL and later migrations run in order', async (t: TestContext) => {
   const tempDir = await mkdtemp(join(tmpdir(), 'mysql-migrations-'));
   t.after(() => rm(tempDir, { recursive: true, force: true }));
 
@@ -162,11 +198,11 @@ test('fresh baseline executes SQL and later migrations run in order', async (t) 
   await writeFile(join(tempDir, '002-extra.sql'), extraSql);
   await writeFile(join(tempDir, 'ignored.txt'), 'not a migration');
 
-  const { connection, statements, history } = createMigrationFixture();
-  const baseQuery = connection.query;
+  const { connection, rawConnection, statements, history } = createMigrationFixture();
+  const baseQuery = rawConnection.query.bind(rawConnection);
   let isFreshSchema = true;
 
-  connection.query = async (statement) => {
+  rawConnection.query = async (statement: string): Promise<unknown> => {
     const result = await baseQuery(statement);
     if (statement.includes('information_schema.COLUMNS') && isFreshSchema) {
       return [[]];
@@ -188,7 +224,7 @@ test('fresh baseline executes SQL and later migrations run in order', async (t) 
 });
 
 test('migration refuses unknown versions and incomplete applied schemas', async () => {
-  const invalidHistories = [
+  const invalidHistories: MigrationRecord[][] = [
     [{ version: '999-unknown', checksum: USERS_MIGRATION_CHECKSUM }],
     [
       { version: '001-users', checksum: USERS_MIGRATION_CHECKSUM },
@@ -201,7 +237,7 @@ test('migration refuses unknown versions and incomplete applied schemas', async 
     const { connection, statements } = createMigrationFixture(history);
 
     await assert.rejects(migrate(connection, TEST_DB), /history mismatch|timestamps missing/);
-    assert.match(statements.at(-1), /RELEASE_LOCK/);
+    assert.match(statements.at(-1) ?? '', /RELEASE_LOCK/);
   }
 });
 
@@ -231,13 +267,13 @@ test('migration detects a missing recorded credential version column', async () 
 });
 
 test('a failed migration is not recorded and releases the advisory lock', async () => {
-  const { connection, statements, names, history } = createMigrationFixture([
+  const { connection, rawConnection, statements, names, history } = createMigrationFixture([
     { version: '001-users', checksum: USERS_MIGRATION_CHECKSUM },
   ]);
   names.push('created_at', 'updated_at');
-  const baseQuery = connection.query;
+  const baseQuery = rawConnection.query.bind(rawConnection);
 
-  connection.query = async (sql) => {
+  rawConnection.query = async (sql: string): Promise<unknown> => {
     if (sql.includes('ADD COLUMN auth_version')) {
       throw new Error('DDL failed');
     }
@@ -249,5 +285,5 @@ test('a failed migration is not recorded and releases the advisory lock', async 
     history.map(({ version }) => version),
     ['001-users'],
   );
-  assert.match(statements.at(-1), /RELEASE_LOCK/);
+  assert.match(statements.at(-1) ?? '', /RELEASE_LOCK/);
 });

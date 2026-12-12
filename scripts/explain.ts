@@ -6,11 +6,112 @@ import { loadConfig } from '../src/config/index.ts';
 import { createDatabase } from '../src/db/index.ts';
 import { USER_PUBLIC_FIELDS } from '../src/models/user.model.ts';
 
+type JsonRecord = Record<string, unknown>;
+type QueryParams = readonly unknown[];
+
+interface QueryDefinition {
+  readonly name: string;
+  readonly sql: string;
+  readonly params: QueryParams;
+}
+
+interface RequiredIndexSpec {
+  readonly column: string;
+  readonly name?: string;
+  readonly unique: boolean;
+}
+
+interface NormalizedIndex {
+  name: string;
+  unique: boolean;
+  visible: boolean;
+  type: string | null;
+  columns: Array<string | null>;
+  fullLength: boolean;
+}
+
+interface IndexValidationIssue {
+  code: 'MISSING_REQUIRED_INDEX';
+  column: string;
+  message: string;
+}
+
+interface NormalizedPlanRow {
+  table: string | null;
+  accessType: string | null;
+  selectedIndex: string | null;
+  possibleIndexes: string | null;
+  estimatedRows: number | null;
+  filteredPercent: number | null;
+  extra: string;
+}
+
+interface PlanWarning {
+  code: 'FULL_TABLE_SCAN' | 'FULL_INDEX_SCAN' | 'FILESORT' | 'TEMPORARY_TABLE';
+  query: string;
+  message: string;
+}
+
+interface PlanInspectionResult {
+  plan: NormalizedPlanRow[];
+  warnings: PlanWarning[];
+}
+
+interface InspectedQueryReport {
+  name: string;
+  plan: NormalizedPlanRow[];
+  jsonPlan: JsonRecord;
+  runtimePlan: string | null;
+  warnings: PlanWarning[];
+}
+
+interface ExplainReportSummary {
+  queries: number;
+  indexes: number;
+  errors: number;
+  warnings: number;
+}
+
+interface ExplainReport {
+  schemaVersion: 1;
+  generatedAt: string;
+  strict: boolean;
+  analyze: boolean;
+  success: boolean;
+  summary: ExplainReportSummary;
+  indexes: NormalizedIndex[];
+  queries: InspectedQueryReport[];
+  issues: IndexValidationIssue[];
+  warnings: PlanWarning[];
+}
+
+interface RunExplainOptions {
+  strict?: boolean;
+  analyze?: boolean;
+}
+
+interface ExplainOptions {
+  readonly strict: boolean;
+  readonly analyze: boolean;
+}
+
+interface DatabaseAdapter {
+  query(sql: string, params?: QueryParams): Promise<unknown>;
+  close(): Promise<void>;
+}
+
+interface PlanRuleContext {
+  name: string;
+  row: NormalizedPlanRow;
+}
+
+type PlanRule = (context: PlanRuleContext, warnings: PlanWarning[]) => void;
+
 const REPORT_PATH = fileURLToPath(new URL('../coverage/query-plans.json', import.meta.url));
 
 const PUBLIC_COLUMNS = USER_PUBLIC_FIELDS.join(', ');
 
-function defineQuery(name, sql, params) {
+function defineQuery(name: string, sql: string, params: readonly unknown[]): QueryDefinition {
   return Object.freeze({
     name,
     sql: sql.trim(),
@@ -18,7 +119,7 @@ function defineQuery(name, sql, params) {
   });
 }
 
-const QUERIES = Object.freeze([
+const QUERIES: readonly QueryDefinition[] = Object.freeze([
   defineQuery(
     'cursor pagination',
     `SELECT ${PUBLIC_COLUMNS}
@@ -48,7 +149,7 @@ const QUERIES = Object.freeze([
   ),
 ]);
 
-const REQUIRED_INDEXES = Object.freeze([
+const REQUIRED_INDEXES: readonly RequiredIndexSpec[] = Object.freeze([
   Object.freeze({
     column: 'id',
     name: 'PRIMARY',
@@ -67,12 +168,11 @@ const REQUIRED_INDEXES = Object.freeze([
 /**
  * Shared validation utilities.
  */
-
-function isObject(value) {
+function isObject(value: unknown): value is JsonRecord {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function toNullableNumber(value) {
+function toNullableNumber(value: unknown): number | null {
   if (value === null || value === undefined || value === '') {
     return null;
   }
@@ -82,7 +182,7 @@ function toNullableNumber(value) {
   return Number.isFinite(number) ? number : null;
 }
 
-function requireRows(rows, context) {
+function requireRows(rows: unknown, context: string): JsonRecord[] {
   if (!Array.isArray(rows) || rows.length === 0) {
     throw new Error(`Empty or invalid result: ${context}`);
   }
@@ -97,46 +197,41 @@ function requireRows(rows, context) {
 /**
  * Index inspection.
  */
-
-function groupIndexes(rows) {
-  const indexes = new Map();
+function groupIndexes(rows: readonly JsonRecord[]): Map<string, JsonRecord[]> {
+  const indexes = new Map<string, JsonRecord[]>();
 
   for (const row of rows) {
     const name = row.Key_name;
 
-    if (!name) {
+    if (typeof name !== 'string' || name.length === 0) {
       throw new Error('Invalid index metadata: missing Key_name');
     }
 
-    if (!indexes.has(name)) {
-      indexes.set(name, []);
+    const entries = indexes.get(name);
+    if (entries) {
+      entries.push(row);
+    } else {
+      indexes.set(name, [row]);
     }
-
-    indexes.get(name).push(row);
   }
 
   return indexes;
 }
 
-function normalizeIndex(name, entries) {
+function normalizeIndex(name: string, entries: readonly JsonRecord[]): NormalizedIndex {
   const columns = [...entries].sort((a, b) => Number(a.Seq_in_index) - Number(b.Seq_in_index));
 
   return {
     name,
-
     unique: columns.every((row) => toNullableNumber(row.Non_unique) === 0),
-
     visible: columns.every((row) => row.Visible === 'YES'),
-
-    type: columns[0].Index_type ?? null,
-
-    columns: columns.map((row) => row.Column_name ?? null),
-
+    type: typeof columns[0].Index_type === 'string' ? columns[0].Index_type : null,
+    columns: columns.map((row) => (typeof row.Column_name === 'string' ? row.Column_name : null)),
     fullLength: columns.every((row) => row.Sub_part === null || row.Sub_part === undefined),
   };
 }
 
-export function normalizeIndexes(rows) {
+export function normalizeIndexes(rows: unknown): NormalizedIndex[] {
   if (!Array.isArray(rows) || !rows.every(isObject)) {
     throw new Error('Invalid index metadata');
   }
@@ -146,7 +241,7 @@ export function normalizeIndexes(rows) {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function matchesIndex(index, requirement) {
+function matchesIndex(index: NormalizedIndex, requirement: RequiredIndexSpec): boolean {
   return (
     (!requirement.name || index.name === requirement.name) &&
     index.unique === requirement.unique &&
@@ -158,7 +253,7 @@ function matchesIndex(index, requirement) {
   );
 }
 
-export function validateIndexes(indexes) {
+export function validateIndexes(indexes: readonly NormalizedIndex[]): IndexValidationIssue[] {
   return REQUIRED_INDEXES.filter(
     (requirement) => !indexes.some((index) => matchesIndex(index, requirement)),
   ).map(({ column }) => ({
@@ -171,26 +266,19 @@ export function validateIndexes(indexes) {
 /**
  * Execution plan normalization.
  */
-
-function normalizePlanRow(row) {
+function normalizePlanRow(row: JsonRecord): NormalizedPlanRow {
   return {
-    table: row.table ?? null,
-
-    accessType: row.type ?? null,
-
-    selectedIndex: row.key ?? null,
-
-    possibleIndexes: row.possible_keys ?? null,
-
+    table: typeof row.table === 'string' ? row.table : null,
+    accessType: typeof row.type === 'string' ? row.type : null,
+    selectedIndex: typeof row.key === 'string' ? row.key : null,
+    possibleIndexes: typeof row.possible_keys === 'string' ? row.possible_keys : null,
     estimatedRows: toNullableNumber(row.rows),
-
     filteredPercent: toNullableNumber(row.filtered),
-
     extra: String(row.Extra ?? ''),
   };
 }
 
-function createWarning(code, query, message) {
+function createWarning(code: PlanWarning['code'], query: string, message: string): PlanWarning {
   return {
     code,
     query,
@@ -201,8 +289,7 @@ function createWarning(code, query, message) {
 /**
  * Execution plan rules.
  */
-
-function inspectFullTableScan({ name, row }, warnings) {
+function inspectFullTableScan({ name, row }: PlanRuleContext, warnings: PlanWarning[]): void {
   if (row.accessType !== 'ALL') return;
 
   warnings.push(
@@ -210,7 +297,7 @@ function inspectFullTableScan({ name, row }, warnings) {
   );
 }
 
-function inspectFullIndexScan({ name, row }, warnings) {
+function inspectFullIndexScan({ name, row }: PlanRuleContext, warnings: PlanWarning[]): void {
   if (row.accessType !== 'index') return;
 
   warnings.push(
@@ -222,26 +309,26 @@ function inspectFullIndexScan({ name, row }, warnings) {
   );
 }
 
-function inspectFilesort({ name, row }, warnings) {
+function inspectFilesort({ name, row }: PlanRuleContext, warnings: PlanWarning[]): void {
   if (!/\bUsing filesort\b/i.test(row.extra)) return;
 
   warnings.push(createWarning('FILESORT', name, 'Execution plan requires an additional sort'));
 }
 
-function inspectTemporaryTable({ name, row }, warnings) {
+function inspectTemporaryTable({ name, row }: PlanRuleContext, warnings: PlanWarning[]): void {
   if (!/\bUsing temporary\b/i.test(row.extra)) return;
 
   warnings.push(createWarning('TEMPORARY_TABLE', name, 'Execution plan uses a temporary table'));
 }
 
-const PLAN_RULES = Object.freeze([
+const PLAN_RULES: readonly PlanRule[] = Object.freeze([
   inspectFullTableScan,
   inspectFullIndexScan,
   inspectFilesort,
   inspectTemporaryTable,
 ]);
 
-function deduplicateWarnings(warnings) {
+function deduplicateWarnings(warnings: readonly PlanWarning[]): PlanWarning[] {
   return [
     ...new Map(
       warnings.map((warning) => [`${warning.code}:${warning.query}:${warning.message}`, warning]),
@@ -249,13 +336,13 @@ function deduplicateWarnings(warnings) {
   ];
 }
 
-export function inspectPlan(name, rows) {
+export function inspectPlan(name: string, rows: unknown): PlanInspectionResult {
   const plan = requireRows(rows, name).map(normalizePlanRow);
 
-  const warnings = [];
+  const warnings: PlanWarning[] = [];
 
   for (const row of plan) {
-    const context = { name, row };
+    const context: PlanRuleContext = { name, row };
 
     for (const rule of PLAN_RULES) {
       rule(context, warnings);
@@ -271,8 +358,7 @@ export function inspectPlan(name, rows) {
 /**
  * MySQL EXPLAIN adapters.
  */
-
-function extractExplainValue(rows) {
+function extractExplainValue(rows: unknown): unknown {
   const [row] = requireRows(rows, 'EXPLAIN');
 
   const value = row.EXPLAIN ?? Object.values(row)[0];
@@ -284,18 +370,21 @@ function extractExplainValue(rows) {
   return value;
 }
 
-async function readTraditionalPlan(db, query) {
+async function readTraditionalPlan(
+  db: DatabaseAdapter,
+  query: QueryDefinition,
+): Promise<PlanInspectionResult> {
   const rows = await db.query(`EXPLAIN FORMAT=TRADITIONAL ${query.sql}`, query.params);
 
   return inspectPlan(query.name, rows);
 }
 
-async function readJsonPlan(db, query) {
+async function readJsonPlan(db: DatabaseAdapter, query: QueryDefinition): Promise<JsonRecord> {
   const rows = await db.query(`EXPLAIN FORMAT=JSON ${query.sql}`, query.params);
 
   const value = extractExplainValue(rows);
 
-  const plan = typeof value === 'string' ? JSON.parse(value) : value;
+  const plan: unknown = typeof value === 'string' ? JSON.parse(value) : value;
 
   if (!isObject(plan)) {
     throw new Error(`Invalid JSON execution plan: ${query.name}`);
@@ -304,7 +393,7 @@ async function readJsonPlan(db, query) {
   return plan;
 }
 
-async function readRuntimePlan(db, query) {
+async function readRuntimePlan(db: DatabaseAdapter, query: QueryDefinition): Promise<string> {
   const rows = await db.query(`EXPLAIN ANALYZE FORMAT=TREE ${query.sql}`, query.params);
 
   const plan = extractExplainValue(rows);
@@ -319,8 +408,11 @@ async function readRuntimePlan(db, query) {
 /**
  * Query diagnostics orchestration.
  */
-
-async function inspectQuery(db, query, analyze) {
+async function inspectQuery(
+  db: DatabaseAdapter,
+  query: QueryDefinition,
+  analyze: boolean,
+): Promise<InspectedQueryReport> {
   const { plan, warnings } = await readTraditionalPlan(db, query);
 
   const jsonPlan = await readJsonPlan(db, query);
@@ -336,8 +428,11 @@ async function inspectQuery(db, query, analyze) {
   };
 }
 
-async function inspectQueries(db, analyze) {
-  const queries: Awaited<ReturnType<typeof inspectQuery>>[] = [];
+async function inspectQueries(
+  db: DatabaseAdapter,
+  analyze: boolean,
+): Promise<InspectedQueryReport[]> {
+  const queries: InspectedQueryReport[] = [];
 
   // Run sequentially to minimize interference
   // between execution-plan measurements.
@@ -351,26 +446,33 @@ async function inspectQueries(db, analyze) {
 /**
  * Report aggregation.
  */
-
-function createReport({ indexes, issues, queries, strict, analyze }) {
+function createReport({
+  indexes,
+  issues,
+  queries,
+  strict,
+  analyze,
+}: {
+  indexes: NormalizedIndex[];
+  issues: IndexValidationIssue[];
+  queries: InspectedQueryReport[];
+  strict: boolean;
+  analyze: boolean;
+}): ExplainReport {
   const warnings = queries.flatMap((query) => query.warnings);
 
   return {
     schemaVersion: 1,
     generatedAt: new Date().toISOString(),
-
     strict,
     analyze,
-
     success: issues.length === 0 && (!strict || warnings.length === 0),
-
     summary: {
       queries: queries.length,
       indexes: indexes.length,
       errors: issues.length,
       warnings: warnings.length,
     },
-
     indexes,
     queries,
     issues,
@@ -383,7 +485,10 @@ function createReport({ indexes, issues, queries, strict, analyze }) {
  *
  * The caller owns the database lifecycle.
  */
-export async function runExplain(db, { strict = false, analyze = true } = {}) {
+export async function runExplain(
+  db: DatabaseAdapter,
+  { strict = false, analyze = true }: RunExplainOptions = {},
+): Promise<ExplainReport> {
   if (!db || typeof db.query !== 'function') {
     throw new Error('A valid database adapter is required');
   }
@@ -407,8 +512,7 @@ export async function runExplain(db, { strict = false, analyze = true } = {}) {
 /**
  * Terminal presentation.
  */
-
-function printIndexes(indexes) {
+function printIndexes(indexes: readonly NormalizedIndex[]): void {
   console.log('\n=== Database indexes ===');
 
   console.table(
@@ -419,7 +523,7 @@ function printIndexes(indexes) {
   );
 }
 
-function printQuery(query) {
+function printQuery(query: InspectedQueryReport): void {
   console.log(`\n=== ${query.name} ===`);
 
   console.table(query.plan);
@@ -429,7 +533,7 @@ function printQuery(query) {
   }
 }
 
-function printDiagnostics(report) {
+function printDiagnostics(report: ExplainReport): void {
   for (const issue of report.issues) {
     console.error(`[ERROR] ${issue.code}: ${issue.message}`);
   }
@@ -439,7 +543,7 @@ function printDiagnostics(report) {
   }
 }
 
-function printReport(report) {
+function printReport(report: ExplainReport): void {
   printIndexes(report.indexes);
 
   for (const query of report.queries) {
@@ -466,8 +570,7 @@ function printReport(report) {
 /**
  * JSON report adapter.
  */
-
-export function saveReport(report, outputPath = REPORT_PATH) {
+export function saveReport(report: ExplainReport, outputPath: string = REPORT_PATH): string {
   mkdirSync(dirname(outputPath), {
     recursive: true,
   });
@@ -483,8 +586,7 @@ export function saveReport(report, outputPath = REPORT_PATH) {
 /**
  * Environment configuration.
  */
-
-function parseBoolean(value, fallback, name) {
+function parseBoolean(value: string | undefined, fallback: boolean, name: string): boolean {
   if (value === undefined) return fallback;
   if (value === 'true') return true;
   if (value === 'false') return false;
@@ -492,10 +594,11 @@ function parseBoolean(value, fallback, name) {
   throw new Error(`${name} must be either true or false`);
 }
 
-export function parseOptions(env = process.env) {
+export function parseOptions(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): ExplainOptions {
   return Object.freeze({
     strict: parseBoolean(env.EXPLAIN_STRICT, false, 'EXPLAIN_STRICT'),
-
     analyze: parseBoolean(env.EXPLAIN_ANALYZE, true, 'EXPLAIN_ANALYZE'),
   });
 }
@@ -503,16 +606,15 @@ export function parseOptions(env = process.env) {
 /**
  * CLI composition root.
  */
-
-async function runCli() {
+async function runCli(): Promise<void> {
   const options = parseOptions();
 
   rmSync(REPORT_PATH, { force: true });
 
-  const db = createDatabase(loadConfig().db);
+  const db = createDatabase(loadConfig().db) as unknown as DatabaseAdapter;
 
   let operationFailed = false;
-  let operationError;
+  let operationError: unknown;
 
   try {
     const report = await runExplain(db, options);

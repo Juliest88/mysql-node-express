@@ -1,35 +1,24 @@
-import type { NextFunction, Request, Response } from 'express';
-
-import type { UserRole } from '../constants/user-role.ts';
-import type { AuthUserRecord } from '../models/user.model.ts';
+import type { UserRole } from '../constants/user-role.types.ts';
 import { hasAnyRole } from '../models/user.model.ts';
+import type { AuthUserRecord } from '../models/user.types.ts';
+import type { TokenClaims } from '../services/auth.types.ts';
 import HttpException from '../utils/HttpException.utils.ts';
+import type {
+  AuthDependencies,
+  AuthMiddleware,
+  RequireAuthMiddleware,
+} from './auth.middleware.types.ts';
 
 type AuthUser = AuthUserRecord;
-
-export interface TokenPayload {
-  user_id?: number | string;
-  id?: number | string;
-  sub?: number | string;
-  av?: number;
-}
-
-export interface AuthDependencies {
-  repository: { findAuthUser: (id: number) => Promise<AuthUserRecord | null> };
-  tokens: { verify: (token: string) => TokenPayload | Promise<TokenPayload> };
-}
-
-export type AuthenticatedRequest = Request & { currentUser?: AuthUser };
 
 const BEARER_PATTERN = /^Bearer\s+(\S+)$/i;
 
 function extractBearerToken(authorizationHeader: unknown): string | null {
   if (typeof authorizationHeader !== 'string') return null;
-  const match = BEARER_PATTERN.exec(authorizationHeader.trim());
-  return match ? match[1] : null;
+  return BEARER_PATTERN.exec(authorizationHeader.trim())?.[1] ?? null;
 }
 
-function parseUserId(payload: TokenPayload | null | undefined): number | null {
+function parseUserId(payload: TokenClaims | null | undefined): number | null {
   const rawId = payload?.user_id ?? payload?.id ?? payload?.sub;
   const id = Number(rawId);
   return Number.isSafeInteger(id) && id >= 1 ? id : null;
@@ -38,7 +27,7 @@ function parseUserId(payload: TokenPayload | null | undefined): number | null {
 async function verifyAccessToken(
   tokens: AuthDependencies['tokens'],
   token: string,
-): Promise<TokenPayload> {
+): Promise<TokenClaims> {
   try {
     return await tokens.verify(token);
   } catch (error) {
@@ -52,7 +41,7 @@ async function verifyAccessToken(
 
 async function authenticateUser(
   repository: AuthDependencies['repository'],
-  payload: TokenPayload,
+  payload: TokenClaims,
 ): Promise<AuthUser> {
   const userId = parseUserId(payload);
   if (!userId) {
@@ -67,7 +56,7 @@ async function authenticateUser(
   return user;
 }
 
-function validateTokenVersion(user: AuthUser, payload: TokenPayload) {
+function validateTokenVersion(user: AuthUser, payload: TokenClaims): void {
   // Tokens from before auth-versioning are valid only until the first credential change.
   const issuedVersion = payload.av === undefined ? 1 : payload.av;
   if (user.auth_version !== issuedVersion) {
@@ -75,7 +64,7 @@ function validateTokenVersion(user: AuthUser, payload: TokenPayload) {
   }
 }
 
-function authorize(user: AuthUser, allowedRoles: string[]) {
+function authorize(user: AuthUser, allowedRoles: UserRole[]): void {
   if (!hasAnyRole(user, allowedRoles)) {
     throw new HttpException(403, 'Forbidden');
   }
@@ -83,13 +72,10 @@ function authorize(user: AuthUser, allowedRoles: string[]) {
 
 /**
  * Creates an Express authentication and role-authorization middleware factory.
- *
  */
-export function createAuth({ repository, tokens }: AuthDependencies) {
-  return function requireAuth(
-    ...roles: Array<UserRole | UserRole[]>
-  ): (req: AuthenticatedRequest, res: Response, next: NextFunction) => Promise<void> {
-    const allowedRoles = roles.flat();
+export function createAuth({ repository, tokens }: AuthDependencies): RequireAuthMiddleware {
+  return function requireAuth(...roles: Array<UserRole | UserRole[]>): AuthMiddleware {
+    const allowedRoles: UserRole[] = roles.flat();
 
     return async function authMiddleware(req, _res, next) {
       try {

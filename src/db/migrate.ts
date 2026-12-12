@@ -3,17 +3,15 @@ import { readdir, readFile } from 'node:fs/promises';
 
 import type { Connection, PoolConnection, QueryValues } from 'mysql2/promise';
 
-export type DbConnection = PoolConnection | Connection;
+type DbConnection = PoolConnection | Connection;
 
-export type { QueryValues };
+type LockRow = { acquired: number };
 
-export type LockRow = { acquired: number };
+type MigrationHistoryRow = { version: string; checksum: string };
 
-export type MigrationHistoryRow = { version: string; checksum: string };
+type ColumnRow = { name: string };
 
-export type ColumnRow = { name: string };
-
-export interface IndexRow {
+interface IndexRow {
   Key_name: string;
   Column_name: string;
   Non_unique: number;
@@ -21,11 +19,17 @@ export interface IndexRow {
   Sub_part: number | null | undefined;
 }
 
-export interface Migration {
+interface Migration {
   version: string;
   sql: string;
   checksum: string;
 }
+
+type MigrateOptions = {
+  migrationDirectory?: URL;
+};
+
+type MigrationHandler = (connection: DbConnection, sql: string) => Promise<void>;
 
 const DEFAULT_DIRECTORY = new URL('./migrations/', import.meta.url);
 const MIGRATION_FILE_PATTERN = /^\d{3}-[a-z0-9-]+\.sql$/;
@@ -50,10 +54,10 @@ const TIMESTAMP_COLUMNS = Object.freeze({
 });
 
 /** Migrations that need more than running their SQL file. */
-const MIGRATION_HANDLERS = {
+const MIGRATION_HANDLERS: Partial<Record<string, MigrationHandler>> = {
   '001-users': applyUsersBaseline,
   [AUTH_VERSION_MIGRATION]: applyAuthVersionMigration,
-} as Record<string, (connection: DbConnection, sql: string) => Promise<void>>;
+};
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -68,12 +72,11 @@ async function queryRows<T>(
 
 /**
  * Applies pending SQL schema migrations under a database advisory lock.
- *
  */
 export async function migrate(
   connection: DbConnection,
   database: string,
-  { migrationDirectory = DEFAULT_DIRECTORY }: { migrationDirectory?: URL } = {},
+  { migrationDirectory = DEFAULT_DIRECTORY }: MigrateOptions = {},
 ): Promise<void> {
   await withMigrationLock(connection, database, async () => {
     await ensureHistoryTable(connection);
@@ -145,7 +148,6 @@ function loadHistory(connection: DbConnection): Promise<MigrationHistoryRow[]> {
 
 /**
  * Requires the applied history to be an unchanged prefix of the migration files.
- *
  */
 function validateHistory(history: MigrationHistoryRow[], migrations: Migration[]) {
   const mismatch = history.find(
@@ -211,7 +213,6 @@ async function validateUserBaseline(connection: DbConnection, columns: Set<strin
 
 /**
  * Returns the columns covered by a full-length, single-column unique index.
- *
  */
 async function getSingleUniqueColumns(connection: DbConnection): Promise<Set<string>> {
   const rows: IndexRow[] = await queryRows(connection, 'SHOW INDEX FROM user');

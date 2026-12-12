@@ -6,16 +6,16 @@ const MAX_RECONNECT_DELAY_MS = 5_000;
 const CONNECT_TIMEOUT_MS = 5_000;
 const DEFAULT_COMMAND_TIMEOUT_MS = 1_000;
 
-export interface RedisLogger {
+interface RedisLogger {
   error: (message: string, meta?: Record<string, unknown>) => void;
 }
 
-export interface RedisCommandClient {
+interface RedisCommandClient {
   ping: () => Promise<string>;
   sendCommand: (args: string[]) => Promise<unknown>;
 }
 
-export interface RedisClient {
+interface RedisClient {
   isOpen: boolean;
   connect: () => Promise<unknown>;
   destroy: () => void | Promise<void>;
@@ -23,7 +23,7 @@ export interface RedisClient {
   withCommandOptions: (options: { timeout: number; rejectInFlight: boolean }) => RedisCommandClient;
 }
 
-export type RedisClientFactory = (options: {
+type RedisClientFactory = (options: {
   url: string;
   disableOfflineQueue: boolean;
   socket: {
@@ -32,14 +32,14 @@ export type RedisClientFactory = (options: {
   };
 }) => RedisClient;
 
-export interface RedisAdapter {
+interface RedisAdapter {
   connect: () => Promise<void>;
   ready: () => Promise<string>;
   sendCommand: (args: string[]) => Promise<unknown>;
   close: () => Promise<void>;
 }
 
-export interface CreateRedisOptions {
+interface CreateRedisOptions {
   url: string;
   logger: RedisLogger;
   clientFactory?: RedisClientFactory;
@@ -48,14 +48,12 @@ export interface CreateRedisOptions {
 
 /**
  * Exponential backoff, capped at the maximum delay.
- *
  */
 const reconnectDelay = (retries: number): number =>
   Math.min(BASE_RECONNECT_DELAY_MS * 2 ** retries, MAX_RECONNECT_DELAY_MS);
 
 /**
  * Creates a resilient Redis adapter with bounded startup retries and per-command timeouts.
- *
  */
 export function createRedis({
   url,
@@ -66,8 +64,7 @@ export function createRedis({
   let connectedOnce = false;
 
   // Fail startup if Redis is unavailable; once online, keep trying to recover.
-
-  const reconnectStrategy = (retries: number) => {
+  const reconnectStrategy = (retries: number): number | false => {
     const giveUp = !connectedOnce && retries >= INITIAL_RECONNECT_LIMIT;
     return giveUp ? false : reconnectDelay(retries);
   };
@@ -88,13 +85,13 @@ export function createRedis({
   });
 
   return {
-    async connect() {
+    async connect(): Promise<void> {
       await client.connect();
       connectedOnce = true;
     },
-    ready: () => commands.ping(),
-    sendCommand: (args) => commands.sendCommand(args),
-    async close() {
+    ready: (): Promise<string> => commands.ping(),
+    sendCommand: (args: string[]): Promise<unknown> => commands.sendCommand(args),
+    async close(): Promise<void> {
       if (client.isOpen) {
         await client.destroy();
       }

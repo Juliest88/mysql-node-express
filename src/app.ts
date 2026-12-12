@@ -1,49 +1,37 @@
 import { timingSafeEqual } from 'node:crypto';
 
 import cors from 'cors';
-import type { Express, RequestHandler } from 'express';
-import express from 'express';
+import express, { type Express, type RequestHandler } from 'express';
 import helmet from 'helmet';
 
+import type { CreateAppOptions } from './app.types.ts';
 import { createRefreshController } from './controllers/refresh-token.controller.ts';
 import { createUserController } from './controllers/user.controller.ts';
 import { mountApiDocs } from './docs/api-docs.ts';
-import type { AuthDependencies } from './middleware/auth.middleware.ts';
 import { createAuth } from './middleware/auth.middleware.ts';
 import { createErrorMiddleware } from './middleware/error.middleware.ts';
 import { createObservability } from './middleware/observability.ts';
-import type { RedisClient } from './middleware/rate-limit.ts';
+import type { Observability } from './middleware/observability.types.ts';
 import { createRateLimiter } from './middleware/rate-limit.ts';
 import { createUserRouter } from './routes/user.route.ts';
-import type { createRefreshTokenService } from './services/refresh-token.service.ts';
-import type { PasswordHasher, TokenSigner, UserRepository } from './services/user.service.ts';
-import { createUserService } from './services/user.service.ts';
+import { UserService } from './services/user.service.ts';
 import HttpException from './utils/HttpException.utils.ts';
 
-export type AppLogger = Pick<Console, 'info' | 'warn' | 'error'>;
-
-export type { RedisClient };
-
-export type AppUserRepository = UserRepository & AuthDependencies['repository'];
-
-export type AppPasswordHasher = PasswordHasher;
-
-export type AppTokenService = TokenSigner & AuthDependencies['tokens'];
-
-export interface CreateAppOptions {
-  repository: AppUserRepository;
-  passwords: AppPasswordHasher;
-  tokens: AppTokenService;
-  refreshSessions?: ReturnType<typeof createRefreshTokenService>;
-  logger?: AppLogger;
-  corsOrigins?: readonly string[];
-  trustProxy?: boolean | number | string | readonly string[];
-  enableDocs?: boolean;
-  disableRateLimit?: boolean;
-  checkHealth?: () => Promise<unknown>;
+interface ProbesOptions {
+  observability: Observability;
+  logger: NonNullable<CreateAppOptions['logger']>;
   metricsToken?: string;
-  requestLimit?: number;
-  redis?: RedisClient | null;
+  checkHealth?: () => Promise<unknown>;
+}
+
+interface UserApiOptions extends Pick<
+  CreateAppOptions,
+  'repository' | 'passwords' | 'tokens' | 'refreshSessions'
+> {
+  authMetrics: Observability['authMetrics'];
+  loginLimiter: RequestHandler;
+  registerLimiter: RequestHandler;
+  refreshLimiter: RequestHandler;
 }
 
 const JSON_BODY_LIMIT = '32kb';
@@ -51,6 +39,7 @@ const LOGIN_RATE_LIMIT = 10;
 const REGISTER_RATE_LIMIT = 5;
 const REFRESH_RATE_LIMIT = 20;
 const USERS_PATH = '/api/v1/users';
+type RateLimitScope = 'global' | 'login' | 'register' | 'refresh';
 
 const noStore: RequestHandler = (_req, res, next) => {
   res.set('Cache-Control', 'no-store');
@@ -59,7 +48,6 @@ const noStore: RequestHandler = (_req, res, next) => {
 
 /**
  * Requires the expected Bearer token, compared in constant time.
- *
  */
 function requireMetricsToken(metricsToken: string): RequestHandler {
   const expected = Buffer.from(`Bearer ${metricsToken}`);
@@ -76,22 +64,11 @@ function requireMetricsToken(metricsToken: string): RequestHandler {
 
 /**
  * Mounts the metrics, liveness, and readiness endpoints.
- *
  */
 function mountProbes(
   app: Express,
-  {
-    observability,
-    logger,
-    metricsToken,
-    checkHealth,
-  }: {
-    observability: ReturnType<typeof createObservability>;
-    logger: AppLogger;
-    metricsToken?: string;
-    checkHealth?: () => Promise<unknown>;
-  },
-) {
+  { observability, logger, metricsToken, checkHealth }: ProbesOptions,
+): void {
   if (metricsToken) {
     app.get('/metrics', requireMetricsToken(metricsToken), noStore, (_req, res) => {
       res.type('text/plain').send(observability.metrics());
@@ -103,7 +80,7 @@ function mountProbes(
     res.json({ status: 'ok' });
   });
 
-  app.get('/health', async (_req, res, next) => {
+  app.get('/health', noStore, async (_req, res, next) => {
     try {
       await checkHealth?.();
       res.json({ status: 'ok' });
@@ -118,7 +95,6 @@ function mountProbes(
 
 /**
  * Wires up the user service, controller, and routes.
- *
  */
 function mountUserApi(
   app: Express,
@@ -131,20 +107,17 @@ function mountUserApi(
     loginLimiter,
     registerLimiter,
     refreshLimiter,
-  }: Pick<CreateAppOptions, 'repository' | 'passwords' | 'tokens' | 'refreshSessions'> & {
-    authMetrics: ReturnType<typeof createObservability>['authMetrics'];
-    loginLimiter: ReturnType<typeof createRateLimiter>;
-    registerLimiter: ReturnType<typeof createRateLimiter>;
-    refreshLimiter: ReturnType<typeof createRateLimiter>;
-  },
-) {
-  const service = createUserService({
+  }: UserApiOptions,
+): void {
+  const service = new UserService({
     repository,
     passwords,
     tokens,
     refreshSessions,
     authMetrics,
   });
+
+  // Register before the user router so its middleware and routes can't intercept /refresh.
   if (refreshSessions) {
     app.post(
       `${USERS_PATH}/refresh`,
@@ -153,6 +126,7 @@ function mountUserApi(
       createRefreshController(refreshSessions),
     );
   }
+
   const router = createUserRouter({
     controller: createUserController(service),
     auth: createAuth({ repository, tokens }),
@@ -165,16 +139,15 @@ function mountUserApi(
 
 /**
  * Builds and configures the Express application instance.
- *
  */
 export function createApp({
   repository,
   passwords,
   tokens,
   refreshSessions,
-  logger = console as AppLogger,
+  logger = console,
   corsOrigins = [],
-  trustProxy = false as boolean | number | string | readonly string[],
+  trustProxy = false,
   enableDocs = true,
   disableRateLimit = false,
   checkHealth,
@@ -198,7 +171,7 @@ export function createApp({
   // Probes come before the limiter so they never consume the public API quota.
   mountProbes(app, { observability, logger, metricsToken, checkHealth });
 
-  const createLimiter = (name: string, limit: number) =>
+  const createLimiter = (name: RateLimitScope, limit: number): RequestHandler =>
     createRateLimiter({
       limit,
       skip: () => disableRateLimit,

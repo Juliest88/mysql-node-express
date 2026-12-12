@@ -75,7 +75,7 @@ api-lint: ## Validate OpenAPI contract rules
 deprecated: ## Run tests with deprecation errors enabled
 	npm run test:deprecated
 
-types: ## Check JavaScript types with JSDoc
+types: ## Check TypeScript contracts for the app, tools, and integration tests
 	npm run typecheck
 
 # --- Testing & Gates ---

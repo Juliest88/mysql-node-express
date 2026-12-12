@@ -1,6 +1,6 @@
 export default class HttpException extends Error {
-  declare readonly status: number;
-  declare readonly details?: unknown;
+  readonly status: number;
+  readonly details?: unknown;
 
   constructor(status: number, message: string, details?: unknown, options?: ErrorOptions) {
     super(message, options);
