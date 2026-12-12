@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+
 import { createAppLogger } from '../src/utils/logger.utils.js';
 
 const renderedMessage = Symbol.for('message');

@@ -1,13 +1,14 @@
-import { USER_ROLE } from '../constants/user-role.js';
 import { Router } from 'express';
+
+import { USER_ROLE } from '../constants/user-role.js';
 import {
   createUserSchema,
   updateUserSchema,
-  validateLogin,
-  validateId,
-  validateUsername,
-  validateList,
   validate,
+  validateId,
+  validateList,
+  validateLogin,
+  validateUsername,
 } from '../middleware/validators/userValidator.middleware.js';
 
 export function createUserRouter({

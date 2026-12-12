@@ -1,5 +1,6 @@
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import { RedisStore } from 'rate-limit-redis';
+
 import HttpException from '../utils/HttpException.utils.js';
 
 const RATE_LIMIT_WINDOW_MS = 15 * 60_000;

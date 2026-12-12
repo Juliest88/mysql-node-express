@@ -1,6 +1,7 @@
-import { USER_ROLES } from '../../constants/user-role.js';
 import { body, param, query, validationResult } from 'express-validator';
+
 import { PAGINATION } from '../../config/pagination.js';
+import { USER_ROLES } from '../../constants/user-role.js';
 import HttpException from '../../utils/HttpException.utils.js';
 
 const CONSTRAINTS = {

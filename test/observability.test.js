@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { EventEmitter } from 'node:events';
+import { test } from 'node:test';
+
 import { createObservability } from '../src/middleware/observability.js';
 
 test('request ID and metrics record a response once without sensitive fields', () => {

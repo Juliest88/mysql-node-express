@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+
 import { body, oneOf } from 'express-validator';
+
 import { createUserController } from '../src/controllers/user.controller.js';
 import {
   createUserSchema,

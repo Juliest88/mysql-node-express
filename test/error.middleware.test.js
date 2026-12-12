@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+
 import { createErrorMiddleware } from '../src/middleware/error.middleware.js';
 
 function invoke(error) {

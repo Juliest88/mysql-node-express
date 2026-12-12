@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
-import helmet from 'helmet';
 import { fileURLToPath } from 'node:url';
+
+import helmet from 'helmet';
 import swaggerUi from 'swagger-ui-express';
 
 const spec = JSON.parse(readFileSync(new URL('../config/openapi.json', import.meta.url), 'utf8'));

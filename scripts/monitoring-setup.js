@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
@@ -9,12 +10,9 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-
 import { dirname, join, resolve } from 'node:path';
-
-import { spawnSync } from 'node:child_process';
-import { parseEnv } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseEnv } from 'node:util';
 
 const PROJECT_ROOT = fileURLToPath(new URL('../', import.meta.url));
 

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { test } from 'node:test';
+
 import express from 'express';
 import request from 'supertest';
+
 import { mountApiDocs } from '../src/docs/api-docs.js';
 
 test('Scalar routes are served only when a local bundle is installed', async (t) => {

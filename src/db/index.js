@@ -1,4 +1,5 @@
 import mysql from 'mysql2/promise';
+
 import HttpException from '../utils/HttpException.utils.js';
 
 const MYSQL_ERROR_MAPPERS = {

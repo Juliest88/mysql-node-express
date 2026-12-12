@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+
 import { createUserRepository } from '../src/repositories/user.repository.js';
 
 test('lookup statements bind values and expose credentials only for email lookup', async () => {

@@ -1,7 +1,9 @@
+import { timingSafeEqual } from 'node:crypto';
+
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
-import { timingSafeEqual } from 'node:crypto';
+
 import { createUserController } from './controllers/user.controller.js';
 import { mountApiDocs } from './docs/api-docs.js';
 import { createAuth } from './middleware/auth.middleware.js';

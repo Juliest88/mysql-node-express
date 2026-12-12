@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { createServer } from 'node:http';
-import { EventEmitter } from 'node:events';
 import { spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { createServer } from 'node:http';
+import { test } from 'node:test';
+
 import {
   createPasswordService,
   createTokenService,
+  main,
   registerShutdownHandlers,
   startHttpServer,
-  main,
 } from '../src/server.js';
 import { startTestServer } from './helpers/start-test-server.js';
 

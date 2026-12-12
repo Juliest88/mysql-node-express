@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
+
 import express from 'express';
 import request from 'supertest';
+
 import { createApp } from '../src/app.js';
 import { createRedis } from '../src/infrastructure/redis.js';
 import { createRateLimiter } from '../src/middleware/rate-limit.js';

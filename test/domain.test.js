@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+
 import { toPublicUser, toUserSession } from '../src/dtos/user.dto.js';
 import { hasAnyRole, isUserRole, registrationRole } from '../src/models/user.model.js';
-import { createUserService } from '../src/services/user.service.js';
 import { createUserRepository } from '../src/repositories/user.repository.js';
+import { createUserService } from '../src/services/user.service.js';
 
 test('public DTO never leaks credentials or newly added private fields', () => {
   const row = {

@@ -4,8 +4,10 @@ import { once } from 'node:events';
 import { connect, createServer } from 'node:net';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+
 import express from 'express';
 import request from 'supertest';
+
 import { createApp } from '../src/app.js';
 import { createRedis } from '../src/infrastructure/redis.js';
 import { createRateLimiter } from '../src/middleware/rate-limit.js';
