@@ -51,6 +51,7 @@ jobs:
           retention-days: 7
 
       - run: make image
+      - run: make image-smoke
 
       - if: always()
         env:

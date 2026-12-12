@@ -134,6 +134,10 @@ explain:
 image:
 	docker build -t mysql-node-express:local .
 
+.PHONY: image-smoke
+image-smoke:
+	node --env-file=.env scripts/smoke-container.js
+
 quality:
 	npm run test:quality
 
