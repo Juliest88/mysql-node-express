@@ -6,6 +6,7 @@ import { loadConfig } from '../src/config/index.ts';
 import { USER_ROLE } from '../src/modules/users/constants/user-role.ts';
 import { createUserRepository } from '../src/modules/users/repositories/user.repository.ts';
 import { createDatabase } from '../src/shared/db/index.ts';
+import { DomainError } from '../src/shared/models/domain-error.ts';
 
 // Stand-ins for password hashes.
 const INITIAL_HASH = 'x'.repeat(60);
@@ -146,5 +147,71 @@ test('concurrent admin deletion and demotion preserve one admin across pools', (
         competingDb.close(),
         ...created.map((id) => db.query('DELETE FROM user WHERE id = ?', [id])),
       ]);
+    }
+  }));
+
+test('a MySQL deadlock rolls back one transaction without replaying either callback', () =>
+  withDatabase(async (db) => {
+    const repository = createUserRepository(db);
+    const created: number[] = [];
+    try {
+      for (let index = 0; index < 2; index++) {
+        const username = `it_${randomUUID().slice(0, 16)}`;
+        created.push(
+          await repository.create({
+            username,
+            email: `${username}@example.com`,
+            first_name: 'Deadlock',
+            last_name: 'Test',
+            password: INITIAL_HASH,
+            age: 30,
+          }),
+        );
+      }
+
+      const [first, second] = created;
+      assert.ok(first !== undefined && second !== undefined);
+      let releaseBoth!: () => void;
+      const bothLocked = new Promise<void>((resolve) => {
+        releaseBoth = resolve;
+      });
+      let started = 0;
+      let locked = 0;
+      const updateRow = 'UPDATE user SET age = age + 1 WHERE id = ?';
+      const updateBoth = (from: number, to: number) =>
+        db.withTransaction(async ({ query }) => {
+          started++;
+          await query(updateRow, [from]);
+          if (++locked === 2) releaseBoth();
+          await bothLocked;
+          await query(updateRow, [to]);
+        });
+
+      // A failed first statement must also release the peer and allow cleanup.
+      const results = await Promise.allSettled([
+        updateBoth(first, second).catch((error: unknown) => {
+          releaseBoth();
+          throw error;
+        }),
+        updateBoth(second, first).catch((error: unknown) => {
+          releaseBoth();
+          throw error;
+        }),
+      ]);
+
+      assert.equal(started, 2);
+      assert.equal(results.filter(({ status }) => status === 'fulfilled').length, 1);
+      const victim = results.find(({ status }) => status === 'rejected');
+      assert.ok(victim?.status === 'rejected');
+      assert.ok(victim.reason instanceof DomainError);
+      assert.equal(victim.reason.code, 'DB_DEADLOCK');
+      assert.equal(
+        (victim.reason.cause as { code?: unknown } | undefined)?.code,
+        'ER_LOCK_DEADLOCK',
+      );
+      assert.equal((await repository.findById(first))?.age, 31);
+      assert.equal((await repository.findById(second))?.age, 31);
+    } finally {
+      await Promise.all(created.map((id) => repository.delete(id)));
     }
   }));
