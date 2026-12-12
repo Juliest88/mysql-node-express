@@ -1,13 +1,13 @@
 # Optional tooling (free local CLI / community editions)
 
-Run `make tools-install` to install the exact dependencies recorded in `tools/package-lock.json` via `npm ci --prefix tools`. The architecture gate requires the compiler in this package; other analysis commands are optional. Review `npm audit --prefix tools` separately. Dependency updates are intentional changes to the manifest and lockfile, not part of routine installation.
+Run `make tools-install` to install the exact dependencies recorded in `tools/package-lock.json` via `npm ci --prefix tools`. The validation gate requires the compiler and Redocly from this package. Review `npm audit --prefix tools` separately. Dependency updates are intentional changes to the manifest and lockfile, not part of routine installation.
 
-- `make dead-code`: Knip (static analysis; review false positives).
+- `make dead-code`: Knip (static analysis; review false positives). The two tooling fixture files launch binaries from the separate locked tools install; only the root-level `unlisted` reports on those files are excluded.
 - `make duplicates`: jscpd duplicate detection.
 - `make architecture-deep`: Dependency Cruiser import graph and layer rules.
 - `make architecture-parity`: run Dependency Cruiser on the application and compare both scanners on focused fixtures.
-- `make api-lint-full`: Redocly full spec validation.
-- `make api-lint-parity`: validate the contract with Redocly and compare it with the local linter on focused fixtures. The project plugin also checks documented `401` responses and document-local references. Keep the local lint step ahead of Redocly in CI: the plugin can report the original `$ref`, but Redocly may read or fetch its target before lint visitors run.
+- `make api-lint-full`: alias for `make api-lint`: local preflight, then Redocly.
+- `make api-lint-parity`: regression fixtures for the local preflight and Redocly rules. Preflight rejects external or malformed references before Redocly can read their targets. Redocly owns operation metadata, deprecation, and authentication response rules.
 - `make api-html`: Redocly static API docs, generated under coverage/.
 - `make deprecated-static`: ESLint Node deprecated API rules.
 - `make types`: TypeScript diagnostics (no emit); also run in CI.
