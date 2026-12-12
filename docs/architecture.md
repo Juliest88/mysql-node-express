@@ -1,11 +1,11 @@
 # Architecture decisions
 
-- Composition root: `server.ts` constructs adapters and injects dependencies. No service locator.
+- Composition root: `server.ts` constructs adapters, then `composition.ts` creates the use cases and injects them into the HTTP adapter. No service locator.
 - Application layer: `UserService` and `RefreshTokenService` are constructor-injected use cases. Controllers depend on their interfaces; the MySQL repositories implement the persistence ports. bcrypt and JWT are injected behind narrow contracts, not imported by the use cases.
 - Type ownership: `models/user.types.ts` owns user data shapes. In `services/`, `*.types.ts` defines use-case data and `*.ports.ts` defines boundaries for callers and adapters. The HTTP controller contract lives alongside the controller and is shared by the router. Small implementation-only types stay local.
 - HTTP: routes define authorization and validation, controllers translate HTTP, services execute use cases.
 - Domain: `models/user.model.ts` holds explicit role policy and public data shape. Constants own role values. Frozen literal objects and unions represent closed values without emitting TypeScript enums; Node 24 can strip the types when running source directly. DTOs map rows to public responses via an allowlist, independent of the SQL projection. No class hierarchy or generic repository without a use case.
-- Sessions: the refresh token service issues opaque tokens; its repository stores only token hashes and rotates them inside a transaction. Reuse revokes the refresh session. A timed-out commit has an unknown outcome and must not be retried automatically.
+- Sessions: AuthService owns login, refresh and logout. The refresh-token service issues opaque tokens; its repository stores only token hashes and rotates them inside a transaction. Reuse revokes the refresh session. A timed-out commit has an unknown outcome and must not be retried automatically.
 - Persistence: repository owns SQL, database adapter owns pool and transactions. SQL names remain snake_case to preserve API compatibility.
 - Coverage tooling: `scripts/coverage-analysis.ts` parses LCOV and evaluates coverage independently of presentation. `scripts/coverage-html.ts` renders the report and remains the HTML CLI entry point.
 - Operational tools: migration runner, metrics, benchmark and optional tools are independent from request handling.

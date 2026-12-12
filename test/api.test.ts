@@ -5,18 +5,13 @@ import type { Express } from 'express';
 import type request from 'supertest';
 import supertest from 'supertest';
 
-import { createApp } from '../src/app.ts';
-import type {
-  AppPasswordHasher,
-  AppTokenService,
-  AppUserRepository,
-  CreateAppOptions,
-} from '../src/app.types.ts';
+import type { AppPasswordHasher, AppTokenService, AppUserRepository } from '../src/app.types.ts';
 import { createPasswordService, createTokenService } from '../src/infrastructure/auth.adapters.ts';
 import type { JwtOptions } from '../src/infrastructure/auth.adapters.types.ts';
 import type { PublicUser } from '../src/models/user.types.ts';
 import type { UserPage } from '../src/services/user.types.ts';
 import HttpException from '../src/utils/HttpException.utils.ts';
+import { createApp, type CreateAppOptions } from './helpers/create-app.ts';
 
 interface TestAccount extends PublicUser {
   password: string;
@@ -39,7 +34,7 @@ const MEMBER_USER: PublicUser = {
   first_name: 'Member',
   last_name: 'User',
   email: 'member@example.com',
-  role: 'SuperUser',
+  role: 'Member',
   age: 28,
 };
 const TEST_JWT_SECRET = 'session-test-secret'.repeat(3);
@@ -95,8 +90,8 @@ function createTestApp(
   const tokens: AppTokenService = {
     sign: () => 'member',
     verify: (token) => {
-      if (token === 'admin') return { sub: '1' };
-      if (token === 'member') return { sub: '2' };
+      if (token === 'admin') return { sub: '1', av: 1 };
+      if (token === 'member') return { sub: '2', av: 1 };
       throw new Error('Invalid token');
     },
   };
@@ -253,7 +248,9 @@ test('metrics require an explicit token and request IDs are returned', async () 
   const app = createTestApp({}, { metricsToken: 'internal-test-token' });
 
   const response = await supertest(app).get('/health').expect(200);
-  assert.match(response.headers['x-request-id'], /^[0-9a-f-]{36}$/);
+  const requestId = response.headers['x-request-id'];
+  assert.ok(requestId);
+  assert.match(requestId, /^[0-9a-f-]{36}$/);
 
   await supertest(app).get('/metrics').expect(401);
   const metrics = await withBearer(supertest(app).get('/metrics'), 'internal-test-token').expect(
@@ -468,4 +465,27 @@ test('normalizes international email domains consistently across registration, u
     .expect(400);
 
   assert.deepEqual(emails, [normalized, normalized, normalized]);
+});
+
+test('admin cannot delete or demote their own account; old ordinary roles normalize at the boundary', async () => {
+  let updates: unknown;
+  const api = supertest(
+    createTestApp({
+      update: async (_id, values) => {
+        updates = values;
+        return true;
+      },
+      delete: async () => assert.fail('self-delete must not reach the repository'),
+    }),
+  );
+  await withBearer(api.delete(`${USERS_BASE}/id/1`)).expect(409);
+  await withBearer(api.patch(`${USERS_BASE}/id/1`))
+    .send({ role: 'Member' })
+    .expect(409);
+  assert.equal(updates, undefined);
+
+  await withBearer(api.patch(`${USERS_BASE}/id/2`))
+    .send({ role: 'SuperUser' })
+    .expect(200);
+  assert.deepEqual(updates, { role: 'Member' });
 });

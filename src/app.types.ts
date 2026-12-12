@@ -1,12 +1,14 @@
+import type { AuthDependencies } from './middleware/auth.middleware.types.ts';
+import type { Observability } from './middleware/observability.types.ts';
 import type { RedisClient } from './middleware/rate-limit.types.ts';
 import type {
+  AuthUseCases,
   AuthUserReader,
   PasswordHasher,
   TokenSigner,
   TokenVerifier,
 } from './services/auth.ports.ts';
-import type { RefreshSessions } from './services/refresh-token.ports.ts';
-import type { UserRepository } from './services/user.ports.ts';
+import type { UserRepository, UserUseCases } from './services/user.ports.ts';
 
 type AppLogger = Pick<Console, 'info' | 'warn' | 'error'>;
 
@@ -17,10 +19,10 @@ export type AppPasswordHasher = PasswordHasher;
 export type AppTokenService = TokenSigner & TokenVerifier;
 
 export interface CreateAppOptions {
-  repository: AppUserRepository;
-  passwords: AppPasswordHasher;
-  tokens: AppTokenService;
-  refreshSessions?: RefreshSessions;
+  users: UserUseCases;
+  authentication: AuthUseCases;
+  sessionAuth: AuthDependencies;
+  observability: Observability;
   logger?: AppLogger;
   corsOrigins?: readonly string[];
   trustProxy?: boolean | number | string | readonly string[];

@@ -40,6 +40,7 @@ const createProductionConfig = (overrides: Record<string, string | undefined> = 
       NODE_ENV: 'production',
       DB_PASSWORD,
       DB_TLS_CA: 'fixture-ca.pem',
+      REDIS_URL: 'rediss://redis.example.internal',
       ...overrides,
     },
     { readFile: () => CERTIFICATE },
@@ -85,6 +86,9 @@ describe('Configuration defaults', () => {
     assert.equal(jwt.secret, BASE_ENV.SECRET_JWT);
     assert.equal(jwt.algorithm, 'HS256');
     assert.equal(jwt.expiresIn, '15m');
+    assert.equal(jwt.issuer, 'mysql-node-express');
+    assert.equal(jwt.audience, 'mysql-node-express-api');
+    assert.equal(jwt.legacyAcceptUntil, undefined);
   });
 
   test('freezes configuration and nested objects', () => {
@@ -174,6 +178,49 @@ describe('Environment validation', () => {
 });
 
 describe('JWT configuration', () => {
+  test('loads a custom issuer, audience, and bounded legacy deadline', (t) => {
+    const deadline = '2026-12-13T08:00:00Z';
+    t.mock.method(Date, 'now', () => Date.parse('2026-12-12T08:00:00Z'));
+    const config = createConfig({
+      JWT_ISSUER: 'https://auth.example.test/',
+      JWT_AUDIENCE: 'urn:example:api',
+      JWT_LEGACY_ACCEPT_UNTIL: deadline,
+    });
+
+    assert.equal(config.jwt.issuer, 'https://auth.example.test/');
+    assert.equal(config.jwt.audience, 'urn:example:api');
+    assert.equal(config.jwt.legacyAcceptUntil, Date.parse(deadline));
+  });
+
+  test('rejects invalid issuer and audience characters and indefinite legacy deadlines', () => {
+    for (const [key, value] of [
+      ['JWT_ISSUER', 'a'.repeat(256)],
+      ['JWT_AUDIENCE', 'two audiences'],
+      ['JWT_AUDIENCE', 'cafè'],
+    ] as const) {
+      assert.throws(() => createConfig({ [key]: value }), /printable ASCII/);
+    }
+    for (const deadline of [
+      'forever',
+      '2027-04-09T08:00:00+00:00',
+      '2027-99-99T08:00:00Z',
+      '2027-02-30T08:00:00Z',
+    ]) {
+      assert.throws(
+        () => createConfig({ JWT_LEGACY_ACCEPT_UNTIL: deadline }),
+        /JWT_LEGACY_ACCEPT_UNTIL must be an ISO UTC date/,
+      );
+    }
+  });
+
+  test('refuses a legacy deadline more than seven days away', (t) => {
+    t.mock.method(Date, 'now', () => Date.parse('2026-12-12T08:00:00Z'));
+    assert.throws(
+      () => createConfig({ JWT_LEGACY_ACCEPT_UNTIL: '2026-12-19T08:00:01Z' }),
+      /cannot be more than seven days/,
+    );
+  });
+
   test('rejects unsupported JWT algorithms', () => {
     assert.throws(() => createConfig({ JWT_ALGORITHM: 'none' }), /Invalid JWT_ALGORITHM/);
   });
@@ -250,7 +297,12 @@ describe('Database transport security', () => {
 
   test('loads TLS CA without disabling verification', (t) => {
     const certificate = createCertificate(t);
-    const config = createConfig({ NODE_ENV: 'production', DB_PASSWORD, DB_TLS_CA: certificate });
+    const config = createConfig({
+      NODE_ENV: 'production',
+      DB_PASSWORD,
+      DB_TLS_CA: certificate,
+      REDIS_URL: 'rediss://redis.example.internal',
+    });
 
     assert.deepEqual(config.db.ssl, {
       ca: CERTIFICATE,
@@ -352,7 +404,7 @@ describe('Metrics configuration', () => {
   });
 });
 
-test('Redis configuration is optional and requires a valid URL and production TLS', () => {
+test('Redis defaults to memory outside production and validates Redis transport', () => {
   assert.equal(createConfig().redisUrl, undefined);
   assert.equal(
     createConfig({ REDIS_URL: 'redis://localhost:6379' }).redisUrl,
@@ -365,6 +417,23 @@ test('Redis configuration is optional and requires a valid URL and production TL
   assert.equal(
     createProductionConfig({ REDIS_URL: 'rediss://localhost' }).redisUrl,
     'rediss://localhost',
+  );
+});
+
+test('production requires TLS Redis unless memory mode is explicitly selected', () => {
+  assert.throws(() => createProductionConfig({ REDIS_URL: undefined }), /REDIS_URL is required/);
+  assert.equal(
+    createProductionConfig({ REDIS_URL: undefined, REDIS_RATE_LIMIT_MODE: 'memory' }).redisUrl,
+    undefined,
+  );
+  assert.throws(
+    () => createProductionConfig({ REDIS_RATE_LIMIT_MODE: 'memory' }),
+    /REDIS_URL must be unset/,
+  );
+  assert.throws(() => createConfig({ REDIS_RATE_LIMIT_MODE: 'redis' }), /REDIS_URL is required/);
+  assert.throws(
+    () => createConfig({ REDIS_RATE_LIMIT_MODE: 'invalid' }),
+    /Invalid REDIS_RATE_LIMIT_MODE/,
   );
 });
 

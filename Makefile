@@ -122,7 +122,7 @@ verify-integration: ## Run local verification followed by integration tests
 .PHONY: db-up db-down db-logs db-status db-key migrate explain \
 	redis-up redis-down redis-status
 
-db-up: ## Start MySQL container
+db-up: ## Start MySQL; application tables are created by make migrate
 	$(COMPOSE) up -d --wait mysql
 
 db-down: ## Stop MySQL container

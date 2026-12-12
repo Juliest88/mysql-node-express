@@ -109,12 +109,12 @@ async function waitForHealth(baseUrl: string): Promise<void> {
   throw new Error('The built image did not become ready on /health within 30 seconds');
 }
 
-async function jsonRequest<T>(
+async function httpRequest(
   baseUrl: string,
   path: string,
   expectedStatus: number,
   { body, token }: JsonRequestOptions = {},
-): Promise<T> {
+): Promise<Response> {
   const response = await fetch(`${baseUrl}${path}`, {
     method: body === undefined ? 'GET' : 'POST',
     headers: {
@@ -125,6 +125,16 @@ async function jsonRequest<T>(
     signal: AbortSignal.timeout(5_000),
   });
   assert.equal(response.status, expectedStatus, `${path}: unexpected HTTP status`);
+  return response;
+}
+
+async function jsonRequest<T>(
+  baseUrl: string,
+  path: string,
+  expectedStatus: number,
+  options?: JsonRequestOptions,
+): Promise<T> {
+  const response = await httpRequest(baseUrl, path, expectedStatus, options);
   return (await response.json()) as T;
 }
 
@@ -161,6 +171,13 @@ async function smokeAuth(baseUrl: string, suffix: string): Promise<void> {
   });
   assert.equal(current.id, registered.id);
   assert.equal(current.email, email);
+  const logout = await httpRequest(baseUrl, '/api/v1/users/logout', 204, {
+    body: { refresh_token: refreshed.refresh_token },
+  });
+  assert.equal(logout.headers.get('cache-control'), 'no-store');
+  await jsonRequest<unknown>(baseUrl, '/api/v1/users/refresh', 401, {
+    body: { refresh_token: refreshed.refresh_token },
+  });
 }
 
 async function main(): Promise<void> {
@@ -169,7 +186,11 @@ async function main(): Promise<void> {
   }
   const redisNetworks = serviceNetworks('redis');
   const networks = serviceNetworks('mysql').filter((network) => redisNetworks.includes(network));
-  assert.equal(networks.length, 1, 'Expected one shared Compose network for MySQL and Redis');
+  const [network] = networks;
+  assert.ok(
+    networks.length === 1 && network,
+    'Expected one shared Compose network for MySQL and Redis',
+  );
 
   const suffix = randomBytes(6).toString('hex');
   const name = `mysql-api-smoke-${suffix}`;
@@ -179,7 +200,7 @@ async function main(): Promise<void> {
   try {
     copyFileSync(resolve('certs/mysql-public-key.pem'), keyPath);
     chmodSync(keyPath, 0o444);
-    docker(runtimeArgs(name, keyPath, networks[0]), {
+    docker(runtimeArgs(name, keyPath, network), {
       env: { ...process.env, SECRET_JWT: randomBytes(32).toString('hex') },
     });
     started = true;
@@ -189,7 +210,7 @@ async function main(): Promise<void> {
     await waitForHealth(baseUrl);
     await smokeAuth(baseUrl, suffix);
     console.log(
-      'Container smoke passed: readiness, registration, login, refresh and authenticated whoami.',
+      'Container smoke passed: readiness, registration, login, refresh, authenticated whoami and logout.',
     );
   } catch (error) {
     try {

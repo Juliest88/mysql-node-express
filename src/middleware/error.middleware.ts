@@ -1,5 +1,8 @@
 import type { NextFunction, Request, Response } from 'express';
 
+import { DomainError, type DomainErrorCode } from '../models/domain-error.ts';
+import { safeErrorDiagnostics } from '../utils/error-diagnostics.utils.ts';
+
 interface HttpLikeError {
   status?: unknown;
   statusCode?: unknown;
@@ -32,6 +35,22 @@ type ExpressErrorMiddleware = (
 
 export const MAX_ERROR_DETAILS = 20;
 
+const DOMAIN_STATUS = {
+  USER_NOT_FOUND: 404,
+  USER_CONFLICT: 409,
+  INVALID_USER_UPDATE: 400,
+  LAST_ADMIN: 409,
+  SELF_ADMIN_CHANGE: 409,
+  INVALID_CREDENTIALS: 401,
+  INVALID_REFRESH_TOKEN: 401,
+  DATABASE_CONFLICT: 409,
+  DATABASE_INVALID_VALUE: 422,
+  DATABASE_MISSING_REFERENCE: 422,
+  DB_SCHEMA_NOT_READY: 503,
+  DB_ACQUIRE_TIMEOUT: 503,
+  DB_COMMAND_TIMEOUT: 503,
+} as const satisfies Record<DomainErrorCode, number>;
+
 const CLIENT_ERROR_OVERRIDES = {
   'entity.parse.failed': 'Invalid JSON',
   'entity.too.large': 'Request payload too large',
@@ -41,6 +60,7 @@ const CLIENT_ERROR_OVERRIDES = {
  * Resolves a valid HTTP error status code (400–599), defaulting to 500.
  */
 function resolveStatus(error: HttpLikeError | null | undefined): number {
+  if (error instanceof DomainError) return DOMAIN_STATUS[error.code];
   const status = error?.status ?? error?.statusCode;
   return typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599
     ? status
@@ -94,8 +114,8 @@ export function createErrorMiddleware(logger: ErrorLogger): ExpressErrorMiddlewa
       logger.error('Request failed', {
         method: req.method,
         requestId: req.requestId,
-        name: error?.name,
-        code: error?.code,
+        status,
+        ...safeErrorDiagnostics(error),
       });
     }
 

@@ -5,7 +5,8 @@ import type { ValidationChain } from 'express-validator';
 import { body, param, query, validationResult } from 'express-validator';
 
 import { PAGINATION } from '../../config/pagination.ts';
-import { USER_ROLES } from '../../constants/user-role.ts';
+import { USER_ROLE, USER_ROLES } from '../../constants/user-role.ts';
+import { USER_CREATE_FIELDS, USER_MUTABLE_FIELDS } from '../../models/user.model.ts';
 import HttpException from '../../utils/HttpException.utils.ts';
 import type { ValidatedRequest } from './user-validator.types.ts';
 
@@ -29,18 +30,8 @@ const CONSTRAINTS = {
   roles: USER_ROLES,
 } as const;
 
-const CREATE_FIELDS = [
-  'username',
-  'first_name',
-  'last_name',
-  'email',
-  'password',
-  'confirm_password',
-  'age',
-] as const;
-
-const UPDATE_FIELDS = [...CREATE_FIELDS, 'role'] as const;
-const PERSISTABLE_FIELDS = UPDATE_FIELDS.filter((field) => field !== 'confirm_password');
+const CREATE_FIELDS = [...USER_CREATE_FIELDS, 'confirm_password'] as const;
+const UPDATE_FIELDS = [...USER_MUTABLE_FIELDS, 'confirm_password'] as const;
 
 const isWithinBcryptByteLimit = (value: string): boolean =>
   Buffer.byteLength(value, 'utf8') <= CONSTRAINTS.password.maxBytes;
@@ -159,6 +150,7 @@ export const updateUserSchema: ValidationChain[] = [
   ...buildUserFieldRules({ partial: true }),
   body('role')
     .optional()
+    .customSanitizer((role: unknown) => (role === 'SuperUser' ? USER_ROLE.MEMBER : role))
     .isIn(CONSTRAINTS.roles)
     .withMessage(`role must be one of: ${CONSTRAINTS.roles.join(', ')}`),
 ];
@@ -195,7 +187,7 @@ export const validateList: ValidationChain[] = [
  */
 function extractPersistableBody(bodyData: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(
-    PERSISTABLE_FIELDS.filter(
+    USER_MUTABLE_FIELDS.filter(
       (key) => Object.hasOwn(bodyData, key) && bodyData[key] !== undefined,
     ).map((key) => [key, bodyData[key]]),
   );

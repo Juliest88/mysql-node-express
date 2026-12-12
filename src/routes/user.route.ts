@@ -10,15 +10,13 @@ import {
   validate,
   validateId,
   validateList,
-  validateLogin,
   validateUsername,
 } from '../middleware/validators/userValidator.middleware.ts';
 
 interface UserRouterDependencies {
   controller: UserController;
   auth: RequireAuthMiddleware;
-  loginLimiter: RequestHandler;
-  registerLimiter?: RequestHandler;
+  registerLimiter: RequestHandler;
 }
 
 /**
@@ -27,8 +25,7 @@ interface UserRouterDependencies {
 export function createUserRouter({
   controller,
   auth,
-  loginLimiter,
-  registerLimiter = loginLimiter,
+  registerLimiter,
 }: UserRouterDependencies): Router {
   const router = Router({ mergeParams: true });
 
@@ -36,7 +33,6 @@ export function createUserRouter({
   const requireAdmin = auth(USER_ROLE.ADMIN);
 
   // Public authentication & onboarding routes
-  router.post('/login', loginLimiter, validateLogin, validate, controller.login);
   router.post('/', registerLimiter, createUserSchema, validate, controller.register);
 
   // Authenticated static routes (defined before parameterized routes)

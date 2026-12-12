@@ -1,5 +1,4 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "noImplicitAny": false, "noUncheckedIndexedAccess": false },
   "include": ["scripts/**/*.ts"]
 }

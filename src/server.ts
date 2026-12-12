@@ -4,7 +4,8 @@ import { pathToFileURL } from 'node:url';
 import type { Express } from 'express';
 
 import { createApp } from './app.ts';
-import { loadConfig } from './config/index.ts';
+import { composeApplication } from './composition.ts';
+import { ConfigError, loadConfig } from './config/index.ts';
 import { createDatabase, DB_SCHEMA_NOT_READY } from './db/index.ts';
 import { createPasswordService, createTokenService } from './infrastructure/auth.adapters.ts';
 import type { JwtOptions } from './infrastructure/auth.adapters.types.ts';
@@ -12,6 +13,7 @@ import { createRedis } from './infrastructure/redis.ts';
 import { createRefreshTokenRepository } from './repositories/refresh-token.repository.ts';
 import { createUserRepository } from './repositories/user.repository.ts';
 import { RefreshTokenService } from './services/refresh-token.service.ts';
+import { safeErrorDiagnostics } from './utils/error-diagnostics.utils.ts';
 import logger from './utils/logger.utils.ts';
 
 type DatabaseClient = ReturnType<typeof createDatabase>;
@@ -55,8 +57,6 @@ const STARTUP_ACTIONS: Partial<Record<string, string>> = {
 const SHUTDOWN_SIGNALS = ['SIGINT', 'SIGTERM'] as const;
 
 type ShutdownSignal = (typeof SHUTDOWN_SIGNALS)[number];
-
-const errorMessage = (error: unknown): unknown => (error as { message?: unknown } | null)?.message;
 
 /**
  * Starts the HTTP server and resolves once it is actively listening.
@@ -114,7 +114,7 @@ export function registerShutdownHandlers({
 
   const finishShutdown = async (serverError?: Error): Promise<void> => {
     if (serverError) {
-      logger.error('Error closing HTTP server', { message: serverError.message });
+      logger.error('Error closing HTTP server', safeErrorDiagnostics(serverError));
       processRef.exitCode = 1;
     }
 
@@ -122,7 +122,7 @@ export function registerShutdownHandlers({
       await closeDependencies(database, redis);
       logger.info('Shutdown complete');
     } catch (error) {
-      logger.error('Error closing dependencies', { message: errorMessage(error) });
+      logger.error('Error closing dependencies', safeErrorDiagnostics(error));
       processRef.exitCode = 1;
     }
   };
@@ -177,11 +177,15 @@ async function buildApp(
     tokens,
   });
 
-  return createApp({
+  const services = composeApplication({
     passwords: await createPasswordService(config.bcryptRounds),
     tokens,
     refreshSessions,
-    repository: createUserRepository(database.query),
+    repository: createUserRepository(database),
+    logger,
+  });
+  return createApp({
+    ...services,
     checkHealth: () => checkReadiness(database, redis),
     logger,
     redis,
@@ -226,14 +230,13 @@ export async function main({
  * Logs startup failures while hiding detailed error messages in production.
  */
 export function startupErrorContext(error: unknown, nodeEnv: string | undefined) {
-  const err = error as { name?: unknown; code?: unknown } | null;
-  const code = typeof err?.code === 'string' ? err.code : undefined;
+  const diagnostics = safeErrorDiagnostics(error);
+  const code = 'code' in diagnostics ? diagnostics.code : undefined;
 
   return {
-    name: err?.name,
-    code,
-    action: code ? STARTUP_ACTIONS[code] : undefined,
-    ...(nodeEnv !== 'production' && { message: errorMessage(error) }),
+    ...diagnostics,
+    action: typeof code === 'string' ? STARTUP_ACTIONS[code] : undefined,
+    ...(nodeEnv !== 'production' && error instanceof ConfigError && { message: error.message }),
   };
 }
 

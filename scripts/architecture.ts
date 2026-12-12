@@ -37,6 +37,10 @@ interface TsImportOrExportNode {
   moduleSpecifier?: TsExpressionNode;
 }
 
+interface TsImportTypeNode {
+  argument: { literal?: unknown };
+}
+
 interface TsSourceFile {
   getLineAndCharacterOfPosition(position: number): { line: number; character: number };
 }
@@ -64,22 +68,24 @@ interface TsApi {
   isIdentifier(node: unknown): node is { text: string };
   isImportDeclaration(node: unknown): node is TsImportOrExportNode;
   isExportDeclaration(node: unknown): node is TsImportOrExportNode;
+  isImportTypeNode(node: unknown): node is TsImportTypeNode;
   forEachChild(node: unknown, cbNode: (child: unknown) => void): void;
 }
 
 interface TraversalFrame {
   file: string;
-  index: number;
-  dependencies: string[];
+  dependencies: Iterator<string, undefined>;
 }
 
 interface CollectedImports {
   imports: string[];
+  typeImports: string[];
   issues: string[];
 }
 
 interface GraphReadResult {
   graph: DependencyGraph;
+  typeGraph: DependencyGraph;
   issues: string[];
 }
 
@@ -92,9 +98,19 @@ function freezePolicies(policies: Rules): Rules {
 }
 
 const LAYER_POLICIES: Rules = freezePolicies({
-  'server.ts': ['app.ts', 'config', 'db', 'infrastructure', 'repositories', 'services', 'utils'],
+  'server.ts': [
+    'app.ts',
+    'composition.ts',
+    'config',
+    'db',
+    'infrastructure',
+    'repositories',
+    'services',
+    'utils',
+  ],
 
   'app.types.ts': [],
+  'composition.ts': ['services', 'middleware'],
   'app.ts': [
     'config',
     'controllers',
@@ -114,12 +130,44 @@ const LAYER_POLICIES: Rules = freezePolicies({
   controllers: ['dtos', 'constants', 'config', 'utils'],
   routes: ['middleware', 'constants'],
   middleware: ['models', 'dtos', 'constants', 'config', 'utils'],
-  db: ['config', 'utils'],
+  db: ['config', 'models', 'utils'],
   infrastructure: ['config', 'utils'],
   docs: ['config'],
   config: ['constants'],
   utils: ['constants'],
 });
+
+// Explicit contracts that may cross a boundary in the type system, never at runtime.
+const CROSS_LAYER_TYPES: Readonly<Record<string, readonly string[]>> = {
+  'app.ts': ['app.types.ts'],
+  'app.types.ts': [
+    'middleware/auth.middleware.types.ts',
+    'middleware/observability.types.ts',
+    'middleware/rate-limit.types.ts',
+    'services/auth.ports.ts',
+    'services/user.ports.ts',
+  ],
+  'composition.ts': ['app.types.ts'],
+  controllers: [
+    'middleware/auth.middleware.types.ts',
+    'middleware/validators/user-validator.types.ts',
+    'models/user.types.ts',
+    'services/auth.ports.ts',
+    'services/user.ports.ts',
+    'services/user.types.ts',
+  ],
+  routes: ['controllers/user.controller.types.ts'],
+  middleware: ['services/auth.ports.ts', 'services/auth.types.ts', 'services/user.ports.ts'],
+  infrastructure: ['services/auth.ports.ts', 'services/auth.types.ts'],
+  repositories: [
+    'db/index.ts',
+    'services/auth.ports.ts',
+    'services/refresh-token.ports.ts',
+    'services/refresh-token.types.ts',
+    'services/user.ports.ts',
+    'services/user.types.ts',
+  ],
+};
 
 const FORBIDDEN_PACKAGES: Rules = freezePolicies({
   constants: ['express', 'mysql2', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
@@ -145,7 +193,7 @@ function loadTypeScript(): TsApi {
 }
 
 function layerOf(file: string): string {
-  return file.split('/')[0];
+  return file.split('/', 1)[0] ?? '';
 }
 
 function normalizePath(root: string, file: string): string {
@@ -165,7 +213,7 @@ function isSourceFile(file: string): boolean {
 function packageName(specifier: string): string {
   const parts = specifier.split('/');
 
-  return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+  return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : (parts[0] ?? '');
 }
 
 /**
@@ -187,16 +235,21 @@ function validateLayerDependencies(
   imports: readonly string[],
   rules: Rules,
   issues: string[],
+  crossLayerTypes: Rules,
 ): void {
   if (!validateLayer(file, rules, issues)) return;
 
   const sourceLayer = layerOf(file);
-  const allowed = rules[sourceLayer];
+  const allowed = rules[sourceLayer] ?? [];
 
   for (const target of imports) {
     const targetLayer = layerOf(target);
 
-    if (sourceLayer !== targetLayer && !allowed.includes(targetLayer)) {
+    if (
+      sourceLayer !== targetLayer &&
+      !allowed.includes(targetLayer) &&
+      !crossLayerTypes[sourceLayer]?.includes(target)
+    ) {
       issues.push(`Forbidden dependency: ${file} -> ${target}`);
     }
   }
@@ -206,9 +259,10 @@ function validateDependencies(
   graph: ReadonlyMap<string, readonly string[]>,
   rules: Rules,
   issues: string[],
+  crossLayerTypes: Rules = {},
 ): void {
   for (const [file, imports] of graph) {
-    validateLayerDependencies(file, imports, rules, issues);
+    validateLayerDependencies(file, imports, rules, issues, crossLayerTypes);
   }
 }
 
@@ -220,8 +274,7 @@ function validateDependencies(
 function createFrame(graph: ReadonlyMap<string, readonly string[]>, file: string): TraversalFrame {
   return {
     file,
-    index: 0,
-    dependencies: [...(graph.get(file) ?? [])].sort(),
+    dependencies: [...(graph.get(file) ?? [])].sort().values(),
   };
 }
 
@@ -247,17 +300,17 @@ function traverseGraph(
   const active = new Map<string, number>([[root, 0]]);
   const stack: TraversalFrame[] = [createFrame(graph, root)];
 
-  while (stack.length > 0) {
-    const frame = stack[stack.length - 1];
+  while (true) {
+    const frame = stack.at(-1);
+    if (!frame) break;
 
-    if (frame.index >= frame.dependencies.length) {
+    const { done, value: target } = frame.dependencies.next();
+    if (done) {
       active.delete(frame.file);
       visited.add(frame.file);
       stack.pop();
       continue;
     }
-
-    const target = frame.dependencies[frame.index++];
 
     if (active.has(target)) {
       reportCycle(target, active, stack, issues);
@@ -318,8 +371,6 @@ function isRequireCall(ts: TsApi, node: unknown): node is TsCallExpressionNode {
 }
 
 function readImportSpecifier(ts: TsApi, node: unknown): unknown {
-  if (ts.isImportDeclaration(node) && node.importClause?.isTypeOnly) return undefined;
-  if (ts.isExportDeclaration(node) && node.isTypeOnly) return undefined;
   if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
     return node.moduleSpecifier;
   }
@@ -331,19 +382,31 @@ function readImportSpecifier(ts: TsApi, node: unknown): unknown {
   return undefined;
 }
 
+function isTypeOnlyImport(ts: TsApi, node: unknown): boolean {
+  // Under verbatimModuleSyntax, an inline `import { type T }` still loads the module.
+  return (
+    (ts.isImportDeclaration(node) && node.importClause?.isTypeOnly === true) ||
+    (ts.isExportDeclaration(node) && node.isTypeOnly === true) ||
+    ts.isImportTypeNode(node)
+  );
+}
+
 function collectImports(ts: TsApi, source: string, file: string): CollectedImports {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 
   const imports = new Set<string>();
+  const typeImports = new Set<string>();
   const issues: string[] = [];
   const pending: unknown[] = [tree];
 
   while (pending.length > 0) {
     const node = pending.pop();
-    const specifier = readImportSpecifier(ts, node);
+    const specifier = ts.isImportTypeNode(node)
+      ? node.argument.literal
+      : readImportSpecifier(ts, node);
 
     if (isLiteralSpecifier(ts, specifier)) {
-      imports.add(specifier.text);
+      (isTypeOnlyImport(ts, node) ? typeImports : imports).add(specifier.text);
     } else if (isImportCall(ts, node) || isRequireCall(ts, node)) {
       const callNode = node as TsCallExpressionNode;
       const { line } = tree.getLineAndCharacterOfPosition(callNode.getStart(tree));
@@ -358,6 +421,7 @@ function collectImports(ts: TsApi, source: string, file: string): CollectedImpor
 
   return {
     imports: [...imports].sort(),
+    typeImports: [...typeImports].sort(),
     issues,
   };
 }
@@ -438,18 +502,25 @@ function discoverFiles(root: string): string[] {
     .sort();
 }
 
-function readModule(ts: TsApi, root: string, file: string, issues: string[]): string[] {
+function readModule(ts: TsApi, root: string, file: string, issues: string[]) {
   const relativePath = normalizePath(root, file);
   const source = readFileSync(file, 'utf8');
   const result = collectImports(ts, source, relativePath);
 
   issues.push(...result.issues);
 
-  const dependencies = result.imports
-    .map((specifier) => resolveImport(root, file, specifier, issues))
-    .filter((target): target is string => target !== undefined);
+  const resolveAll = (specifiers: readonly string[]) => {
+    const targets = specifiers
+      .map((specifier) => resolveImport(root, file, specifier, issues))
+      .filter((target): target is string => target !== undefined);
 
-  return [...new Set(dependencies)].sort();
+    return [...new Set(targets)].sort();
+  };
+
+  return {
+    dependencies: resolveAll(result.imports),
+    typeDependencies: resolveAll(result.typeImports),
+  };
 }
 
 export function readGraph(root: string): GraphReadResult {
@@ -457,18 +528,30 @@ export function readGraph(root: string): GraphReadResult {
   const sourceRoot = realpathSync(resolve(root));
 
   const graph: DependencyGraph = new Map();
+  const typeGraph: DependencyGraph = new Map();
   const issues: string[] = [];
 
   for (const file of discoverFiles(sourceRoot)) {
     const relativePath = normalizePath(sourceRoot, file);
 
-    graph.set(relativePath, readModule(ts, sourceRoot, file, issues));
+    const { dependencies, typeDependencies } = readModule(ts, sourceRoot, file, issues);
+    graph.set(relativePath, dependencies);
+    typeGraph.set(relativePath, typeDependencies);
   }
 
   return {
     graph,
+    typeGraph,
     issues: [...new Set(issues)].sort(),
   };
+}
+
+export function checkSourceArchitecture({ graph, typeGraph, issues }: GraphReadResult): string[] {
+  const violations = [...issues, ...checkGraph(graph)];
+
+  validateDependencies(typeGraph, LAYER_POLICIES, violations, CROSS_LAYER_TYPES);
+
+  return [...new Set(violations)].sort();
 }
 
 /**
@@ -476,9 +559,8 @@ export function readGraph(root: string): GraphReadResult {
  */
 function runCli(): void {
   try {
-    const { graph, issues } = readGraph(fileURLToPath(SOURCE_ROOT));
-
-    const violations = [...new Set([...issues, ...checkGraph(graph)])].sort();
+    const source = readGraph(fileURLToPath(SOURCE_ROOT));
+    const violations = checkSourceArchitecture(source);
 
     if (violations.length > 0) {
       console.error(`Architecture validation failed (${violations.length} issues):`);
@@ -491,7 +573,7 @@ function runCli(): void {
       return;
     }
 
-    console.log(`Architecture checks passed (${graph.size} source modules).`);
+    console.log(`Architecture checks passed (${source.graph.size} source modules).`);
   } catch (error) {
     console.error(
       `Architecture validation error: ${error instanceof Error ? error.message : String(error)}`,

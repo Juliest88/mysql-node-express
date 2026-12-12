@@ -50,8 +50,8 @@ export const METRICS: readonly MetricDefinition[] = Object.freeze([
 
 const SUMMARY_FIELDS = new Set(METRICS.flatMap(({ hit, found }) => [hit, found]));
 
-function parseCount(value: string, field: string): number {
-  if (!/^\d+$/.test(value)) {
+function parseCount(value: string | undefined, field: string): number {
+  if (value === undefined || !/^\d+$/.test(value)) {
     throw new Error(`Invalid LCOV value for ${field}: ${value}`);
   }
 
@@ -64,7 +64,7 @@ function parseCount(value: string, field: string): number {
   return count;
 }
 
-function parseLineNumber(value: string): number {
+function parseLineNumber(value: string | undefined): number {
   const line = parseCount(value, 'line number');
 
   if (line < 1) {
@@ -135,14 +135,16 @@ function parseBranchCoverage(record: CoverageRecord, value: string): void {
   }
 }
 
-const RECORD_HANDLERS: Readonly<Record<string, RecordHandler>> = Object.freeze({
-  SF(record: CoverageRecord, value: string): void {
-    record.file = value;
-  },
-
-  DA: parseLineCoverage,
-  BRDA: parseBranchCoverage,
-});
+const RECORD_HANDLERS = new Map<string, RecordHandler>([
+  [
+    'SF',
+    (record, value) => {
+      record.file = value;
+    },
+  ],
+  ['DA', parseLineCoverage],
+  ['BRDA', parseBranchCoverage],
+]);
 
 function parseRecordLine(record: CoverageRecord, line: string): void {
   const separator = line.indexOf(':');
@@ -161,9 +163,7 @@ function parseRecordLine(record: CoverageRecord, line: string): void {
     return;
   }
 
-  if (Object.hasOwn(RECORD_HANDLERS, field)) {
-    RECORD_HANDLERS[field](record, value);
-  }
+  RECORD_HANDLERS.get(field)?.(record, value);
 }
 
 function validateRecord(record: CoverageRecord): void {

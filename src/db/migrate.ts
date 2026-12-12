@@ -10,6 +10,7 @@ type LockRow = { acquired: number };
 type MigrationHistoryRow = { version: string; checksum: string };
 
 type ColumnRow = { name: string };
+type RoleColumnRow = { type: string; defaultValue: string; nullable: string };
 
 interface IndexRow {
   Key_name: string;
@@ -36,6 +37,14 @@ const MIGRATION_FILE_PATTERN = /^\d{3}-[a-z0-9-]+\.sql$/;
 const LOCK_TIMEOUT_SECONDS = 30;
 const MAX_LOCK_NAME_LENGTH = 64;
 const AUTH_VERSION_MIGRATION = '002-auth-version';
+const FINAL_ROLE_MIGRATION = '006-contract-user-role';
+
+const LEGACY_ROLE_COLUMN = { type: "enum('Admin','SuperUser')", defaultValue: 'SuperUser' };
+const EXPANDED_ROLE_COLUMN = {
+  type: "enum('Admin','SuperUser','Member')",
+  defaultValue: 'SuperUser',
+};
+const FINAL_ROLE_COLUMN = { type: "enum('Admin','Member')", defaultValue: 'Member' };
 
 const REQUIRED_USER_COLUMNS = [
   'id',
@@ -57,6 +66,10 @@ const TIMESTAMP_COLUMNS = Object.freeze({
 const MIGRATION_HANDLERS: Partial<Record<string, MigrationHandler>> = {
   '001-users': applyUsersBaseline,
   [AUTH_VERSION_MIGRATION]: applyAuthVersionMigration,
+  '004-expand-user-role': (connection, sql) =>
+    applyRoleColumnMigration(connection, sql, LEGACY_ROLE_COLUMN, EXPANDED_ROLE_COLUMN),
+  [FINAL_ROLE_MIGRATION]: (connection, sql) =>
+    applyRoleColumnMigration(connection, sql, EXPANDED_ROLE_COLUMN, FINAL_ROLE_COLUMN),
 };
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -198,6 +211,62 @@ async function applyAuthVersionMigration(connection: DbConnection, sql: string) 
   }
 }
 
+async function getRoleColumn(connection: DbConnection) {
+  const [column] = await queryRows<RoleColumnRow>(
+    connection,
+    `SELECT COLUMN_TYPE AS type, COLUMN_DEFAULT AS defaultValue, IS_NULLABLE AS nullable
+     FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user' AND COLUMN_NAME = 'role'`,
+  );
+  return column;
+}
+
+function matchesRoleColumn(
+  column: RoleColumnRow | undefined,
+  expected: Pick<RoleColumnRow, 'type' | 'defaultValue'>,
+) {
+  return (
+    column?.type === expected.type &&
+    column.defaultValue === expected.defaultValue &&
+    column.nullable === 'NO'
+  );
+}
+
+async function applyRoleColumnMigration(
+  connection: DbConnection,
+  sql: string,
+  before: Pick<RoleColumnRow, 'type' | 'defaultValue'>,
+  after: Pick<RoleColumnRow, 'type' | 'defaultValue'>,
+) {
+  const column = await getRoleColumn(connection);
+  // DDL can succeed before its history entry is written. Resume without repeating it.
+  if (matchesRoleColumn(column, after)) return;
+  if (!matchesRoleColumn(column, before)) {
+    throw new Error('Unsupported user role column definition');
+  }
+  if (after === FINAL_ROLE_COLUMN) await assertRoleContractionSafe(connection);
+  await connection.query(sql);
+}
+
+async function assertRoleContractionSafe(connection: DbConnection) {
+  const [legacy] = await queryRows<{ present: number }>(
+    connection,
+    "SELECT 1 AS present FROM user WHERE role = 'SuperUser' LIMIT 1",
+  );
+  if (legacy) {
+    throw new Error('Legacy user roles still present; stop database writers before migrating');
+  }
+
+  // Strict mode also makes ALTER fail if an old writer races past the preceding check.
+  const [session] = await queryRows<{ sqlMode: string }>(
+    connection,
+    'SELECT @@SESSION.sql_mode AS sqlMode',
+  );
+  if (!/(?:^|,)STRICT_(?:ALL|TRANS)_TABLES(?:,|$)/.test(session?.sqlMode ?? '')) {
+    throw new Error('Strict SQL mode required to narrow the user role column');
+  }
+}
+
 async function validateUserBaseline(connection: DbConnection, columns: Set<string>) {
   if (REQUIRED_USER_COLUMNS.some((name) => !columns.has(name))) {
     throw new Error('Unsupported legacy schema: required user columns missing');
@@ -246,6 +315,11 @@ async function validateFinalSchema(connection: DbConnection, migrations: Migrati
   const requiresAuthVersion = migrations.some(({ version }) => version === AUTH_VERSION_MIGRATION);
   if (requiresAuthVersion && !columns.has('auth_version')) {
     throw new Error('User schema auth_version missing');
+  }
+
+  const requiresFinalRole = migrations.some(({ version }) => version === FINAL_ROLE_MIGRATION);
+  if (requiresFinalRole && !matchesRoleColumn(await getRoleColumn(connection), FINAL_ROLE_COLUMN)) {
+    throw new Error('User schema Member role missing');
   }
 }
 

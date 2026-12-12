@@ -1,6 +1,6 @@
 import type { PublicUser, UpdateUserInput, UserSession } from '../models/user.types.ts';
 
-export type UserId = number | string;
+export type UserId = number;
 
 export interface UserPage {
   limit: number;
@@ -14,4 +14,4 @@ export interface RegistrationMessage {
 }
 
 export type RegistrationResult = PublicUser | RegistrationMessage;
-export type LoginResult = UserSession & { refresh_token?: string };
+export type LoginResult = UserSession & { refresh_token: string };
