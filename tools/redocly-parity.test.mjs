@@ -166,29 +166,41 @@ test('non-deprecated operations and non-JSON bodies are not subject to the new r
   assert.deepEqual(result, { local: [], rules: [] });
 });
 
-const probes = [
-  [
-    'secured operation without a documented 401',
-    (spec) => delete getUser(spec).responses['401'],
-    /must document 401/,
-  ],
-  [
-    'resolvable reference outside the OpenAPI file',
-    (spec, root) => {
-      writeFileSync(join(root, 'schema.json'), '{"type":"object"}');
-      health(spec).responses['200'].content['application/json'].schema = { $ref: './schema.json' };
-    },
-    /External reference not supported/,
-  ],
-];
-for (const [name, mutate, message] of probes) {
-  test(`shadow gap probe: ${name}`, (t) => {
-    const { local, rules } = evaluate(mutate);
-    assert.match(local.join('\n'), message);
-    t.diagnostic(
-      rules.length
-        ? `Redocly rejected it: ${rules.join(', ')}`
-        : 'Detected only by the existing OpenAPI linter',
-    );
+test('both linters require 401 for an explicitly protected operation', () => {
+  const { local, rules } = evaluate((spec) => delete getUser(spec).responses['401']);
+  assert.match(local.join('\n'), /must document 401/);
+  assert.ok(rules.includes('project/protected-operation-401'), rules.join(', '));
+});
+
+test('Redocly checks inherited protection even without an explicit operation policy', () => {
+  const { local, rules } = evaluate((spec) => {
+    delete health(spec).security;
   });
-}
+  assert.match(local.join('\n'), /explicit security policy/);
+  assert.ok(rules.includes('rule/operation-explicit-security'), rules.join(', '));
+  assert.ok(rules.includes('project/protected-operation-401'), rules.join(', '));
+});
+
+test('an explicit public override or anonymous alternative does not require 401', () => {
+  const noSecurity = evaluate((spec) => {
+    getUser(spec).security = [];
+    delete getUser(spec).responses['401'];
+  });
+  assert.deepEqual(noSecurity, { local: [], rules: [] });
+
+  const anonymous = evaluate((spec) => {
+    getUser(spec).security = [{ bearerAuth: [] }, {}];
+    delete getUser(spec).responses['401'];
+  });
+  assert.deepEqual(anonymous, { local: [], rules: [] });
+});
+
+test('both linters reject a resolvable reference to another file', () => {
+  const { local, rules } = evaluate((spec, root) => {
+    writeFileSync(join(root, 'schema.json'), '{"type":"object"}');
+    health(spec).responses['200'].content['application/json'].schema = { $ref: './schema.json' };
+  });
+  assert.match(local.join('\n'), /External reference not supported/);
+  assert.ok(rules.includes('project/document-local-refs'), rules.join(', '));
+  assert.ok(!rules.includes('no-unresolved-refs'), rules.join(', '));
+});

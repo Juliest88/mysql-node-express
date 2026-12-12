@@ -7,7 +7,7 @@ Run `make tools-install` to install the exact dependencies recorded in `tools/pa
 - `make architecture-deep`: Dependency Cruiser import graph and layer rules.
 - `make architecture-parity`: run Dependency Cruiser on the application and compare both scanners on focused fixtures.
 - `make api-lint-full`: Redocly full spec validation.
-- `make api-lint-parity`: validate the contract with Redocly and compare it with the local linter on focused fixtures. The local linter still enforces project policies such as requiring a documented `401` on protected operations and rejecting external references.
+- `make api-lint-parity`: validate the contract with Redocly and compare it with the local linter on focused fixtures. The project plugin also checks documented `401` responses and document-local references. Keep the local lint step ahead of Redocly in CI: the plugin can report the original `$ref`, but Redocly may read or fetch its target before lint visitors run.
 - `make api-html`: Redocly static API docs, generated under coverage/.
 - `make deprecated-static`: ESLint Node deprecated API rules.
 - `make types`: TypeScript diagnostics (no emit); also run in CI.
