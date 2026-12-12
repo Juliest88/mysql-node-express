@@ -447,7 +447,7 @@ flowchart LR
     Grafana[Grafana] -->|Queries| Prometheus
 ```
 
-Request IDs, status codes and durations are logged without URLs, query strings or credentials. Metrics are process-local and reset on restart. The protected `/metrics` endpoint also exposes `users_registered_total`, `login_success_total`, and `login_failure_total`. Login failures count invalid credentials, not malformed requests, rate limits or dependency errors. The counters have no user-level labels.
+HTTP request logs include the request ID, method, registered route template, status and duration. For example, a user lookup is labeled with `/api/v1/users/id/:id`, not the actual ID. The `http_request_duration_seconds` histogram has `method`, `route` and `status` labels. Requests that end before reaching a registered route use `route="unmatched"`. Neither the logs nor metrics use raw URLs or query strings. Metrics are process-local and reset on restart. The protected `/metrics` endpoint also exposes `users_registered_total`, `login_success_total`, and `login_failure_total`. Login failures count invalid credentials, not malformed requests, rate limits or dependency errors. The counters have no user-level labels.
 
 ```bash
 make monitoring

@@ -12,6 +12,7 @@ import { mountAuthRoutes } from './modules/auth/routes/auth.route.ts';
 import { createUserController } from './modules/users/controllers/user.controller.ts';
 import { createUserRouter } from './modules/users/routes/user.route.ts';
 import { createErrorMiddleware } from './shared/middleware/error.middleware.ts';
+import { observeRouterMount } from './shared/middleware/observability.ts';
 import type { Observability } from './shared/middleware/observability.types.ts';
 import { createRateLimiter } from './shared/middleware/rate-limit.ts';
 import { safeErrorDiagnostics } from './shared/utils/error-diagnostics.utils.ts';
@@ -117,6 +118,7 @@ function mountUserApi(
 
   app.use(
     USERS_PATH,
+    observeRouterMount(USERS_PATH),
     noStore,
     createUserRouter({
       controller: createUserController(users),
