@@ -122,13 +122,57 @@ const checks = [
     (spec) => {
       getUser(spec).parameters = [];
     },
-    /missing required path parameter/,
+    null,
     'path-parameters-defined',
+  ],
+  [
+    'unused parameter declared through a local reference',
+    (spec) => {
+      spec.components.parameters = {
+        Other: { in: 'path', name: 'other', required: true, schema: { type: 'string' } },
+      };
+      getUser(spec).parameters.push({ $ref: '#/components/parameters/Other' });
+    },
+    null,
+    'path-parameters-defined',
+  ],
+  [
+    'referenced path parameter declared optional',
+    (spec) => {
+      spec.components.parameters = {
+        Id: { ...getUser(spec).parameters[0], required: false },
+      };
+      getUser(spec).parameters = [{ $ref: '#/components/parameters/Id' }];
+    },
+    null,
+    'rule/path-parameter-required',
+  ],
+  [
+    'path parameter without an explicit required flag',
+    (spec) => delete getUser(spec).parameters[0].required,
+    null,
+    'rule/path-parameter-required',
+  ],
+  [
+    'request body without a content map',
+    (spec) => {
+      login(spec).requestBody = {};
+    },
+    null,
+    'struct',
+  ],
+  [
+    'null operation object',
+    (spec) => {
+      spec.paths['/health'].get = null;
+    },
+    null,
+    'struct',
   ],
   [
     'JSON request body without a schema',
     (spec) => delete login(spec).requestBody.content['application/json'].schema,
-    /JSON requestBody must define a schema/,
+    null,
     'rule/json-request-schema',
   ],
   [
@@ -137,7 +181,19 @@ const checks = [
       spec.components.requestBodies = { LoginFixture: { content: { 'application/json': {} } } };
       login(spec).requestBody = { $ref: '#/components/requestBodies/LoginFixture' };
     },
-    /JSON requestBody must define a schema/,
+    null,
+    'rule/json-request-schema',
+  ],
+  [
+    'chained request body reference without a JSON schema',
+    (spec) => {
+      spec.components.requestBodies = {
+        Alias: { $ref: '#/components/requestBodies/Target' },
+        Target: { content: { 'application/json': {} } },
+      };
+      login(spec).requestBody = { $ref: '#/components/requestBodies/Alias' };
+    },
+    null,
     'rule/json-request-schema',
   ],
   [
@@ -174,6 +230,16 @@ test('non-deprecated operations and non-JSON bodies are not subject to the new r
   const result = evaluate((spec) => {
     health(spec).deprecated = false;
     login(spec).requestBody.content = { 'text/plain': {} };
+  });
+  assert.deepEqual(result, { local: [], rules: [] });
+});
+
+test('a path-level required parameter and an optional query parameter are allowed', () => {
+  const result = evaluate((spec) => {
+    spec.paths['/api/v1/users/id/{id}'].parameters = getUser(spec).parameters;
+    getUser(spec).parameters = [
+      { in: 'query', name: 'view', required: false, schema: { type: 'string' } },
+    ];
   });
   assert.deepEqual(result, { local: [], rules: [] });
 });

@@ -331,7 +331,7 @@ make verify-integration
 | `make audit`                        | Root npm dependency audit                                                                 |
 | `make outdated`                     | Dependency version status                                                                 |
 
-Both `make tools-install` and `make scalar` use the committed tools lockfile (`npm ci --prefix tools`). Dependency upgrades are separate, reviewed changes. The architecture checker depends on the locked TypeScript compiler in `tools/`. The local OpenAPI preflight rejects external references before Redocly can resolve them and retains reference-sensitive project checks. The quality gate rejects missing application source files as well as insufficient native coverage.
+Both `make tools-install` and `make scalar` use the committed tools lockfile (`npm ci --prefix tools`). Dependency upgrades are separate, reviewed changes. The architecture checker depends on the locked TypeScript compiler in `tools/`. The local OpenAPI preflight rejects external references before Redocly can resolve them and rejects circular reference chains. Redocly validates operations, path parameters and request bodies. The quality gate rejects missing application source files as well as insufficient native coverage.
 
 ### Expanded duplication and maintainability checks
 
