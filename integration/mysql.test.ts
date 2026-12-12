@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
 import { loadConfig } from '../src/config/index.ts';
-import { USER_ROLE } from '../src/constants/user-role.ts';
-import { createDatabase } from '../src/db/index.ts';
-import { createUserRepository } from '../src/repositories/user.repository.ts';
+import { USER_ROLE } from '../src/modules/users/constants/user-role.ts';
+import { createUserRepository } from '../src/modules/users/repositories/user.repository.ts';
+import { createDatabase } from '../src/shared/db/index.ts';
 
 // Stand-ins for password hashes.
 const INITIAL_HASH = 'x'.repeat(60);

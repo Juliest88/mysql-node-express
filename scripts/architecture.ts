@@ -141,31 +141,41 @@ const LAYER_POLICIES: Rules = freezePolicies({
 const CROSS_LAYER_TYPES: Readonly<Record<string, readonly string[]>> = {
   'app.ts': ['app.types.ts'],
   'app.types.ts': [
-    'middleware/auth.middleware.types.ts',
-    'middleware/observability.types.ts',
-    'middleware/rate-limit.types.ts',
-    'services/auth.ports.ts',
-    'services/user.ports.ts',
+    'modules/auth/middleware/auth.middleware.types.ts',
+    'shared/middleware/observability.types.ts',
+    'shared/middleware/rate-limit.types.ts',
+    'modules/auth/services/auth.ports.ts',
+    'modules/users/services/user.ports.ts',
   ],
   'composition.ts': ['app.types.ts'],
+  dtos: ['modules/auth/services/auth.types.ts'],
   controllers: [
-    'middleware/auth.middleware.types.ts',
-    'middleware/validators/user-validator.types.ts',
-    'models/user.types.ts',
-    'services/auth.ports.ts',
-    'services/user.ports.ts',
-    'services/user.types.ts',
+    'modules/auth/middleware/auth.middleware.types.ts',
+    'modules/users/middleware/validators/user-validator.types.ts',
+    'modules/users/models/user.types.ts',
+    'modules/auth/services/auth.ports.ts',
+    'modules/auth/services/auth.types.ts',
+    'modules/users/services/user.ports.ts',
+    'modules/users/services/user.types.ts',
   ],
-  routes: ['controllers/user.controller.types.ts'],
-  middleware: ['services/auth.ports.ts', 'services/auth.types.ts', 'services/user.ports.ts'],
-  infrastructure: ['services/auth.ports.ts', 'services/auth.types.ts'],
+  routes: [
+    'modules/users/controllers/user.controller.types.ts',
+    'modules/auth/controllers/auth.controller.ts',
+  ],
+  middleware: [
+    'modules/auth/services/auth.ports.ts',
+    'modules/auth/services/auth.types.ts',
+    'modules/users/services/user.ports.ts',
+  ],
+  infrastructure: ['modules/auth/services/auth.ports.ts', 'modules/auth/services/auth.types.ts'],
   repositories: [
-    'db/index.ts',
-    'services/auth.ports.ts',
-    'services/refresh-token.ports.ts',
-    'services/refresh-token.types.ts',
-    'services/user.ports.ts',
-    'services/user.types.ts',
+    'shared/db/index.ts',
+    'modules/auth/services/auth.ports.ts',
+    'modules/auth/services/auth.types.ts',
+    'modules/auth/services/refresh-token.ports.ts',
+    'modules/auth/services/refresh-token.types.ts',
+    'modules/users/services/user.ports.ts',
+    'modules/users/services/user.types.ts',
   ],
 };
 
@@ -193,7 +203,13 @@ function loadTypeScript(): TsApi {
 }
 
 function layerOf(file: string): string {
-  return file.split('/', 1)[0] ?? '';
+  const parts = file.split('/');
+  if (parts[0] === 'shared' && parts.length > 2) return parts[1] ?? '';
+  if (parts[0] === 'modules' && parts.length > 3) {
+    if (parts[1] === 'auth' || parts[1] === 'users') return parts[2] ?? '';
+    return 'modules';
+  }
+  return parts[0] ?? '';
 }
 
 function normalizePath(root: string, file: string): string {

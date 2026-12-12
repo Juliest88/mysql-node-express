@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 
-import { createAppLogger } from '../src/utils/logger.utils.ts';
+import { createAppLogger } from '../src/shared/utils/logger.utils.ts';
 
 type AppLogger = ReturnType<typeof createAppLogger>;
 type LoggerInfo = Record<PropertyKey, unknown>;

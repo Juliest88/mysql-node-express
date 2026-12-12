@@ -4,9 +4,9 @@ import { test } from 'node:test';
 
 import request from 'supertest';
 
-import { createTokenService } from '../src/infrastructure/auth.adapters.ts';
-import { createRefreshTokenRepository } from '../src/repositories/refresh-token.repository.ts';
-import { RefreshTokenService } from '../src/services/refresh-token.service.ts';
+import { createTokenService } from '../src/modules/auth/infrastructure/auth.adapters.ts';
+import { createRefreshTokenRepository } from '../src/modules/auth/repositories/refresh-token.repository.ts';
+import { RefreshTokenService } from '../src/modules/auth/services/refresh-token.service.ts';
 import { createApp } from './helpers/create-app.ts';
 
 type AppOptions = NonNullable<Parameters<typeof createApp>[0]>;

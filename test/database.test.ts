@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { createDatabase } from '../src/db/index.ts';
+import { createDatabase } from '../src/shared/db/index.ts';
 
 type DatabaseOptions = NonNullable<Parameters<typeof createDatabase>[1]>;
 type PoolFactory = NonNullable<DatabaseOptions['createPool']>;

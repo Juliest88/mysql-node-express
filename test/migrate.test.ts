@@ -8,7 +8,7 @@ import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-import { migrate } from '../src/db/migrate.ts';
+import { migrate } from '../src/shared/db/migrate.ts';
 
 type MigrationConnection = Parameters<typeof migrate>[0];
 
@@ -41,7 +41,7 @@ const TEST_DB = 'test_db';
 
 const readMigrationChecksum = (file: string): string =>
   createHash('sha256')
-    .update(readFileSync(new URL(`../src/db/migrations/${file}`, import.meta.url)))
+    .update(readFileSync(new URL(`../src/shared/db/migrations/${file}`, import.meta.url)))
     .digest('hex');
 
 const USERS_MIGRATION_CHECKSUM = readMigrationChecksum('001-users.sql');
@@ -219,7 +219,7 @@ test('fresh baseline executes SQL and later migrations run in order', async (t: 
   t.after(() => rm(tempDir, { recursive: true, force: true }));
 
   const baselineSql = await readFile(
-    new URL('../src/db/migrations/001-users.sql', import.meta.url),
+    new URL('../src/shared/db/migrations/001-users.sql', import.meta.url),
     'utf8',
   );
   const extraSql = 'SELECT 123';

@@ -44,10 +44,12 @@ test('layer rules apply to type imports, re-exports, and import type queries', (
 test('public inward type contracts are allowed without creating runtime cycles', () => {
   assert.deepEqual(
     checkFixture({
-      'controllers/users.ts': "export type { UseCase } from '../services/user.ports.ts';",
-      'services/user.ports.ts':
+      'modules/users/controllers/users.ts':
+        "export type { UseCase } from '../services/user.ports.ts';",
+      'modules/users/services/user.ports.ts':
         "import type { User } from './user.types.ts'; export type UseCase = User;",
-      'services/user.types.ts': "export type User = { run?: import('./user.ports.ts').UseCase };",
+      'modules/users/services/user.types.ts':
+        "export type User = { run?: import('./user.ports.ts').UseCase };",
     }),
     [],
   );
@@ -56,9 +58,31 @@ test('public inward type contracts are allowed without creating runtime cycles',
 test('a runtime or inline type import cannot use a type-only exception', () => {
   assert.deepEqual(
     checkFixture({
-      'controllers/users.ts': "import { type UseCase } from '../services/user.ports.ts';",
-      'services/user.ports.ts': 'export type UseCase = string;',
+      'modules/users/controllers/users.ts':
+        "import { type UseCase } from '../services/user.ports.ts';",
+      'modules/users/services/user.ports.ts': 'export type UseCase = string;',
     }),
-    ['Forbidden dependency: controllers/users.ts -> services/user.ports.ts'],
+    [
+      'Forbidden dependency: modules/users/controllers/users.ts -> modules/users/services/user.ports.ts',
+    ],
   );
+});
+
+test('feature folders preserve layer boundaries for runtime imports and contracts', () => {
+  const issues = checkFixture({
+    'modules/auth/routes/auth.route.ts':
+      "import type { Payload } from '../controllers/auth.controller.ts';",
+    'modules/auth/controllers/auth.controller.ts':
+      "import '../../users/repositories/user.repository.ts'; export type Payload = string;",
+    'modules/users/repositories/user.repository.ts':
+      "import type { Reader } from '../../auth/services/auth.ports.ts';",
+    'modules/auth/services/auth.ports.ts': 'export type Reader = string;',
+    'shared/models/error.ts': "import '../db/index.ts';",
+    'shared/db/index.ts': 'export const db = {};',
+  });
+
+  assert.deepEqual(issues.sort(), [
+    'Forbidden dependency: modules/auth/controllers/auth.controller.ts -> modules/users/repositories/user.repository.ts',
+    'Forbidden dependency: shared/models/error.ts -> shared/db/index.ts',
+  ]);
 });

@@ -5,17 +5,17 @@ import express, { type Express, type RequestHandler } from 'express';
 import helmet from 'helmet';
 
 import type { CreateAppOptions } from './app.types.ts';
-import { createAuthController } from './controllers/auth.controller.ts';
-import { createUserController } from './controllers/user.controller.ts';
 import { mountApiDocs } from './docs/api-docs.ts';
-import { createAuth } from './middleware/auth.middleware.ts';
-import { createErrorMiddleware } from './middleware/error.middleware.ts';
-import type { Observability } from './middleware/observability.types.ts';
-import { createRateLimiter } from './middleware/rate-limit.ts';
-import { validate, validateLogin } from './middleware/validators/userValidator.middleware.ts';
-import { createUserRouter } from './routes/user.route.ts';
-import { safeErrorDiagnostics } from './utils/error-diagnostics.utils.ts';
-import HttpException from './utils/HttpException.utils.ts';
+import { createAuthController } from './modules/auth/controllers/auth.controller.ts';
+import { createAuth } from './modules/auth/middleware/auth.middleware.ts';
+import { mountAuthRoutes } from './modules/auth/routes/auth.route.ts';
+import { createUserController } from './modules/users/controllers/user.controller.ts';
+import { createUserRouter } from './modules/users/routes/user.route.ts';
+import { createErrorMiddleware } from './shared/middleware/error.middleware.ts';
+import type { Observability } from './shared/middleware/observability.types.ts';
+import { createRateLimiter } from './shared/middleware/rate-limit.ts';
+import { safeErrorDiagnostics } from './shared/utils/error-diagnostics.utils.ts';
+import HttpException from './shared/utils/HttpException.utils.ts';
 
 interface ProbesOptions {
   observability: Observability;
@@ -107,17 +107,13 @@ function mountUserApi(
     logoutLimiter,
   }: UserApiOptions,
 ): void {
-  const authController = createAuthController(authentication);
-  app.post(
-    `${USERS_PATH}/login`,
+  mountAuthRoutes(app, USERS_PATH, {
+    controller: createAuthController(authentication),
     noStore,
     loginLimiter,
-    validateLogin,
-    validate,
-    authController.login,
-  );
-  app.post(`${USERS_PATH}/refresh`, noStore, refreshLimiter, authController.refresh);
-  app.post(`${USERS_PATH}/logout`, noStore, logoutLimiter, authController.logout);
+    refreshLimiter,
+    logoutLimiter,
+  });
 
   app.use(
     USERS_PATH,

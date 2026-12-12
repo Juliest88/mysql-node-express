@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import jwt from 'jsonwebtoken';
 
-import { createTokenService } from '../src/infrastructure/auth.adapters.ts';
+import { createTokenService } from '../src/modules/auth/infrastructure/auth.adapters.ts';
 
 const SECRET = 'jwt-test-secret-material'.repeat(3);
 const CONFIG = {
