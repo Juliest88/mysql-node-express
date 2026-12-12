@@ -4,6 +4,8 @@ import { test } from 'node:test';
 
 import { inspectApi } from '../scripts/api-lint.js';
 import { checkGraph } from '../scripts/architecture.js';
+import { PAGINATION } from '../src/config/pagination.js';
+import { MAX_ERROR_DETAILS } from '../src/middleware/error.middleware.js';
 import { USER_PUBLIC_FIELDS } from '../src/models/user.model.js';
 
 const spec = JSON.parse(
@@ -14,6 +16,34 @@ const cloneSpec = () => structuredClone(spec);
 
 test('OpenAPI contains explicit operations, security and valid local references', () => {
   assert.deepEqual(inspectApi(spec), []);
+});
+
+test('OpenAPI defaults to Bearer auth with explicit public exceptions', () => {
+  assert.deepEqual(spec.security, [{ bearerAuth: [] }]);
+  const publicOperations = Object.entries(spec.paths).flatMap(([path, operations]) =>
+    Object.entries(operations)
+      .filter(([, operation]) => operation.security?.length === 0)
+      .map(([method]) => `${method.toUpperCase()} ${path}`),
+  );
+  assert.deepEqual(publicOperations.sort(), [
+    'GET /health',
+    'GET /live',
+    'POST /api/v1/users',
+    'POST /api/v1/users/login',
+    'POST /api/v1/users/refresh',
+  ]);
+  const refresh = spec.paths['/api/v1/users/refresh'].post;
+  assert.equal(refresh.requestBody.required, true);
+  assert.equal(
+    refresh.requestBody.content['application/json'].schema.$ref,
+    '#/components/schemas/RefreshRequest',
+  );
+});
+
+test('OpenAPI array maxima match runtime limits', () => {
+  const list = spec.paths['/api/v1/users'].get.responses['200'].content['application/json'].schema;
+  assert.equal(list.maxItems, PAGINATION.maxLimit);
+  assert.equal(spec.components.schemas.Error.properties.details.maxItems, MAX_ERROR_DETAILS);
 });
 
 test('OpenAPI user and session responses match the public user fields', () => {

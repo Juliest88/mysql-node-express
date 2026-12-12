@@ -8,7 +8,7 @@ Run `make tools-install` to install the exact dependencies recorded in `tools/pa
 - `make api-lint-full`: Redocly full spec validation.
 - `make api-html`: Redocly static API docs, generated under coverage/.
 - `make deprecated-static`: ESLint Node deprecated API rules.
-- `make types`: optional TypeScript checkJs diagnostics (no JavaScript compilation).
+- `make types`: TypeScript checkJs diagnostics (no JavaScript compilation); also run in CI.
 - `make api-breaking BASE_REF=v2.0.0`: oasdiff (install separately; baseline must contain the OpenAPI JSON file).
 - `make security`: npm audit + Semgrep + Gitleaks + Trivy filesystem (install local CLIs first).
 - `make image-scan`: Trivy image scan after building the image.
