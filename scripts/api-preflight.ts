@@ -7,7 +7,6 @@ const HTTP_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'options'
 
 const WRITE_METHODS = new Set(['post', 'put', 'patch']);
 
-const SUCCESS_RESPONSE = /^2(?:\d{2}|XX)$/;
 const OPENAPI_VERSION = /^3\.\d+\.\d+$/;
 const PATH_PARAMETER = /\{([^}]+)\}/g;
 
@@ -32,13 +31,6 @@ interface OpenApiRequestBodyObject extends JsonRecord {
 }
 
 interface OpenApiOperationObject extends JsonRecord {
-  operationId?: unknown;
-  summary?: unknown;
-  tags?: unknown;
-  security?: unknown;
-  responses?: Record<string, unknown>;
-  deprecated?: unknown;
-  'x-replacement'?: unknown;
   requestBody?: unknown;
   parameters?: unknown;
 }
@@ -70,17 +62,14 @@ interface OperationContext {
   method: string;
   operation: unknown;
   name: string;
-  operationIds: Set<string>;
 }
 
 interface PathItemContext {
   spec: OpenApiSpecObject;
   path: string;
   pathItem: unknown;
-  operationIds: Set<string>;
 }
 
-type OperationRule = (context: OperationContext) => string[];
 type DocumentRule = (spec: OpenApiSpecObject) => string[];
 
 const isObject = (value: unknown): value is JsonRecord =>
@@ -165,77 +154,8 @@ function validateMetadata(spec: OpenApiSpecObject): string[] {
 }
 
 /**
- * Operation rules.
+ * Checks retained locally until their reference-sensitive behavior is covered by Redocly.
  */
-function validateOperationId({ operation, name, operationIds }: OperationContext): string[] {
-  if (!isObject(operation)) return [];
-  const op = operation as OpenApiOperationObject;
-  const id = op.operationId;
-
-  if (!isNonEmptyString(id) || operationIds.has(id)) {
-    return [`${name}: missing or duplicate operationId`];
-  }
-
-  operationIds.add(id);
-
-  return [];
-}
-
-function validateOperationMetadata({ operation, name }: OperationContext): string[] {
-  if (!isObject(operation)) return [];
-  const op = operation as OpenApiOperationObject;
-
-  return issueIf(
-    !isNonEmptyString(op.summary) || asArray(op.tags).length === 0,
-    `${name}: missing summary or tags`,
-  );
-}
-
-function validateSecurityPolicy({ operation, name }: OperationContext): string[] {
-  if (!isObject(operation)) return [];
-  const op = operation as OpenApiOperationObject;
-
-  return issueIf(!Array.isArray(op.security), `${name}: missing explicit security policy`);
-}
-
-function requiresAuthentication(security: unknown): boolean {
-  return (
-    Array.isArray(security) &&
-    security.length > 0 &&
-    security.every((requirement) => isObject(requirement) && Object.keys(requirement).length > 0)
-  );
-}
-
-function validateAuthenticationResponse({ operation, name }: OperationContext): string[] {
-  if (!isObject(operation)) return [];
-  const op = operation as OpenApiOperationObject;
-  const responses = isObject(op.responses) ? op.responses : undefined;
-
-  return issueIf(
-    requiresAuthentication(op.security) && !responses?.['401'],
-    `${name}: secured operation must document 401 response`,
-  );
-}
-
-function validateSuccessResponse({ operation, name }: OperationContext): string[] {
-  if (!isObject(operation)) return [];
-  const op = operation as OpenApiOperationObject;
-  const responses = isObject(op.responses) ? op.responses : undefined;
-  const hasSuccess = Object.keys(responses ?? {}).some((code) => SUCCESS_RESPONSE.test(code));
-
-  return issueIf(!hasSuccess, `${name}: missing success response`);
-}
-
-function validateDeprecationPolicy({ operation, name }: OperationContext): string[] {
-  if (!isObject(operation)) return [];
-  const op = operation as OpenApiOperationObject;
-
-  return issueIf(
-    Boolean(op.deprecated) && !isNonEmptyString(op['x-replacement']),
-    `${name}: deprecated operation must identify a replacement or removal policy`,
-  );
-}
-
 function validateRequestBody({ spec, operation, method, name }: OperationContext): string[] {
   if (!isObject(operation)) return [];
   const op = operation as OpenApiOperationObject;
@@ -326,26 +246,12 @@ function validatePathParameters(context: OperationContext): string[] {
   return [...missing, ...unexpected];
 }
 
-/**
- * Operation rule registry.
- */
-const OPERATION_RULES: readonly OperationRule[] = Object.freeze([
-  validateOperationId,
-  validateOperationMetadata,
-  validateSecurityPolicy,
-  validateAuthenticationResponse,
-  validateSuccessResponse,
-  validateDeprecationPolicy,
-  validateRequestBody,
-  validatePathParameters,
-]);
-
 function validateOperation(context: OperationContext): string[] {
   if (!isObject(context.operation)) {
     return [`${context.name}: invalid operation object`];
   }
 
-  return OPERATION_RULES.flatMap((rule) => rule(context));
+  return [...validateRequestBody(context), ...validatePathParameters(context)];
 }
 
 function validatePathItem(context: PathItemContext): string[] {
@@ -371,8 +277,6 @@ function validatePathItem(context: PathItemContext): string[] {
 function validatePaths(spec: OpenApiSpecObject): string[] {
   if (!isObject(spec.paths)) return [];
 
-  const operationIds = new Set<string>();
-
   return Object.entries(spec.paths).flatMap(([path, item]) => {
     const pathItem = resolveReferenceChain(spec, item).value;
 
@@ -384,7 +288,6 @@ function validatePaths(spec: OpenApiSpecObject): string[] {
       spec,
       path,
       pathItem,
-      operationIds,
     });
   });
 }
@@ -398,7 +301,7 @@ function validateReference(spec: unknown, reference: unknown): string[] {
   }
 
   if (!reference.startsWith('#')) {
-    return [`External reference not supported by local gate: ${reference}`];
+    return ['External reference not supported by local gate'];
   }
 
   if (resolveReference(spec, reference) === undefined) {
@@ -458,9 +361,9 @@ const DOCUMENT_RULES: readonly DocumentRule[] = Object.freeze([
 ]);
 
 /**
- * Inspect an OpenAPI document without mutating it or performing I/O.
+ * Validate local policies without resolving anything outside the parsed document.
  */
-export function inspectApi(spec: unknown): string[] {
+export function inspectApiPreflight(spec: unknown): string[] {
   if (!isObject(spec)) {
     return ['Invalid OpenAPI document: expected an object'];
   }
@@ -487,14 +390,14 @@ function printIssues(issues: string[]): void {
 function runCli(): void {
   try {
     const spec: unknown = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8'));
-    const issues = inspectApi(spec);
+    const issues = inspectApiPreflight(spec);
 
     if (issues.length > 0) {
       printIssues(issues);
       return;
     }
 
-    console.log('OpenAPI project contract checks passed.');
+    console.log('OpenAPI local preflight checks passed.');
   } catch (error) {
     console.error(
       `OpenAPI validation error: ${error instanceof Error ? error.message : String(error)}`,

@@ -51,7 +51,7 @@ start: build ## Build and start the production server
 
 # --- Formatting & Static Checks ---
 
-.PHONY: fix format lint architecture api-lint deprecated types
+.PHONY: fix format lint architecture api-preflight api-lint deprecated types
 
 fix: ## Auto-fix lint and formatting
 	npm run lint:fix
@@ -66,7 +66,10 @@ lint: ## Check ESLint rules
 architecture: ## Validate module layer boundaries
 	npm run architecture
 
-api-lint: ## Validate OpenAPI contract rules
+api-preflight: ## Check local OpenAPI rules before resolving references
+	npm run api:preflight
+
+api-lint: ## Run the OpenAPI preflight and Redocly
 	npm run api:lint
 
 deprecated: ## Run tests with deprecation errors enabled
@@ -169,13 +172,12 @@ architecture-deep: ## Validate dependency graph with dependency-cruiser
 architecture-parity: architecture-deep ## Compare the architecture scanners on a fixture suite
 	node --test tools/architecture-parity.test.mjs
 
-api-lint-full: ## Lint OpenAPI spec with Redocly
-	$(REDOCLY) lint $(REDOCLY_FLAGS) $(OPENAPI_SPEC)
+api-lint-full: api-lint ## Alias for the full OpenAPI lint pipeline
 
-api-lint-parity: api-lint-full ## Compare the OpenAPI linters on a fixture suite
+api-lint-parity: ## Run OpenAPI tooling regression fixtures
 	node --test tools/redocly-parity.test.mjs
 
-api-html: ## Build static OpenAPI HTML docs
+api-html: api-preflight ## Build static OpenAPI HTML docs
 	mkdir -p $(COVERAGE_DIR)
 	$(REDOCLY) build-docs $(REDOCLY_FLAGS) $(OPENAPI_SPEC) -o $(COVERAGE_DIR)/api.html
 

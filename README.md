@@ -38,7 +38,7 @@ make tools-install
 make dev
 ```
 
-`make setup` installs root dependencies, creates missing local secrets, starts MySQL and Redis, exports the MySQL public RSA key and applies migrations. `make tools-install` installs the separate tools from their committed lockfile and is required for the TypeScript-based architecture checker. It also supplies the optional Scalar bundle. Development and tests run TypeScript directly on Node 24; `make build` compiles deployable JavaScript and copies the OpenAPI and SQL assets to `dist/`.
+`make setup` installs root dependencies, creates missing local secrets, starts MySQL and Redis, exports the MySQL public RSA key and applies migrations. `make tools-install` installs the separate tools from their committed lockfile and is required for the architecture checker and Redocly. It also supplies the optional Scalar bundle. Development and tests run TypeScript directly on Node 24; `make build` compiles deployable JavaScript and copies the OpenAPI and SQL assets to `dist/`.
 
 Existing credentials and database volumes are preserved. An existing empty required secret causes setup to fail rather than silently rotating credentials. Do not remove `.env` or run `docker compose down -v` if you need the existing data.
 
@@ -316,7 +316,7 @@ make verify-integration
 | `make quality`                      | Source coverage gate: 100% lines, branches and functions                                  |
 | `make coverage-integration`         | Include real database execution                                                           |
 | `make architecture`                 | TypeScript AST-based source dependency checks and cycles                                  |
-| `make api-lint`                     | Local OpenAPI project policies and references                                             |
+| `make api-lint`                     | Local OpenAPI preflight and Redocly                                                       |
 | `make deprecated`                   | Fail tests on emitted Node deprecation warnings                                           |
 | `make dead-code`                    | Knip unused-code analysis                                                                 |
 | `make duplicates`                   | jscpd analysis of source, scripts, unit and integration tests                             |
@@ -324,14 +324,14 @@ make verify-integration
 | `make architecture-parity`          | Dependency Cruiser and comparison fixtures for both architecture scanners                 |
 | `make deprecated-static`            | Static deprecated Node API checks                                                         |
 | `make types`                        | TypeScript type checking                                                                  |
-| `make api-lint-full`                | Redocly OpenAPI validation                                                                |
-| `make api-lint-parity`              | Redocly validation and comparison fixtures for both OpenAPI linters                       |
+| `make api-lint-full`                | Local preflight followed by Redocly OpenAPI validation                                    |
+| `make api-lint-parity`              | OpenAPI tooling regression fixtures                                                       |
 | `make api-html`                     | Static API documentation                                                                  |
 | `make api-breaking BASE_REF=v2.0.0` | API compatibility comparison using locally installed oasdiff; choose an existing baseline |
 | `make audit`                        | Root npm dependency audit                                                                 |
 | `make outdated`                     | Dependency version status                                                                 |
 
-Both `make tools-install` and `make scalar` use the committed tools lockfile (`npm ci --prefix tools`). Dependency upgrades are separate, reviewed changes. The architecture checker depends on the locked TypeScript compiler in `tools/`. The local OpenAPI checker supplements, rather than replaces, Redocly schema validation. The quality gate rejects missing application source files as well as insufficient native coverage.
+Both `make tools-install` and `make scalar` use the committed tools lockfile (`npm ci --prefix tools`). Dependency upgrades are separate, reviewed changes. The architecture checker depends on the locked TypeScript compiler in `tools/`. The local OpenAPI preflight rejects external references before Redocly can resolve them and retains reference-sensitive project checks. The quality gate rejects missing application source files as well as insufficient native coverage.
 
 ### Expanded duplication and maintainability checks
 
@@ -465,7 +465,7 @@ make image
 
 The Dockerfile shares a Node base between the dependency and runtime stages, compiles TypeScript in a build stage, and runs the compiled app as a non-root user with production dependencies only. The application validates production database TLS settings. Mount trusted CA files read-only, inject secrets at runtime, and run migrations separately before starting the API.
 
-GitHub Actions installs both locked dependency trees, runs validation and coverage, exports coverage artifacts, runs integration tests with MySQL and Redis, audits production dependencies, exports an SBOM and builds the image. A smoke check then runs that same image against the disposable CI services and verifies readiness, registration, login, token refresh, authenticated profile lookup and logout. It uses `NODE_ENV=test` for the CI services' local transport; it does not validate production TLS. Run `make image-smoke` only against a disposable Compose stack: the smoke registers a uniquely named test account. Dependabot checks root and tools npm dependencies and GitHub Actions weekly, with a seven-day cooldown for version updates. Node type declarations are kept on major version 24, and the tooling TypeScript compiler is kept below version 7 until compatibility is verified. The quality run also produces the LCOV and HTML artifacts, avoiding a separate coverage test run. CI runs both architecture scanners and both OpenAPI linters while their rule coverage is compared. Other optional deep quality checks are available locally.
+GitHub Actions installs both locked dependency trees, runs validation and coverage, exports coverage artifacts, runs integration tests with MySQL and Redis, audits production dependencies, exports an SBOM and builds the image. A smoke check then runs that same image against the disposable CI services and verifies readiness, registration, login, token refresh, authenticated profile lookup and logout. It uses `NODE_ENV=test` for the CI services' local transport; it does not validate production TLS. Run `make image-smoke` only against a disposable Compose stack: the smoke registers a uniquely named test account. Dependabot checks root and tools npm dependencies and GitHub Actions weekly, with a seven-day cooldown for version updates. Node type declarations are kept on major version 24, and the tooling TypeScript compiler is kept below version 7 until compatibility is verified. The quality run also produces the LCOV and HTML artifacts, avoiding a separate coverage test run. CI runs both architecture scanners. OpenAPI lint starts with a local preflight, then runs Redocly once. Other optional deep quality checks are available locally.
 
 ## License
 
