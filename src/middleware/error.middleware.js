@@ -24,6 +24,8 @@
 
 /** @typedef {import('express').Request & { requestId?: string }} ErrorRequest */
 
+export const MAX_ERROR_DETAILS = 20;
+
 /** @type {Readonly<Record<string, string>>} */
 const CLIENT_ERROR_OVERRIDES = Object.freeze({
   'entity.parse.failed': 'Invalid JSON',
@@ -73,7 +75,8 @@ function buildErrorResponse(error, status) {
     type: 'error',
     status,
     message: resolveClientMessage(error, status),
-    ...(status < 500 && Array.isArray(error?.details) && { details: error.details }),
+    ...(status < 500 &&
+      Array.isArray(error?.details) && { details: error.details.slice(0, MAX_ERROR_DETAILS) }),
   };
 }
 

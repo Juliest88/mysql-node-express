@@ -37,7 +37,7 @@ make tools-install
 make dev
 ```
 
-`make setup` installs root dependencies, creates missing local secrets, starts MySQL, copies its public RSA key and applies migrations. `make tools-install` installs the separate tools from their committed lockfile and is required for the TypeScript-based architecture checker. It also supplies the optional Scalar bundle.
+`make setup` installs root dependencies, creates missing local secrets, starts MySQL and Redis, exports the MySQL public RSA key and applies migrations. `make tools-install` installs the separate tools from their committed lockfile and is required for the TypeScript-based architecture checker. It also supplies the optional Scalar bundle.
 
 Existing credentials and database volumes are preserved. An existing empty required secret causes setup to fail rather than silently rotating credentials. Do not remove `.env` or run `docker compose down -v` if you need the existing data.
 
@@ -54,7 +54,7 @@ Existing credentials and database volumes are preserved. An existing empty requi
 curl -i http://localhost:3331/health
 ```
 
-Readiness returns HTTP 200 when the database ping succeeds and 503 when it fails. API documentation is disabled in production.
+Readiness returns HTTP 200 when the required MySQL schema is present and configured Redis is reachable, or HTTP 503 when a required dependency is unavailable. Liveness only checks that the HTTP process can respond. API documentation is disabled in production.
 
 ## Architecture
 
@@ -70,6 +70,7 @@ flowchart TD
     Server -. creates .-> DB
     Server -. creates .-> Passwords[Password adapter]
     Server -. creates .-> Tokens[JWT adapter]
+    Server -. creates .-> Sessions[Refresh token service]
     App --> Middleware[Security / validation / observability]
     Middleware --> Routes[User router]
     Routes --> Auth[Authentication / authorization]
@@ -81,6 +82,12 @@ flowchart TD
     Service --> DTO
     Service --> Passwords
     Service --> Tokens
+    Service --> Sessions
+    App --> RefreshController[Refresh controller]
+    RefreshController --> Sessions
+    Sessions --> Tokens
+    Sessions --> RefreshRepo[Refresh token repository]
+    RefreshRepo --> DB
     Service --> Repo[User repository]
     DTO --> Model[Domain model / role policy]
     Auth --> Model
@@ -114,6 +121,7 @@ sequenceDiagram
     participant DB as MySQL
     participant P as Password adapter
     participant T as JWT adapter
+    participant F as Refresh token service
     Client->>HTTP: POST /api/v1/users/login
     HTTP->>HTTP: Rate limit and validate input
     HTTP->>C: Validated credentials
@@ -128,10 +136,12 @@ sequenceDiagram
         S-->>C: HTTP exception 401
         C-->>Client: 401 via error middleware
     else Valid credentials
-        S->>T: sign(user ID)
-        T-->>S: JWT
-        S->>S: toUserSession(user, token)
-        S-->>C: Public user and token
+        S->>T: Sign user ID and credential version
+        T-->>S: Access JWT
+        S->>F: Issue refresh token
+        F->>DB: Store token hash and absolute expiry via repository
+        F-->>S: Refresh token
+        S-->>C: Public user and token pair
         C-->>Client: 200 JSON
     end
 ```
@@ -182,6 +192,7 @@ All user endpoints have the prefix `/api/v1/users`.
 | ------ | ----------------------- | ------------- | ------- |
 | POST   | `/`                     | Public        | 201     |
 | POST   | `/login`                | Public        | 200     |
+| POST   | `/refresh`              | Refresh token | 200     |
 | GET    | `/whoami`               | Authenticated | 200     |
 | GET    | `/`                     | Admin         | 200     |
 | GET    | `/id/:id`               | Admin         | 200     |
@@ -191,9 +202,9 @@ All user endpoints have the prefix `/api/v1/users`.
 
 Registration rejects client-supplied roles and assigns `SuperUser`, the historical name for the ordinary non-administrative role. Administrators must be provisioned through a trusted database administration process. Review legacy administrative accounts before upgrading.
 
-Authenticated requests use `Authorization: Bearer <token>`. Login returns public user fields and a `token` property. Listing returns an array and supports cursor pagination (`limit` 1–100, default 100; `after` default 0). An empty list is a successful response.
+Authenticated requests use `Authorization: Bearer <token>`. Login returns public user fields, an access JWT in `token`, and `refresh_token`. The [refresh flow](#refreshing-an-authenticated-session) does not require a Bearer access token. Listing returns an array and supports cursor pagination (`limit` 1–100, default 100; `after` default 0). An empty list is a successful response.
 
-The [OpenAPI contract](src/config/openapi.json) defines request and response schemas. Swagger and optional Scalar share that contract. Open `bruno/` in Bruno for sample requests; configure tokens locally and never commit credentials.
+The [OpenAPI contract](src/config/openapi.json) defines request and response schemas. Swagger and optional Scalar share that contract. Registration, login, refresh, readiness, and liveness explicitly opt out of the default Bearer requirement; refresh still requires the refresh token in the request body. Open `bruno/` in Bruno for sample requests; configure tokens locally and never commit credentials.
 
 The updated access policy deliberately restricts directory and mutation operations to administrators. Existing API clients may need changes. Email normalization lowercases addresses rather than applying provider-specific alias rewriting; review legacy aliases before upgrading live data.
 
@@ -221,10 +232,11 @@ JWT supports HS256, HS384 and HS512 with algorithm-specific minimum secret lengt
 
 ### Entity-relationship diagram
 
-The two tables are independent; there is no foreign-key relationship between them. `schema_migrations` tracks applied SQL files, not users.
+`refresh_tokens` references `user` and is cleaned up automatically when a user is deleted. `schema_migrations` independently records which SQL files were applied.
 
 ```mermaid
 erDiagram
+    USER ||--o{ REFRESH_TOKENS : "owns"
     USER {
         int id PK
         varchar username UK
@@ -234,8 +246,17 @@ erDiagram
         varchar email UK
         enum role
         tinyint age
+        int auth_version
         timestamp created_at
         timestamp updated_at
+    }
+    REFRESH_TOKENS {
+        binary token_hash PK
+        binary family_id
+        int user_id FK
+        int auth_version
+        datetime expires_at
+        tinyint used
     }
     SCHEMA_MIGRATIONS {
         varchar version PK
@@ -255,24 +276,24 @@ make db-down
 
 The migration runner uses a dedicated connection and database-specific advisory lock, verifies ordered SHA-256 checksums, and records successfully applied single-statement migrations. Known legacy schemas can receive missing timestamps without dropping rows. Unknown schemas require manual review; migration-time timestamps cannot reconstruct historical dates.
 
-Never edit an applied migration. MySQL DDL commits implicitly, so take backups, stop writers for legacy upgrades, and design new migrations to be restart-safe. Local RSA authentication is not full transport encryption. Production requires TLS and separate migration credentials. Example grants for newly provisioned accounts (adapt host/database names and verify privileges with your DBA):
+Never edit an applied migration. MySQL DDL commits implicitly, so take backups, stop writers for legacy upgrades, and design new migrations to be restart-safe. Local RSA authentication is not full transport encryption. Production requires TLS and separate migration credentials. Example grants for a newly provisioned database (adapt host/database names and verify privileges with your DBA). Grant the runtime account table access after the migration creates those tables:
 
 ```sql
+-- Before migrations (REFERENCES is needed to create foreign keys).
+GRANT SELECT, INSERT, CREATE, ALTER, INDEX, REFERENCES ON test_db.* TO 'migration_user'@'%';
+-- After migrations.
 GRANT SELECT, INSERT, UPDATE, DELETE ON test_db.user TO 'app_user'@'%';
-GRANT SELECT, INSERT, CREATE, ALTER, INDEX ON test_db.* TO 'migration_user'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON test_db.refresh_tokens TO 'app_user'@'%';
 ```
 
 ## Testing and quality
 
-Native Node.js tests, Supertest HTTP tests and a separate real MySQL integration suite cover application behavior. Native V8 coverage generates LCOV and a standalone HTML report without c8 or Istanbul.
+Native Node.js tests, Supertest HTTP tests and a separate integration suite using real MySQL and Redis cover application behavior. Native V8 coverage generates LCOV and a standalone HTML report without c8 or Istanbul.
 
 ```bash
-npm ci --prefix tools
-make fix
-make validate
-make integration
-make quality
-make coverage-report
+make setup
+make tools-install
+make verify-integration
 ```
 
 `make quality` enforces the source coverage thresholds and also generates the reports. `make coverage-report` generates reports without enforcing the gate. Open `coverage/index.html` for the HTML report and `coverage/lcov.info` for editor integration. Use disposable local database data for integration tests.
@@ -286,7 +307,7 @@ make coverage-report
 | `make api-lint`                     | Local OpenAPI project policies and references                                             |
 | `make deprecated`                   | Fail tests on emitted Node deprecation warnings                                           |
 | `make dead-code`                    | Knip unused-code analysis                                                                 |
-| `make duplicates`                   | jscpd analysis of source, scripts and tests                                               |
+| `make duplicates`                   | jscpd analysis of source, scripts, unit and integration tests                             |
 | `make architecture-deep`            | Dependency Cruiser source dependency graph                                                |
 | `make deprecated-static`            | Static deprecated Node API checks                                                         |
 | `make types`                        | TypeScript checkJs (no compilation)                                                       |
@@ -301,10 +322,10 @@ Both `make tools-install` and `make scalar` use the committed tools lockfile (`n
 ### Expanded duplication and maintainability checks
 
 ```bash
-tools/node_modules/.bin/jscpd src scripts test integration
+make duplicates
 ```
 
-The reported December 2026 run found **0 clones across 44 files and 7,571 analyzed lines** under the configured thresholds (8 lines, 70 tokens). OpenAPI JSON, lockfiles, generated coverage and dependency directories are excluded by the current configuration. The `make duplicates` target now scans these four directories. The quoted results are historical, not a measurement of the current working tree.
+OpenAPI JSON, lockfiles, generated coverage and dependency directories are excluded by the current duplicate-detection configuration.
 
 To check cyclomatic complexity, nesting, function length and parameter count across project code:
 
@@ -319,25 +340,7 @@ npx eslint src scripts test integration \
 
 These stricter limits are an additional diagnostic, not the current default lint policy.
 
-The local verification on December 10, 2026, after the coverage tooling refactor, recorded:
-
-| Metric                    | Result                               |
-| ------------------------- | ------------------------------------ |
-| Unit and API tests        | 127/127 passed                       |
-| MySQL integration tests   | 1/1 passed                           |
-| Total automated tests     | 128/128 passed                       |
-| Coverage regression tests | 11/11 passed (included in unit/API)  |
-| Failed or skipped tests   | 0                                    |
-| Line coverage             | 100%                                 |
-| Branch coverage           | 100%                                 |
-| Function coverage         | 100%                                 |
-| Coverage scope            | Application source under `src/` only |
-| 100% coverage gate        | Passed                               |
-| ESLint errors / warnings  | 0 / 0                                |
-| Root npm audit            | 0 reported vulnerabilities           |
-| Static type checking      | Passed                               |
-
-Coverage does not include scripts, test files or integration tests. The local run also passed formatting, syntax checks, architecture validation, OpenAPI project checks and report generation. See [verification details](docs/verification.md) for the scope and limitations of the evidence.
+For historical verification results and their scope, see [docs/verification.md](docs/verification.md). For the current result, check the CI run for the relevant commit.
 
 ## Security
 
@@ -345,7 +348,7 @@ The application uses Helmet, configurable CORS, request body limits, rate limits
 
 ### Session invalidation
 
-Apply the database migration with `make migrate` before starting this version. Startup refuses a database missing `auth_version`; runtime readiness reports it as unavailable. The application never runs migrations automatically. Roll out the updated application to all replicas before relying on session invalidation; do not leave old workers serving protected traffic.
+Apply the database migration with `make migrate` before starting this version. Startup refuses a database missing the credential version column or refresh-token table; runtime readiness reports it as unavailable. The application never runs migrations automatically. Roll out the updated application to all replicas before relying on session invalidation; do not leave old workers serving protected traffic.
 
 Admin updates that include a password or email invalidate all earlier tokens for that account. Other profile edits do not invalidate sessions. Tokens issued before this update retain their original expiration and become invalid on the first credential update. Account deletion already prevents further authenticated requests for that account. This does not add a per-device logout or email ownership verification flow.
 
@@ -444,9 +447,9 @@ The optional Compose stack uses Docker Desktop's `host.docker.internal`; Linux m
 make image
 ```
 
-The two-stage Dockerfile installs production dependencies and runs Node as a non-root user. The application validates production database TLS settings. Mount trusted CA files read-only, inject secrets at runtime, and run migrations separately before starting the API.
+The Dockerfile shares a Node base between the dependency and runtime stages, installs production dependencies, and runs Node as a non-root user. The application validates production database TLS settings. Mount trusted CA files read-only, inject secrets at runtime, and run migrations separately before starting the API.
 
-GitHub Actions installs both locked dependency trees, runs validation and coverage, exports coverage artifacts, runs integration tests with MySQL and Redis, audits production dependencies, exports an SBOM and builds the image. A smoke check then runs that same image against the disposable CI services and verifies readiness, registration, login and authenticated profile lookup. It uses `NODE_ENV=test` for the CI services' local transport; it does not validate production TLS. Run `make image-smoke` only against a disposable Compose stack: the smoke registers a uniquely named test account. Dependabot checks root and tools npm dependencies and GitHub Actions weekly. Node type declarations are kept on major version 24, and the tooling TypeScript compiler is kept below version 7 until compatibility is verified. The quality run also produces the LCOV and HTML artifacts, avoiding a separate coverage test run. Optional deep quality checks are available locally and are not all enforced by the current CI.
+GitHub Actions installs both locked dependency trees, runs validation and coverage, exports coverage artifacts, runs integration tests with MySQL and Redis, audits production dependencies, exports an SBOM and builds the image. A smoke check then runs that same image against the disposable CI services and verifies readiness, registration, login and authenticated profile lookup. It uses `NODE_ENV=test` for the CI services' local transport; it does not validate production TLS. Run `make image-smoke` only against a disposable Compose stack: the smoke registers a uniquely named test account. Dependabot checks root and tools npm dependencies and GitHub Actions weekly, with a seven-day cooldown for version updates. Node type declarations are kept on major version 24, and the tooling TypeScript compiler is kept below version 7 until compatibility is verified. The quality run also produces the LCOV and HTML artifacts, avoiding a separate coverage test run. Optional deep quality checks are available locally and are not all enforced by the current CI.
 
 ## License
 

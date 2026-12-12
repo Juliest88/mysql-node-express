@@ -3,11 +3,16 @@
   "info": {
     "title": "MySQL Node Express API",
     "version": "1.0.0",
-    "description": "Versioned REST API. Register and log in publicly; use a Bearer JWT for protected operations. User directory and mutations require Admin."
+    "description": "Versioned REST API. Use a Bearer JWT for protected operations. Registration, login, and health probes do not require an access token. Refresh requires a valid refresh token. User directory and mutations require Admin."
   },
   "servers": [
     {
       "url": "/"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
     }
   ],
   "components": {
@@ -159,7 +164,8 @@
                   "type": "string"
                 }
               }
-            }
+            },
+            "maxItems": 20
           }
         }
       },
@@ -233,7 +239,8 @@
                   "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/User"
-                  }
+                  },
+                  "maxItems": 100
                 }
               }
             }

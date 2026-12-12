@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { findMissingSourceFiles, parseCliArgs, runCoverage } from '../scripts/coverage.js';
-import { analyzeCoverage, parseLcov } from '../scripts/coverage-html.js';
+import { analyzeCoverage, parseLcov, renderHtml } from '../scripts/coverage-html.js';
 import { QUALITY_THRESHOLDS } from '../scripts/coverage-policy.js';
 
 const DEFAULT_SUITE_GLOB = 'test/**/*.test.js';
@@ -60,6 +60,16 @@ test('coverage report defaults to the same 100% thresholds as the native gate', 
   assert.equal(failedReport.rows[0].status, 'failed');
 
   assert.equal(analyze(1).passed, true);
+});
+
+test('coverage report encodes filename punctuation in text and quoted attributes', () => {
+  const name = `src/a<&>"'.js`;
+  const escaped = 'src/a&lt;&amp;&gt;&quot;&#39;.js';
+  const report = analyzeCoverage(parseLcov(buildLcovRecord(name)));
+  const html = renderHtml(report);
+  assert.ok(html.includes(`data-file="${escaped}"`));
+  assert.ok(html.includes(`<code>${escaped}</code>`));
+  assert.ok(!html.includes(name));
 });
 
 test('source inventory ignores JSON and recognizes relative and absolute LCOV paths', (t) => {
