@@ -23,9 +23,13 @@ const valid = {
 function appWith(overrides = {}, options = {}) {
   const repository = {
     findById: async (id) => [admin, member].find((user) => user.id === Number(id)) ?? null,
+    findAuthUser: async (id) => {
+      const user = await repository.findById(id);
+      return user && { auth_version: 1, ...user };
+    },
     findByUsername: async (name) => [admin, member].find((user) => user.username === name) ?? null,
     list: async () => [admin, member],
-    findCredentials: async () => ({ ...member, password: 'hash:password123' }),
+    findCredentials: async () => ({ ...member, password: 'hash:password123', auth_version: 1 }),
     create: async () => 2,
     update: async () => true,
     delete: async () => true,
@@ -174,7 +178,7 @@ test('real password and JWT adapters support authentication', async () => {
     algorithm: 'HS256',
     expiresIn: '1h',
   });
-  assert.equal(tokens.verify(tokens.sign(2)).sub, '2');
+  assert.equal(tokens.verify(tokens.sign(2, 1)).sub, '2');
   assert.throws(() => tokens.verify('invalid'));
 });
 
@@ -266,4 +270,61 @@ test('validation rejects orphan confirmation and oversized login passwords', asy
     .post(`${base}/login`)
     .send({ email: valid.email, password: 'é'.repeat(37) })
     .expect(400);
+});
+
+test('credential updates revoke prior sessions and expose aggregate auth metrics', async () => {
+  const tokens = createTokenService({
+    secret: 'session-test-secret'.repeat(3),
+    algorithm: 'HS256',
+    expiresIn: '1h',
+  });
+  const legacyToken = tokens.sign(member.id, undefined);
+  const adminToken = tokens.sign(admin.id, 1);
+  let account = { ...member, email: valid.email, password: 'hash:password123', auth_version: 1 };
+  const updatedPassword = 'replacement-secret';
+  const app = appWith(
+    {
+      findById: async (id) => (Number(id) === member.id ? account : admin),
+      findCredentials: async (email) => (email === account.email ? account : null),
+      update: async (_id, changes) => {
+        account = {
+          ...account,
+          ...changes,
+          auth_version: account.auth_version + Number(Boolean(changes.password || changes.email)),
+        };
+        return true;
+      },
+    },
+    { tokens, metricsToken: 'internal-test-token' },
+  );
+
+  const login = (email, password) => request(app).post(`${base}/login`).send({ email, password });
+  const whoami = (token) => auth(request(app).get(`${base}/whoami`), token);
+  const update = (body) => auth(request(app).patch(`${base}/id/2`), adminToken).send(body);
+  await request(app).post(base).send(valid).expect(201);
+  await whoami(legacyToken).expect(200);
+  const first = await login(valid.email, valid.password).expect(200);
+
+  await update({ age: 34 }).expect(200);
+  await whoami(first.body.token).expect(200);
+  await update({ password: updatedPassword, confirm_password: updatedPassword }).expect(200);
+  await whoami(first.body.token).expect(401);
+  await whoami(legacyToken).expect(401);
+  await login(valid.email, valid.password).expect(401);
+  const second = await login(valid.email, updatedPassword).expect(200);
+  const profile = await whoami(second.body.token).expect(200);
+  assert.equal(profile.body.auth_version, undefined);
+  assert.equal(profile.body.password, undefined);
+
+  const newEmail = 'new@example.com';
+  await update({ email: newEmail }).expect(200);
+  await whoami(second.body.token).expect(401);
+  const final = await login(newEmail, updatedPassword).expect(200);
+  await whoami(final.body.token).expect(200);
+
+  const metrics = await auth(request(app).get('/metrics'), 'internal-test-token').expect(200);
+  assert.match(metrics.text, /^users_registered_total 1$/m);
+  assert.match(metrics.text, /^login_success_total 3$/m);
+  assert.match(metrics.text, /^login_failure_total 1$/m);
+  assert.doesNotMatch(metrics.text, /example\.com|replacement-secret|auth_version/);
 });

@@ -2,74 +2,113 @@ import mysql from 'mysql2/promise';
 
 import HttpException from '../utils/HttpException.utils.js';
 
-const MYSQL_ERROR_MAPPERS = {
+/** @typedef {import('mysql2/promise').PoolOptions} PoolOptions */
+/** @typedef {import('mysql2/promise').Pool} Pool */
+/** @typedef {import('mysql2/promise').PoolConnection} PoolConnection */
+/** @typedef {import('mysql2/promise').QueryResult} QueryResult */
+/** @typedef {import('mysql2/promise').ExecuteValues} ExecuteValues */
+/** @typedef {(sql: string, params?: unknown[]) => Promise<QueryResult>} QueryFn */
+
+const DUPLICATE_KEY_MESSAGES = Object.freeze({
+  uq_user_email: 'Email is already registered',
+  uq_user_username: 'Username is already taken',
+});
+
+/** @type {Readonly<Record<string, (error: Error) => HttpException>>} */
+const MYSQL_ERROR_MAPPERS = Object.freeze({
   ER_DUP_ENTRY(error) {
-    if (error.message.includes('uq_user_email')) {
-      return new HttpException(409, 'Email is already registered');
-    }
-    if (error.message.includes('uq_user_username')) {
-      return new HttpException(409, 'Username is already taken');
-    }
-    return new HttpException(409, 'Resource already exists');
+    const match = Object.entries(DUPLICATE_KEY_MESSAGES).find(([key]) =>
+      error.message.includes(key),
+    );
+    return new HttpException(409, match?.[1] ?? 'Resource already exists');
   },
   ER_TRUNCATED_WRONG_VALUE_FOR_FIELD: () => new HttpException(422, 'Invalid field value'),
   ER_NO_REFERENCED_ROW_2: () => new HttpException(422, 'Referenced resource does not exist'),
-};
+});
 
+/**
+ * Translates known MySQL driver error codes into domain HttpExceptions.
+ *
+ * @param {unknown} error
+ * @returns {unknown}
+ */
 function mapDatabaseError(error) {
-  const mapper = MYSQL_ERROR_MAPPERS[error?.code];
-  return mapper ? mapper(error) : error;
+  const code = /** @type {{ code?: string } | null} */ (error)?.code;
+  const mapper = code ? MYSQL_ERROR_MAPPERS[code] : undefined;
+  return mapper ? mapper(/** @type {Error} */ (error)) : error;
 }
 
+/**
+ * Runs a statement on a pool or a single connection and returns its rows.
+ *
+ * @param {Pool | PoolConnection} executor
+ * @param {string} sql
+ * @param {unknown[]} [params]
+ * @returns {Promise<QueryResult>}
+ */
+async function executeRows(executor, sql, params = []) {
+  const [rows] = await executor.execute(sql, /** @type {ExecuteValues} */ (params));
+  return rows;
+}
+
+/**
+ * Creates the MySQL connection pool adapter with readiness checks, query execution,
+ * transaction management, and graceful shutdown.
+ *
+ * @param {PoolOptions} config
+ * @param {{ createPool?: (options: PoolOptions) => Pool }} [options]
+ */
 export function createDatabase(config, { createPool = mysql.createPool } = {}) {
   const pool = createPool(config);
 
-  async function execute(sql, params = []) {
+  /**
+   * @template T
+   * @param {(connection: PoolConnection) => Promise<T>} work
+   * @returns {Promise<T>}
+   */
+  async function withConnection(work) {
+    const connection = await pool.getConnection();
     try {
-      const [rows] = await pool.execute(sql, params);
-      return rows;
-    } catch (error) {
-      throw mapDatabaseError(error);
+      return await work(connection);
+    } finally {
+      connection.release();
     }
   }
 
   return {
-    async ready() {
-      const connection = await pool.getConnection();
+    ready() {
+      return withConnection((connection) => connection.ping());
+    },
+
+    /** @type {QueryFn} */
+    async query(sql, params) {
       try {
-        await connection.ping();
-      } finally {
-        connection.release();
+        return await executeRows(pool, sql, params);
+      } catch (error) {
+        throw mapDatabaseError(error);
       }
     },
 
-    query: execute,
-
-    async withTransaction(callback) {
-      const connection = await pool.getConnection();
-      let result;
-      let transactionError;
-      let failed = false;
-
-      try {
-        await connection.beginTransaction();
-        result = await callback({
-          query: async (sql, params = []) => {
-            const [rows] = await connection.execute(sql, params);
-            return rows;
-          },
-        });
-        await connection.commit();
-      } catch (error) {
-        await connection.rollback().catch(() => {});
-        transactionError = mapDatabaseError(error);
-        failed = true;
-      } finally {
-        connection.release();
-      }
-
-      if (failed) throw transactionError;
-      return result;
+    /**
+     * @template T
+     * @param {(tx: { query: QueryFn }) => Promise<T>} callback
+     * @returns {Promise<T>}
+     */
+    withTransaction(callback) {
+      return withConnection(async (connection) => {
+        try {
+          await connection.beginTransaction();
+          const result = await callback({
+            query: (sql, params) => executeRows(connection, sql, params),
+          });
+          await connection.commit();
+          return result;
+        } catch (error) {
+          // A failed rollback must not hide the original error.
+          await connection.rollback().catch(() => {});
+          throw mapDatabaseError(error);
+        }
+      });
     },
 
     close() {

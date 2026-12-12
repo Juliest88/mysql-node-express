@@ -1,14 +1,30 @@
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 
+/** @typedef {'HS256' | 'HS384' | 'HS512'} JwtAlgorithm */
+/** @typedef {'development' | 'test' | 'production'} NodeEnv */
+/** @typedef {(path: string, encoding: 'utf8') => string} ReadFileFn */
+
+/**
+ * @typedef {object} EnvReader
+ * @property {(key: string) => string | undefined} optional
+ * @property {(key: string, fallback?: string) => string} string
+ * @property {(key: string, fallback?: string) => string} secret
+ * @property {(key: string, fallback: number, min: number, max: number) => number} integer
+ * @property {<T extends string>(key: string, fallback: T, allowed: ReadonlySet<T>) => T} enumValue
+ * @property {(key: string) => string[]} list
+ */
+
 const JWT_SECRET_BYTES = Object.freeze({
   HS256: 32,
   HS384: 48,
   HS512: 64,
 });
 
-const JWT_ALGORITHMS = new Set(Object.keys(JWT_SECRET_BYTES));
+/** @type {ReadonlySet<JwtAlgorithm>} */
+const JWT_ALGORITHMS = new Set(/** @type {JwtAlgorithm[]} */ (Object.keys(JWT_SECRET_BYTES)));
 
+/** @type {ReadonlySet<NodeEnv>} */
 const ENVIRONMENTS = new Set(['development', 'test', 'production']);
 
 const DURATION_SECONDS = Object.freeze({
@@ -22,18 +38,22 @@ const METRICS_TOKEN_PATTERN = /^[A-Za-z0-9._~-]{32,}$/;
 
 const DEFAULTS = Object.freeze({
   port: 3331,
-  environment: 'development',
+  environment: /** @type {NodeEnv} */ ('development'),
   dbPort: 3306,
   dbConnectionLimit: 10,
   dbQueueLimit: 100,
   dbConnectTimeoutMs: 10_000,
-  jwtAlgorithm: 'HS256',
+  jwtAlgorithm: /** @type {JwtAlgorithm} */ ('HS256'),
   jwtExpiresIn: '24h',
   requestLimit: 100,
   bcryptRounds: 12,
 });
 
 export class ConfigError extends Error {
+  /**
+   * @param {string} message
+   * @param {ErrorOptions} [options]
+   */
   constructor(message, options) {
     super(message, options);
     this.name = 'ConfigError';
@@ -41,35 +61,62 @@ export class ConfigError extends Error {
 }
 
 /**
- * Environment reader.
+ * Environment reader: centralizes parsing and validation of single variables.
  *
- * Centralizes configuration parsing and validation.
+ * @param {Record<string, string | undefined>} env
+ * @returns {EnvReader}
  */
-
 function createEnvReader(env) {
-  function string(key, fallback) {
-    const value = env[key]?.trim();
-
-    if (value) return value;
-    if (fallback !== undefined) return fallback;
-
-    throw new ConfigError(`Missing or empty environment variable: ${key}`);
+  /** @param {string} key */
+  function optional(key) {
+    return env[key]?.trim() || undefined;
   }
 
-  function secret(key, fallback) {
-    const value = env[key];
+  /**
+   * @template T
+   * @param {string} key
+   * @param {T | undefined} value
+   * @param {T | undefined} fallback
+   * @returns {T}
+   */
+  function withFallback(key, value, fallback) {
+    const result = value ?? fallback;
 
-    if (typeof value === 'string' && value.trim().length > 0) {
-      return value;
+    if (result === undefined) {
+      throw new ConfigError(`Missing or empty environment variable: ${key}`);
     }
 
-    if (fallback !== undefined) return fallback;
-
-    throw new ConfigError(`Missing or empty environment variable: ${key}`);
+    return result;
   }
 
+  /**
+   * Trimmed value.
+   *
+   * @param {string} key
+   * @param {string} [fallback]
+   */
+  function string(key, fallback) {
+    return withFallback(key, optional(key), fallback);
+  }
+
+  /**
+   * Untrimmed value, since whitespace can be part of a secret.
+   *
+   * @param {string} key
+   * @param {string} [fallback]
+   */
+  function secret(key, fallback) {
+    return withFallback(key, optional(key) ? env[key] : undefined, fallback);
+  }
+
+  /**
+   * @param {string} key
+   * @param {number} fallback
+   * @param {number} min
+   * @param {number} max
+   */
   function integer(key, fallback, min, max) {
-    const raw = env[key]?.trim();
+    const raw = optional(key);
 
     if (raw && !/^\d+$/.test(raw)) {
       throw new ConfigError(`Invalid ${key}: expected a decimal integer`);
@@ -84,8 +131,15 @@ function createEnvReader(env) {
     return value;
   }
 
+  /**
+   * @template {string} T
+   * @param {string} key
+   * @param {T} fallback
+   * @param {ReadonlySet<T>} allowed
+   * @returns {T}
+   */
   function enumValue(key, fallback, allowed) {
-    const value = string(key, fallback);
+    const value = /** @type {T} */ (string(key, fallback));
 
     if (!allowed.has(value)) {
       throw new ConfigError(`Invalid ${key}: expected one of ${[...allowed].join(', ')}`);
@@ -94,10 +148,7 @@ function createEnvReader(env) {
     return value;
   }
 
-  function optional(key) {
-    return env[key]?.trim() || undefined;
-  }
-
+  /** @param {string} key */
   function list(key) {
     const values = (env[key] ?? '')
       .split(',')
@@ -107,20 +158,29 @@ function createEnvReader(env) {
     return [...new Set(values)];
   }
 
-  return Object.freeze({
-    string,
-    secret,
-    integer,
-    enumValue,
-    optional,
-    list,
-  });
+  return Object.freeze({ optional, string, secret, integer, enumValue, list });
+}
+
+/**
+ * @param {string} value
+ * @param {string} errorMessage
+ * @returns {URL}
+ */
+function parseUrl(value, errorMessage) {
+  try {
+    return new URL(value);
+  } catch {
+    // The cause is left out because it can contain credentials.
+    throw new ConfigError(errorMessage);
+  }
 }
 
 /**
  * JWT configuration.
+ *
+ * @param {string} secret
+ * @param {JwtAlgorithm} algorithm
  */
-
 function validateJwtSecret(secret, algorithm) {
   const minBytes = JWT_SECRET_BYTES[algorithm];
 
@@ -129,6 +189,9 @@ function validateJwtSecret(secret, algorithm) {
   }
 }
 
+/**
+ * @param {string} expiresIn
+ */
 function validateJwtExpiration(expiresIn) {
   const match = /^(\d+)([smhd])$/.exec(expiresIn);
 
@@ -137,36 +200,38 @@ function validateJwtExpiration(expiresIn) {
   }
 
   const [, amount, unit] = match;
-
-  const seconds = Number(amount) * DURATION_SECONDS[unit];
+  const multiplier = DURATION_SECONDS[/** @type {keyof typeof DURATION_SECONDS} */ (unit)];
+  const seconds = Number(amount) * multiplier;
 
   if (!Number.isSafeInteger(seconds) || seconds <= 0) {
     throw new ConfigError('JWT_EXPIRES_IN must be a positive duration');
   }
 }
 
+/**
+ * @param {EnvReader} read
+ */
 function loadJwtConfig(read) {
   const algorithm = read.enumValue('JWT_ALGORITHM', DEFAULTS.jwtAlgorithm, JWT_ALGORITHMS);
 
   const secret = read.secret('SECRET_JWT');
-
   validateJwtSecret(secret, algorithm);
 
-  const expiresIn = read.string('JWT_EXPIRES_IN', DEFAULTS.jwtExpiresIn);
+  const expiresIn = /** @type {import('jsonwebtoken').SignOptions['expiresIn']} */ (
+    read.string('JWT_EXPIRES_IN', DEFAULTS.jwtExpiresIn)
+  );
+  validateJwtExpiration(/** @type {string} */ (expiresIn));
 
-  validateJwtExpiration(expiresIn);
-
-  return Object.freeze({
-    secret,
-    algorithm,
-    expiresIn,
-  });
+  return Object.freeze({ secret, algorithm, expiresIn });
 }
 
 /**
- * Certificate loading adapter.
+ * Database configuration.
+ *
+ * @param {string} path
+ * @param {string} name
+ * @param {ReadFileFn} readFile
  */
-
 function loadCertificate(path, name, readFile) {
   let content;
 
@@ -184,16 +249,14 @@ function loadCertificate(path, name, readFile) {
 }
 
 /**
- * Database transport security.
+ * Transport security. A CA takes precedence over a server public key.
+ *
+ * @param {EnvReader} read
+ * @param {boolean} production
+ * @param {ReadFileFn} readFile
  */
-
 function loadDbSecurity(read, production, readFile) {
   const caPath = read.optional('DB_TLS_CA');
-  const keyPath = read.optional('DB_SERVER_PUBLIC_KEY');
-
-  if (production && !caPath) {
-    throw new ConfigError('DB_TLS_CA is required in production');
-  }
 
   if (caPath) {
     return {
@@ -205,61 +268,48 @@ function loadDbSecurity(read, production, readFile) {
     };
   }
 
-  if (keyPath) {
-    return {
-      serverPublicKey: loadCertificate(keyPath, 'DB_SERVER_PUBLIC_KEY', readFile),
-    };
+  if (production) {
+    throw new ConfigError('DB_TLS_CA is required in production');
   }
 
-  return {};
-}
+  const keyPath = read.optional('DB_SERVER_PUBLIC_KEY');
 
-function loadDbPassword(read, production) {
-  return production ? read.secret('DB_PASSWORD') : read.secret('DB_PASSWORD', '');
+  return keyPath
+    ? { serverPublicKey: loadCertificate(keyPath, 'DB_SERVER_PUBLIC_KEY', readFile) }
+    : {};
 }
 
 /**
- * Database configuration.
+ * @param {EnvReader} read
+ * @param {boolean} production
+ * @param {ReadFileFn} readFile
  */
-
 function loadDbConfig(read, production, readFile) {
+  // Loaded first so TLS problems are reported before other database settings.
   const security = loadDbSecurity(read, production, readFile);
 
   return Object.freeze({
     host: read.string('DB_HOST'),
-
     port: read.integer('DB_PORT', DEFAULTS.dbPort, 1, 65535),
-
     user: read.string('DB_USER'),
-
-    password: loadDbPassword(read, production),
-
+    // An empty password is allowed outside production only.
+    password: read.secret('DB_PASSWORD', production ? undefined : ''),
     database: read.string('DB_DATABASE'),
-
     waitForConnections: true,
-
     connectionLimit: read.integer('DB_CONN_LIMIT', DEFAULTS.dbConnectionLimit, 1, 100),
-
     queueLimit: read.integer('DB_QUEUE_LIMIT', DEFAULTS.dbQueueLimit, 1, 10_000),
-
     connectTimeout: read.integer('DB_CONNECT_TIMEOUT_MS', DEFAULTS.dbConnectTimeoutMs, 1, 120_000),
-
     ...security,
   });
 }
 
 /**
- * CORS configuration.
+ * Network configuration.
+ *
+ * @param {string} value
  */
-
 function validateOrigin(value) {
-  let url;
-
-  try {
-    url = new URL(value);
-  } catch {
-    throw new ConfigError('CORS_ORIGINS contains an invalid URL');
-  }
+  const url = parseUrl(value, 'CORS_ORIGINS contains an invalid URL');
 
   if (!['http:', 'https:'].includes(url.protocol) || url.origin !== value) {
     throw new ConfigError('CORS_ORIGINS must contain HTTP or HTTPS origins without paths');
@@ -268,43 +318,70 @@ function validateOrigin(value) {
   return url.origin;
 }
 
+/**
+ * @param {EnvReader} read
+ */
 function loadCorsOrigins(read) {
-  const origins = read.list('CORS_ORIGINS').map(validateOrigin);
-
-  return Object.freeze(origins);
+  return Object.freeze(read.list('CORS_ORIGINS').map(validateOrigin));
 }
 
+/**
+ * @param {string} entry
+ * @returns {boolean}
+ */
+function isProxyEntry(entry) {
+  const [address, prefix, ...extra] = entry.split('/');
+  const family = isIP(address);
+
+  if (!family || extra.length > 0) return false;
+  if (prefix === undefined) return true;
+
+  const maxPrefix = family === 4 ? 32 : 128;
+  return /^[1-9]\d*$/.test(prefix) && Number(prefix) <= maxPrefix;
+}
+
+/**
+ * @param {EnvReader} read
+ */
 function loadTrustedProxies(read) {
   const entries = read.list('TRUST_PROXY_CIDRS');
   if (entries.length === 0) return false;
 
-  for (const entry of entries) {
-    const [address, prefix, ...extra] = entry.split('/');
-    const family = isIP(address);
-    const maxPrefix = family === 4 ? 32 : 128;
-    if (
-      !family ||
-      extra.length > 0 ||
-      (prefix !== undefined && (!/^[1-9]\d*$/.test(prefix) || Number(prefix) > maxPrefix))
-    ) {
-      throw new ConfigError(
-        'TRUST_PROXY_CIDRS must contain explicit IP addresses or CIDRs (not /0)',
-      );
-    }
+  if (!entries.every(isProxyEntry)) {
+    throw new ConfigError('TRUST_PROXY_CIDRS must contain explicit IP addresses or CIDRs (not /0)');
   }
 
   return Object.freeze(entries);
 }
 
 /**
- * Metrics authentication.
- *
- * Metrics remain disabled when no token is configured.
+ * @param {EnvReader} read
+ * @param {boolean} production
  */
+function loadRedisUrl(read, production) {
+  const value = read.optional('REDIS_URL');
+  if (!value) return undefined;
 
+  const url = parseUrl(value, 'REDIS_URL must be a valid Redis URL');
+
+  if (!['redis:', 'rediss:'].includes(url.protocol) || !url.hostname) {
+    throw new ConfigError('REDIS_URL must use redis:// or rediss:// with a hostname');
+  }
+  if (production && url.protocol !== 'rediss:') {
+    throw new ConfigError('Production REDIS_URL must use rediss://');
+  }
+
+  return value;
+}
+
+/**
+ * Metrics authentication. Metrics remain disabled when no token is configured.
+ * Reads the raw value so surrounding whitespace is rejected, not trimmed.
+ *
+ * @param {Record<string, string | undefined>} env
+ */
 function loadMetricsToken(env) {
   const token = env.METRICS_TOKEN;
-
   if (!token) return undefined;
 
   if (!METRICS_TOKEN_PATTERN.test(token)) {
@@ -314,59 +391,30 @@ function loadMetricsToken(env) {
   return token;
 }
 
-function loadRedisUrl(read, production) {
-  const value = read.optional('REDIS_URL');
-  if (!value) return undefined;
-
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new ConfigError('REDIS_URL must be a valid Redis URL');
-  }
-
-  if (!['redis:', 'rediss:'].includes(url.protocol) || !url.hostname) {
-    throw new ConfigError('REDIS_URL must use redis:// or rediss:// with a hostname');
-  }
-  if (production && url.protocol !== 'rediss:') {
-    throw new ConfigError('Production REDIS_URL must use rediss://');
-  }
-  return value;
-}
-
 /**
  * Public configuration API.
  *
- * The environment and file reader can be injected
- * for isolated unit testing.
+ * The environment and file reader can be injected for isolated unit testing.
+ *
+ * @param {Record<string, string | undefined>} [env]
+ * @param {{ readFile?: ReadFileFn }} [options]
  */
-
 export function loadConfig(env = process.env, { readFile = readFileSync } = {}) {
   const read = createEnvReader(env);
-
   const environment = read.enumValue('NODE_ENV', DEFAULTS.environment, ENVIRONMENTS);
-
   const production = environment === 'production';
 
+  // Property order determines which error is reported first.
   return Object.freeze({
     port: read.integer('PORT', DEFAULTS.port, 1, 65535),
-
     db: loadDbConfig(read, production, readFile),
-
     jwt: loadJwtConfig(read),
-
     redisUrl: loadRedisUrl(read, production),
-
     corsOrigins: loadCorsOrigins(read),
-
     trustProxy: loadTrustedProxies(read),
-
     metricsToken: loadMetricsToken(env),
-
     requestLimit: read.integer('REQUEST_LIMIT', DEFAULTS.requestLimit, 1, 1_000_000),
-
     enableDocs: !production,
-
     bcryptRounds: read.integer('BCRYPT_ROUNDS', DEFAULTS.bcryptRounds, 10, 14),
   });
 }

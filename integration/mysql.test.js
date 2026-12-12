@@ -26,8 +26,13 @@ test('MySQL repository lifecycle', async () => {
     assert.equal(user.role, 'SuperUser');
     assert.equal(user.password, undefined);
     assert.equal((await repo.findByUsername(username)).id, id);
+    assert.equal(user.auth_version, undefined);
+    assert.equal((await repo.findAuthUser(id)).auth_version, 1);
     assert.ok(await repo.update(id, { age: 33 }));
     assert.equal((await repo.findById(id)).age, 33);
+    assert.equal((await repo.findAuthUser(id)).auth_version, 1);
+    assert.ok(await repo.update(id, { password: 'y'.repeat(60) }));
+    assert.equal((await repo.findCredentials(`${username}@example.com`)).auth_version, 2);
     assert.ok(await repo.delete(id));
     assert.equal(await repo.findById(id), null);
     id = undefined;

@@ -1,5 +1,11 @@
 import { createLogger, format, transports } from 'winston';
 
+/**
+ * @typedef {object} AppLoggerOptions
+ * @property {string} [level]
+ * @property {string} [nodeEnv]
+ */
+
 const { combine, timestamp, errors, json, colorize, printf } = format;
 
 const devFormat = combine(
@@ -14,6 +20,12 @@ const devFormat = combine(
 
 const prodFormat = combine(timestamp(), errors({ stack: true }), json());
 
+/**
+ * Creates an environment-aware Winston application logger.
+ *
+ * @param {AppLoggerOptions} [options]
+ * @returns {import('winston').Logger}
+ */
 export function createAppLogger({
   level = process.env.LOG_LEVEL ?? 'info',
   nodeEnv = process.env.NODE_ENV ?? 'production',

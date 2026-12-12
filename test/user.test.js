@@ -152,7 +152,7 @@ describe('UserRepository', () => {
 describe('Auth Middleware', () => {
   test('non-admin cannot bypass role check even on own account', async () => {
     const auth = createAuth({
-      repository: { findById: async () => ({ id: 1, role: 'SuperUser' }) },
+      repository: { findAuthUser: async () => ({ id: 1, role: 'SuperUser', auth_version: 1 }) },
       tokens,
     });
 
@@ -168,7 +168,7 @@ describe('Auth Middleware', () => {
   test('database errors are forwarded rather than mislabeled as invalid credentials', async () => {
     const auth = createAuth({
       repository: {
-        findById: async () => {
+        findAuthUser: async () => {
           throw new Error('database down');
         },
       },
@@ -233,7 +233,7 @@ test('authentication rejects malformed headers, expired tokens and invalid ident
     });
   }
   const missing = createAuth({
-    repository: { findById: async () => null },
+    repository: { findAuthUser: async () => null },
     tokens: { verify: () => ({ id: 1 }) },
   });
   await assert.rejects(runMiddleware(missing(), { headers: { authorization: 'Bearer token' } }), {
@@ -243,10 +243,10 @@ test('authentication rejects malformed headers, expired tokens and invalid ident
 
 test('authentication accepts each supported identity claim and normalizes bearer casing', async () => {
   for (const payload of [{ user_id: 1 }, { id: 1 }, { sub: '1' }]) {
-    const user = { id: 1, role: 'Admin' };
+    const user = { id: 1, role: 'Admin', auth_version: 1 };
     const auth = createAuth({
       repository: {
-        findById: async (id) => {
+        findAuthUser: async (id) => {
           assert.equal(id, 1);
           return user;
         },

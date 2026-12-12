@@ -27,6 +27,7 @@ jobs:
       - run: npm ci --prefix tools
 
       - run: make validate
+      - run: make types
       - run: make quality
 
       - uses: actions/upload-artifact@v7

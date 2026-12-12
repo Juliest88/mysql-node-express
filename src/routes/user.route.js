@@ -11,6 +11,35 @@ import {
   validateUsername,
 } from '../middleware/validators/userValidator.middleware.js';
 
+/** @typedef {import('express').RequestHandler} RequestHandler */
+/** @typedef {import('../constants/user-role.js').UserRole} UserRole */
+
+/**
+ * @typedef {object} UserController
+ * @property {RequestHandler} login
+ * @property {RequestHandler} register
+ * @property {RequestHandler} current
+ * @property {RequestHandler} list
+ * @property {RequestHandler} byId
+ * @property {RequestHandler} byUsername
+ * @property {RequestHandler} update
+ * @property {RequestHandler} remove
+ */
+
+/**
+ * @typedef {object} UserRouterDependencies
+ * @property {UserController} controller
+ * @property {(...roles: Array<UserRole | UserRole[]>) => RequestHandler} auth
+ * @property {RequestHandler} loginLimiter
+ * @property {RequestHandler} [registerLimiter]
+ */
+
+/**
+ * Creates the Express router for user authentication, lookup, and admin management routes.
+ *
+ * @param {UserRouterDependencies} dependencies
+ * @returns {Router}
+ */
 export function createUserRouter({
   controller,
   auth,
