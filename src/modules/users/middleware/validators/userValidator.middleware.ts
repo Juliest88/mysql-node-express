@@ -9,6 +9,7 @@ import {
 } from '../../../../shared/middleware/field-rules.ts';
 import { requestValidationError } from '../../../../shared/middleware/request-validation.ts';
 import { PAGINATION } from '../../constants/pagination.ts';
+import { USER_PROFILE_LIMITS } from '../../constants/user-profile-limits.ts';
 import { USER_ROLE, USER_ROLES } from '../../constants/user-role.ts';
 import {
   USER_CREATE_FIELDS,
@@ -23,9 +24,7 @@ type FieldRulesOptions = {
 
 const CONSTRAINTS = {
   username: { min: 3, max: 25 },
-  name: { min: 3, max: 50 },
   password: { min: 8 },
-  age: { min: 0, max: 150 },
   id: { min: 1, max: 4_294_967_295 }, // MySQL INT UNSIGNED
   pagination: PAGINATION,
   roles: USER_ROLES,
@@ -40,8 +39,10 @@ function nameRules(field: (name: string) => ValidationChain): ValidationChain[] 
       .isString()
       .bail()
       .trim()
-      .isLength(CONSTRAINTS.name)
-      .withMessage(`${name} must be ${CONSTRAINTS.name.min}-${CONSTRAINTS.name.max} characters`),
+      .isLength(USER_PROFILE_LIMITS.name)
+      .withMessage(
+        `${name} must be ${USER_PROFILE_LIMITS.name.min}-${USER_PROFILE_LIMITS.name.max} characters`,
+      ),
   );
 }
 
@@ -69,8 +70,10 @@ function ageRule(): ValidationChain {
     .custom((value: unknown) => typeof value === 'number' || typeof value === 'string')
     .withMessage('age must be an integer')
     .bail()
-    .isInt(CONSTRAINTS.age)
-    .withMessage(`age must be an integer between ${CONSTRAINTS.age.min} and ${CONSTRAINTS.age.max}`)
+    .isInt(USER_PROFILE_LIMITS.age)
+    .withMessage(
+      `age must be an integer between ${USER_PROFILE_LIMITS.age.min} and ${USER_PROFILE_LIMITS.age.max}`,
+    )
     .toInt();
 }
 
