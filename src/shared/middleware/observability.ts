@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { METHODS } from 'node:http';
 import { performance } from 'node:perf_hooks';
 
 import type {
@@ -6,6 +7,7 @@ import type {
   AuthMetrics,
   Observability,
   ObservabilityMiddleware,
+  ObservableRequest,
 } from './observability.types.ts';
 
 interface Logger {
@@ -19,12 +21,37 @@ interface HistogramEntry {
 }
 
 interface RequestMetrics {
-  record: (status: number, duration: number) => void;
+  record: (labels: string, duration: number) => void;
   entries: () => IterableIterator<[string, HistogramEntry]>;
 }
 
 const BUCKETS = [5, 10, 25, 50, 100, 250, 500, 1000, 5000] as const;
 const HISTOGRAM_METRIC = 'http_request_duration_seconds';
+const HTTP_METHODS: ReadonlySet<string> = new Set(METHODS);
+const routerMounts = new WeakMap<ObservableRequest, string>();
+
+/** Record the registered router prefix, not Express's request-derived baseUrl. */
+export function observeRouterMount(pattern: string): ObservabilityMiddleware {
+  return (req, _res, next) => {
+    routerMounts.set(req, pattern);
+    next();
+  };
+}
+
+function requestOperation(req: ObservableRequest) {
+  const method = HTTP_METHODS.has(req.method) ? req.method : 'OTHER';
+  const path: unknown = req.route?.path;
+  if (typeof path !== 'string') return { method, route: 'unmatched' };
+
+  const prefix = routerMounts.get(req) ?? '';
+  const route = prefix && path === '/' ? prefix : prefix + path;
+  return { method, route };
+}
+
+function histogramLabels(status: number, method: string, route: string): string {
+  const escaped = route.replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll('"', '\\"');
+  return `status="${status}",method="${method}",route="${escaped}"`;
+}
 
 /**
  * Creates request tracking middleware, auth counters, and a Prometheus metrics renderer.
@@ -44,9 +71,8 @@ function createRequestMetrics(): RequestMetrics {
   const counts: Map<string, HistogramEntry> = new Map();
 
   return {
-    record(status, duration): void {
-      const key = String(status);
-      const entry = counts.get(key) ?? {
+    record(labels, duration): void {
+      const entry = counts.get(labels) ?? {
         count: 0,
         sum: 0,
         buckets: BUCKETS.map((limit) => ({ limit, count: 0 })),
@@ -60,7 +86,7 @@ function createRequestMetrics(): RequestMetrics {
         }
       }
 
-      counts.set(key, entry);
+      counts.set(labels, entry);
     },
 
     entries() {
@@ -110,14 +136,11 @@ function createMiddleware(logger: Logger, requestMetrics: RequestMetrics): Obser
       const duration = performance.now() - started;
       const status = aborted ? 499 : res.statusCode;
 
-      requestMetrics.record(status, duration);
-      // Express's route path is a registration template. req.path and req.baseUrl
-      // can contain user input, so neither is a safe fallback.
-      const template: unknown = req.route?.path;
+      const operation = requestOperation(req);
+      requestMetrics.record(histogramLabels(status, operation.method, operation.route), duration);
       logger.info?.('HTTP request', {
         requestId,
-        method: req.method,
-        route: typeof template === 'string' ? template : undefined,
+        ...operation,
         status,
         durationMs: Number(duration.toFixed(2)),
       });
@@ -141,20 +164,20 @@ function renderMetrics(requestMetrics: RequestMetrics, authMetrics: AuthMetrics)
     `# TYPE ${HISTOGRAM_METRIC} histogram`,
   ];
 
-  for (const [status, entry] of requestMetrics.entries()) {
-    appendHistogram(lines, status, entry);
+  for (const [labels, entry] of requestMetrics.entries()) {
+    appendHistogram(lines, labels, entry);
   }
 
   return `${lines.join('\n')}\n`;
 }
 
-function appendHistogram(lines: string[], status: string, entry: HistogramEntry): void {
+function appendHistogram(lines: string[], labels: string, entry: HistogramEntry): void {
   for (const { limit, count } of entry.buckets) {
-    lines.push(`${HISTOGRAM_METRIC}_bucket{status="${status}",le="${limit / 1000}"} ${count}`);
+    lines.push(`${HISTOGRAM_METRIC}_bucket{${labels},le="${limit / 1000}"} ${count}`);
   }
   lines.push(
-    `${HISTOGRAM_METRIC}_bucket{status="${status}",le="+Inf"} ${entry.count}`,
-    `${HISTOGRAM_METRIC}_count{status="${status}"} ${entry.count}`,
-    `${HISTOGRAM_METRIC}_sum{status="${status}"} ${entry.sum / 1000}`,
+    `${HISTOGRAM_METRIC}_bucket{${labels},le="+Inf"} ${entry.count}`,
+    `${HISTOGRAM_METRIC}_count{${labels}} ${entry.count}`,
+    `${HISTOGRAM_METRIC}_sum{${labels}} ${entry.sum / 1000}`,
   );
 }

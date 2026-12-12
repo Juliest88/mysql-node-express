@@ -264,6 +264,39 @@ test('metrics require an explicit token and request IDs are returned', async () 
   await supertest(createTestApp()).get('/metrics').expect(404);
 });
 
+test('HTTP logs and metrics group route templates by method, not request URLs', async () => {
+  const operations: unknown[] = [];
+  const app = createTestApp(
+    {},
+    {
+      metricsToken: 'internal-test-token',
+      logger: { info: (_message, meta) => operations.push(meta), warn() {}, error() {} },
+    },
+  );
+
+  const lookup = `${USERS_BASE}/id/`;
+  await withBearer(supertest(app).get(`${lookup}1?token=private-query-marker`)).expect(200);
+  await withBearer(supertest(app).get(`${lookup}2`)).expect(200);
+  await withBearer(supertest(app).head(`${lookup}2`)).expect(200);
+  await withBearer(supertest(app).get(USERS_BASE)).expect(200);
+  await supertest(app).get('/private-path-marker').expect(404);
+
+  const { text } = await withBearer(supertest(app).get('/metrics'), 'internal-test-token').expect(
+    200,
+  );
+  const count = 'http_request_duration_seconds_count';
+  assert.ok(text.includes(`${count}{status="200",method="GET",route="/api/v1/users/id/:id"} 2`));
+  assert.ok(text.includes(`${count}{status="200",method="HEAD",route="/api/v1/users/id/:id"} 1`));
+  assert.ok(text.includes(`${count}{status="200",method="GET",route="/api/v1/users"} 1`));
+  assert.ok(text.includes(`${count}{status="404",method="GET",route="unmatched"} 1`));
+
+  const logs = JSON.stringify(operations);
+  assert.match(logs, /"method":"GET","route":"\/api\/v1\/users\/id\/:id"/);
+  assert.match(logs, /"method":"HEAD","route":"\/api\/v1\/users\/id\/:id"/);
+  assert.match(logs, /"method":"GET","route":"\/api\/v1\/users"/);
+  assert.doesNotMatch(text + logs, /private-(?:query|path)-marker|\/id\/[12]/);
+});
+
 test('API documentation serves the single OpenAPI source only when enabled', async () => {
   const enabled = createTestApp({}, { enableDocs: true });
 

@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import express from 'express';
 import request from 'supertest';
 
-import { createObservability } from '../src/shared/middleware/observability.ts';
+import { createObservability, observeRouterMount } from '../src/shared/middleware/observability.ts';
 
 type ObservabilityInstance = ReturnType<typeof createObservability>;
 type ObservabilityMiddleware = ObservabilityInstance['middleware'];
@@ -61,7 +61,10 @@ test('request ID and metrics record a response once without sensitive fields', (
   res.emit('close');
 
   assert.equal(res['X-Request-ID'], req.requestId);
-  assert.match(metrics(), /http_request_duration_seconds_count\{status="200"\} 1/);
+  assert.match(
+    metrics(),
+    /http_request_duration_seconds_count\{status="200",method="GET",route="\/id\/:id"\} 1/,
+  );
   assert.equal(logs.length, 1);
   assert.match(JSON.stringify(logs), /"route":"\/id\/:id"/);
   assert.ok(!JSON.stringify(logs).includes('secret'));
@@ -80,26 +83,44 @@ test('aborted requests count as 499 and repeated status samples aggregate', () =
     res.emit('close');
   }
 
-  assert.match(metrics(), /http_request_duration_seconds_count\{status="499"\} 2/);
+  assert.match(
+    metrics(),
+    /http_request_duration_seconds_count\{status="499",method="GET",route="unmatched"\} 2/,
+  );
 });
 
 test('Express request logging uses the static handler pattern even for dynamic mounts', async () => {
   const logs: Array<Record<string, unknown> | undefined> = [];
-  const { middleware } = createObservability({
+  const { middleware, metrics } = createObservability({
     info: (_message, details) => logs.push(details),
   });
   const app = express();
   const router = express.Router();
   router.get('/members/:memberId', (_req, res) => res.sendStatus(204));
   app.use(middleware);
-  app.use('/workspaces/:workspaceId', router);
+  app.use('/workspaces/:workspaceId', observeRouterMount('/workspaces/:workspaceId'), router);
 
   await request(app)
     .get('/workspaces/workspace-fixture/members/member-fixture?token=query-fixture')
     .expect(204);
   await request(app).get('/unknown/path-fixture').expect(404);
 
-  assert.equal(logs[0]?.route, '/members/:memberId');
-  assert.equal(logs[1]?.route, undefined);
+  assert.equal(logs[0]?.route, '/workspaces/:workspaceId/members/:memberId');
+  assert.equal(logs[1]?.route, 'unmatched');
+  assert.ok(metrics().includes('route="/workspaces/:workspaceId/members/:memberId"'));
+  assert.doesNotMatch(metrics(), /(?:workspace|member|query|path)-fixture/);
   assert.doesNotMatch(JSON.stringify(logs), /(?:workspace|member|query|path)-fixture/);
+});
+
+test('metric labels escape route templates and group unrecognized methods', () => {
+  const { middleware, metrics } = createObservability({});
+  const req = {
+    method: 'private-method-fixture',
+    route: { path: '/quote"\\newline\n' },
+  } as unknown as ReqArg;
+  const res = createMockResponse();
+  middleware(req, res as unknown as ResArg, (() => {}) as NextArg);
+  res.emit('finish');
+  assert.ok(metrics().includes('method="OTHER",route="/quote\\"\\\\newline\\n"'));
+  assert.doesNotMatch(metrics(), /private-method-fixture/);
 });
