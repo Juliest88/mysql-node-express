@@ -4,6 +4,7 @@ import { test } from 'node:test';
 
 import { inspectApi } from '../scripts/api-lint.js';
 import { checkGraph } from '../scripts/architecture.js';
+import { USER_PUBLIC_FIELDS } from '../src/models/user.model.js';
 
 const spec = JSON.parse(
   readFileSync(new URL('../src/config/openapi.json', import.meta.url), 'utf8'),
@@ -11,7 +12,22 @@ const spec = JSON.parse(
 
 test('OpenAPI contains explicit operations, security and valid local references', () => {
   assert.deepEqual(inspectApi(spec), []);
-  assert.equal(spec.components.schemas.User.properties.password, undefined);
+});
+
+test('OpenAPI user and session responses match the public user fields', () => {
+  const { User, Session } = spec.components.schemas;
+  const publicFields = [...USER_PUBLIC_FIELDS].sort();
+
+  assert.deepEqual(Object.keys(User.properties).sort(), publicFields);
+  assert.deepEqual([...User.required].sort(), publicFields);
+  assert.deepEqual(Session.properties, { ...User.properties, token: { type: 'string' } });
+  assert.deepEqual([...Session.required].sort(), [...publicFields, 'token'].sort());
+
+  for (const schema of [User, Session]) {
+    assert.equal(schema.additionalProperties, false);
+    assert.equal(Object.hasOwn(schema.properties, 'password'), false);
+    assert.equal(Object.hasOwn(schema.properties, 'auth_version'), false);
+  }
 });
 
 test('API gate catches broken references and undocumented deprecations', () => {
