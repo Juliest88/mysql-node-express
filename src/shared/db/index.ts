@@ -33,6 +33,7 @@ const SCHEMA_ERROR_CODES: ReadonlySet<unknown> = new Set([
 ]);
 
 const MYSQL_ERROR_MAPPERS: Readonly<Partial<Record<string, [DomainErrorCode, string]>>> = {
+  ER_LOCK_DEADLOCK: ['DB_DEADLOCK', 'Database deadlock'],
   ER_DUP_ENTRY: ['DATABASE_CONFLICT', 'Resource already exists'],
   ER_TRUNCATED_WRONG_VALUE_FOR_FIELD: ['DATABASE_INVALID_VALUE', 'Invalid field value'],
   ER_NO_REFERENCED_ROW_2: ['DATABASE_MISSING_REFERENCE', 'Referenced resource does not exist'],

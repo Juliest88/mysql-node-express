@@ -128,3 +128,14 @@ test('database deadlines become a safe HTTP 503 only at the HTTP boundary', () =
   assert.deepEqual(response.body, { type: 'error', status: 503, message: 'Service unavailable' });
   assert.doesNotMatch(JSON.stringify(logs), /private dependency diagnostics/);
 });
+
+test('a database deadlock is logged without exposing the driver message', () => {
+  const failure = new DomainError('DB_DEADLOCK', 'Database deadlock', {
+    cause: new Error('private SQL and lock details'),
+  });
+  const { response, logs } = invoke(failure);
+  assert.equal(response.code, 503);
+  assert.deepEqual(response.body, { type: 'error', status: 503, message: 'Service unavailable' });
+  assert.match(JSON.stringify(logs), /DB_DEADLOCK/);
+  assert.doesNotMatch(JSON.stringify(logs), /private SQL and lock details/);
+});

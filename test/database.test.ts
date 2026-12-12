@@ -184,6 +184,7 @@ test('database maps driver failures to generic application codes', async () => {
   const cases: Array<[string, string, string, string]> = [
     ['ER_DUP_ENTRY', 'uq_user_email private data', 'DATABASE_CONFLICT', 'Resource already exists'],
     ['ER_DUP_ENTRY', 'uq_user_username', 'DATABASE_CONFLICT', 'Resource already exists'],
+    ['ER_LOCK_DEADLOCK', 'private lock details', 'DB_DEADLOCK', 'Database deadlock'],
     ['ER_DUP_ENTRY', 'other index', 'DATABASE_CONFLICT', 'Resource already exists'],
     [
       'ER_TRUNCATED_WRONG_VALUE_FOR_FIELD',
@@ -288,4 +289,21 @@ test('a command timeout in a transaction prevents reuse and further commands', a
     COMMAND_TIMEOUT_ERROR,
   );
   assert.deepEqual(calls, ['begin', 'destroy']);
+});
+
+test('a deadlocked transaction rolls back without replaying its callback', async (t) => {
+  const cause = createSqlError('ER_LOCK_DEADLOCK', 'private lock details');
+  const { db, calls } = createDbFixture({
+    execute: failWith(cause) as FakeConnection['execute'],
+  });
+  const run = t.mock.fn(({ query }: { query: typeof db.query }) =>
+    query('UPDATE user SET age = 30'),
+  );
+
+  await assert.rejects(db.withTransaction(run), {
+    code: 'DB_DEADLOCK',
+    cause,
+  });
+  assert.equal(run.mock.callCount(), 1);
+  assert.deepEqual(calls, ['begin', 'rollback', 'release']);
 });
