@@ -1,0 +1,4 @@
+export const USER_ROLE = Object.freeze({ ADMIN: 'Admin', MEMBER: 'SuperUser' });
+export const USER_ROLES = Object.freeze(Object.values(USER_ROLE));
+
+export type UserRole = (typeof USER_ROLE)[keyof typeof USER_ROLE];

@@ -1,6 +1,6 @@
 # MySQL Node Express API
 
-A production-oriented REST API starter built with Node.js 24, Express 5 and MySQL 8.4. It demonstrates pragmatic layered architecture, explicit dependency injection, secure authentication, database migrations, automated testing and observability — without an ORM or a dependency injection framework.
+A production-oriented REST API starter built with TypeScript, Node.js 24, Express 5 and MySQL 8.4. It demonstrates pragmatic layered architecture, explicit dependency injection, secure authentication, database migrations, automated testing and observability — without an ORM or a dependency injection framework.
 
 [![CI](https://github.com/Juliest88/mysql-node-express/actions/workflows/ci.yaml/badge.svg)](https://github.com/Juliest88/mysql-node-express/actions/workflows/ci.yaml)
 [![Release](https://img.shields.io/github/v/release/Juliest88/mysql-node-express?display_name=tag)](https://github.com/Juliest88/mysql-node-express/releases)
@@ -38,7 +38,7 @@ make tools-install
 make dev
 ```
 
-`make setup` installs root dependencies, creates missing local secrets, starts MySQL and Redis, exports the MySQL public RSA key and applies migrations. `make tools-install` installs the separate tools from their committed lockfile and is required for the TypeScript-based architecture checker. It also supplies the optional Scalar bundle.
+`make setup` installs root dependencies, creates missing local secrets, starts MySQL and Redis, exports the MySQL public RSA key and applies migrations. `make tools-install` installs the separate tools from their committed lockfile and is required for the TypeScript-based architecture checker. It also supplies the optional Scalar bundle. Development and tests run TypeScript directly on Node 24; `make build` compiles deployable JavaScript and copies the OpenAPI and SQL assets to `dist/`.
 
 Existing credentials and database volumes are preserved. An existing empty required secret causes setup to fail rather than silently rotating credentials. Do not remove `.env` or run `docker compose down -v` if you need the existing data.
 
@@ -66,7 +66,7 @@ The following diagram shows runtime collaborators, not direct JavaScript imports
 ```mermaid
 flowchart TD
     Client[HTTP client] --> App[Express application]
-    Server[server.js / Composition root] -. creates .-> App
+    Server[server.ts / Composition root] -. creates .-> App
     Server -. creates .-> Repo
     Server -. creates .-> DB
     Server -. creates .-> Passwords[Password adapter]
@@ -98,8 +98,8 @@ flowchart TD
 
 | Component               | Responsibility                                             |
 | ----------------------- | ---------------------------------------------------------- |
-| `server.js`             | Composition root, adapters, startup and graceful shutdown  |
-| `app.js`                | Express factory, middleware composition and route mounting |
+| `server.ts`             | Composition root, adapters, startup and graceful shutdown  |
+| `app.ts`                | Express factory, middleware composition and route mounting |
 | `routes/`               | Endpoints and access policies                              |
 | `controllers/`          | HTTP input and responses                                   |
 | `services/`             | Business use cases                                         |
@@ -173,8 +173,8 @@ src/
   routes/        Endpoint definitions
   services/      Business logic
   utils/         Logger and HTTP exceptions
-  app.js         Application factory
-  server.js      Composition root and lifecycle
+  app.ts         Application factory
+  server.ts      Composition root and lifecycle
 test/            Unit, API and lifecycle tests
 integration/     Real MySQL tests
 scripts/         Operational and quality tools
@@ -311,7 +311,7 @@ make verify-integration
 | `make duplicates`                   | jscpd analysis of source, scripts, unit and integration tests                             |
 | `make architecture-deep`            | Dependency Cruiser source dependency graph                                                |
 | `make deprecated-static`            | Static deprecated Node API checks                                                         |
-| `make types`                        | TypeScript checkJs (no compilation)                                                       |
+| `make types`                        | TypeScript type checking                                                                  |
 | `make api-lint-full`                | Redocly OpenAPI validation                                                                |
 | `make api-html`                     | Static API documentation                                                                  |
 | `make api-breaking BASE_REF=v2.0.0` | API compatibility comparison using locally installed oasdiff; choose an existing baseline |
@@ -448,9 +448,9 @@ The optional Compose stack uses Docker Desktop's `host.docker.internal`; Linux m
 make image
 ```
 
-The Dockerfile shares a Node base between the dependency and runtime stages, installs production dependencies, and runs Node as a non-root user. The application validates production database TLS settings. Mount trusted CA files read-only, inject secrets at runtime, and run migrations separately before starting the API.
+The Dockerfile shares a Node base between the dependency and runtime stages, compiles TypeScript in a build stage, and runs the compiled app as a non-root user with production dependencies only. The application validates production database TLS settings. Mount trusted CA files read-only, inject secrets at runtime, and run migrations separately before starting the API.
 
-GitHub Actions installs both locked dependency trees, runs validation and coverage, exports coverage artifacts, runs integration tests with MySQL and Redis, audits production dependencies, exports an SBOM and builds the image. A smoke check then runs that same image against the disposable CI services and verifies readiness, registration, login and authenticated profile lookup. It uses `NODE_ENV=test` for the CI services' local transport; it does not validate production TLS. Run `make image-smoke` only against a disposable Compose stack: the smoke registers a uniquely named test account. Dependabot checks root and tools npm dependencies and GitHub Actions weekly, with a seven-day cooldown for version updates. Node type declarations are kept on major version 24, and the tooling TypeScript compiler is kept below version 7 until compatibility is verified. The quality run also produces the LCOV and HTML artifacts, avoiding a separate coverage test run. Optional deep quality checks are available locally and are not all enforced by the current CI.
+GitHub Actions installs both locked dependency trees, runs validation and coverage, exports coverage artifacts, runs integration tests with MySQL and Redis, audits production dependencies, exports an SBOM and builds the image. A smoke check then runs that same image against the disposable CI services and verifies readiness, registration, login, token refresh and authenticated profile lookup. It uses `NODE_ENV=test` for the CI services' local transport; it does not validate production TLS. Run `make image-smoke` only against a disposable Compose stack: the smoke registers a uniquely named test account. Dependabot checks root and tools npm dependencies and GitHub Actions weekly, with a seven-day cooldown for version updates. Node type declarations are kept on major version 24, and the tooling TypeScript compiler is kept below version 7 until compatibility is verified. The quality run also produces the LCOV and HTML artifacts, avoiding a separate coverage test run. Optional deep quality checks are available locally and are not all enforced by the current CI.
 
 ## License
 

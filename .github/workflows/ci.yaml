@@ -28,6 +28,7 @@ jobs:
 
       - run: make validate
       - run: make types
+      - run: make build
       - run: make quality
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -36,9 +37,9 @@ jobs:
           path: coverage/
           retention-days: 7
 
-      - run: node scripts/setup.js
+      - run: node scripts/setup.ts
       - run: make db-up redis-up db-key
-      - run: node --env-file=.env scripts/check-schema-upgrade.js
+      - run: node --env-file=.env scripts/check-schema-upgrade.ts
       - run: make migrate
       - run: make integration
 

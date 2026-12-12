@@ -24,7 +24,7 @@ help: ## Show available targets
 
 # --- Lifecycle ---
 
-.PHONY: install infra-up setup dev start
+.PHONY: install infra-up setup dev start build
 
 install: ## Install runtime dependencies
 	npm ci
@@ -36,14 +36,17 @@ infra-up: ## Start MySQL, Redis, keys, and migrations in order
 	$(MAKE) migrate
 
 setup: install ## Initialize project and local infrastructure
-	node scripts/setup.js
+	node scripts/setup.ts
 	$(MAKE) infra-up
 
 dev: ## Start infrastructure and development server
 	$(MAKE) infra-up
 	npm run dev
 
-start: ## Start production server
+build: ## Compile the production application and migration CLI
+	npm run build
+
+start: build ## Build and start the production server
 	npm start
 
 # --- Formatting & Static Checks ---
@@ -73,7 +76,7 @@ deprecated: ## Run tests with deprecation errors enabled
 	npm run test:deprecated
 
 types: ## Check JavaScript types with JSDoc
-	$(TOOLS_BIN)/tsc --project jsconfig.json
+	npm run typecheck
 
 # --- Testing & Gates ---
 
@@ -203,7 +206,7 @@ image: ## Build production Docker image
 	docker build -t $(IMAGE_TAG) .
 
 image-smoke: ## Run smoke tests against built container
-	node --env-file=.env scripts/smoke-container.js
+	node --env-file=.env scripts/smoke-container.ts
 
 image-scan: image ## Scan Docker image for HIGH/CRITICAL vulnerabilities
 	trivy image $(TRIVY_GATE) $(IMAGE_TAG)
@@ -216,7 +219,7 @@ benchmark: ## Run local HTTP benchmark
 	npm run benchmark
 
 monitoring: ## Start local Prometheus and Grafana stack
-	node scripts/monitoring-setup.js
+	node scripts/monitoring-setup.ts
 	$(MONITORING_COMPOSE) up -d
 	@echo "Grafana: http://localhost:3002 | Prometheus: http://localhost:9090"
 

@@ -1,0 +1,413 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import request from 'supertest';
+
+import { createApp } from '../src/app.ts';
+import { createPasswordService, createTokenService } from '../src/server.ts';
+import HttpException from '../src/utils/HttpException.utils.ts';
+
+const USERS_BASE = '/api/v1/users';
+const ADMIN_USER = { id: 1, username: 'admin', role: 'Admin' };
+const MEMBER_USER = { id: 2, username: 'member', role: 'SuperUser' };
+const TEST_JWT_SECRET = 'session-test-secret'.repeat(3);
+
+const VALID_REGISTRATION = Object.freeze({
+  username: 'alice',
+  first_name: 'Alice',
+  last_name: 'Smith',
+  email: 'alice@example.com',
+  password: 'password123',
+  confirm_password: 'password123',
+  age: 30,
+});
+
+const withBearer = (req, token = 'admin') => req.set('Authorization', `Bearer ${token}`);
+
+const createJwtService = (secret = 'a'.repeat(48), expiresIn = '1h') =>
+  createTokenService({ secret, algorithm: 'HS256', expiresIn });
+
+function createTestApp(repositoryOverrides = {}, appOptions = {}) {
+  const repository = {
+    findById: async (id) =>
+      [ADMIN_USER, MEMBER_USER].find((user) => user.id === Number(id)) ?? null,
+    findAuthUser: async (id) => {
+      const user = await repository.findById(id);
+      return user && { auth_version: 1, ...user };
+    },
+    findByUsername: async (name) =>
+      [ADMIN_USER, MEMBER_USER].find((user) => user.username === name) ?? null,
+    list: async () => [ADMIN_USER, MEMBER_USER],
+    findCredentials: async () => ({
+      ...MEMBER_USER,
+      password: 'hash:password123',
+      auth_version: 1,
+    }),
+    create: async () => 2,
+    update: async () => true,
+    delete: async () => true,
+    ...repositoryOverrides,
+  };
+
+  return createApp({
+    repository,
+    passwords: {
+      hash: async (value) => `hash:${value}`,
+      compare: async (value, hash) => hash === `hash:${value}`,
+    },
+    tokens: {
+      sign: () => 'member',
+      verify: (token) => {
+        if (token === 'admin') return { sub: '1' };
+        if (token === 'member') return { sub: '2' };
+        throw new Error('Invalid token');
+      },
+    },
+    logger: { error() {} },
+    disableRateLimit: true,
+    enableDocs: false,
+    ...appOptions,
+  });
+}
+
+test('health checks readiness, hides errors and returns 503', async () => {
+  await request(createTestApp()).get('/health').expect(200, { status: 'ok' });
+
+  const failing = createTestApp(
+    {},
+    {
+      checkHealth: async () => {
+        throw new Error('private');
+      },
+    },
+  );
+  await request(failing).get('/health').expect(503);
+});
+
+test('liveness stays available when readiness fails', async () => {
+  let checks = 0;
+  const app = createTestApp(
+    {},
+    {
+      checkHealth: async () => {
+        checks++;
+        throw new Error('dependency unavailable');
+      },
+    },
+  );
+
+  await request(app).get('/health').expect(503);
+  await request(app).get('/live').expect('Cache-Control', 'no-store').expect(200, { status: 'ok' });
+  assert.equal(checks, 1);
+});
+
+test('registration rejects role injection and password mismatch', async () => {
+  const app = createTestApp();
+
+  await request(app)
+    .post(USERS_BASE)
+    .send({ ...VALID_REGISTRATION, role: 'Admin' })
+    .expect(400);
+  await request(app)
+    .post(USERS_BASE)
+    .send({ ...VALID_REGISTRATION, confirm_password: 'wrong' })
+    .expect(400);
+  await request(app).post(USERS_BASE).send(VALID_REGISTRATION).expect(201);
+});
+
+test('authentication and admin-only directory access', async () => {
+  const app = createTestApp();
+
+  await request(app).get(USERS_BASE).expect(401);
+  await withBearer(request(app).get(USERS_BASE), 'invalid').expect(401);
+  await withBearer(request(app).get(USERS_BASE), 'member').expect(403);
+  await withBearer(request(app).get(`${USERS_BASE}/id/2`), 'member').expect(403);
+  await withBearer(request(app).get(`${USERS_BASE}/username/admin`), 'member').expect(403);
+  await withBearer(request(app).get(`${USERS_BASE}/whoami`), 'member').expect(200, MEMBER_USER);
+  await withBearer(request(app).get(USERS_BASE)).expect(200);
+});
+
+test('pagination uses sanitized integers and validates bounds', async () => {
+  let captured;
+  const app = createTestApp({
+    list: async (options) => {
+      captured = options;
+      return [];
+    },
+  });
+
+  await withBearer(request(app).get(`${USERS_BASE}?limit=5&after=2`)).expect(200);
+  assert.deepEqual(captured, { limit: 5, after: 2 });
+
+  await withBearer(request(app).get(USERS_BASE)).expect(200);
+  assert.deepEqual(captured, { limit: 100, after: 0 });
+
+  await withBearer(request(app).get(`${USERS_BASE}?limit=101`)).expect(400);
+});
+
+test('login never returns password and invalid login returns 401', async () => {
+  const app = createTestApp();
+
+  const response = await request(app)
+    .post(`${USERS_BASE}/login`)
+    .send({ email: VALID_REGISTRATION.email, password: VALID_REGISTRATION.password })
+    .expect(200);
+  assert.equal(response.body.token, 'member');
+  assert.equal(response.body.password, undefined);
+
+  await request(app)
+    .post(`${USERS_BASE}/login`)
+    .send({ email: VALID_REGISTRATION.email, password: 'wrong' })
+    .expect(401);
+});
+
+test('admin mutations and lookups return documented status codes', async () => {
+  const app = createTestApp();
+
+  await withBearer(request(app).get(`${USERS_BASE}/id/2`)).expect(200, MEMBER_USER);
+  await withBearer(request(app).get(`${USERS_BASE}/username/member`)).expect(200, MEMBER_USER);
+  await withBearer(request(app).get(`${USERS_BASE}/id/999`)).expect(404);
+  await withBearer(request(app).patch(`${USERS_BASE}/id/2`), 'member')
+    .send({ age: 25 })
+    .expect(403);
+  await withBearer(request(app).patch(`${USERS_BASE}/id/2`))
+    .send({ age: 25 })
+    .expect(200);
+  await withBearer(request(app).delete(`${USERS_BASE}/id/2`)).expect(204);
+});
+
+test('invalid JSON and duplicate registration return safe responses', async () => {
+  const app = createTestApp({
+    create: async () => {
+      throw new HttpException(409, 'Resource already exists');
+    },
+  });
+
+  await request(app).post(USERS_BASE).set('Content-Type', 'application/json').send('{').expect(400);
+  await request(app).post(USERS_BASE).send(VALID_REGISTRATION).expect(409);
+  await request(app).get('/missing').expect(404);
+});
+
+test('real password and JWT adapters support authentication', async () => {
+  const passwords = await createPasswordService(10);
+  const hash = await passwords.hash('password123');
+  assert.ok(await passwords.compare('password123', hash));
+  assert.equal(await passwords.compare('wrong', hash), false);
+  assert.equal(await passwords.compare('wrong'), false);
+
+  const tokens = createJwtService();
+  assert.equal(tokens.verify(tokens.sign(2, 1)).sub, '2');
+  assert.throws(() => tokens.verify('invalid'));
+});
+
+test('metrics require an explicit token and request IDs are returned', async () => {
+  const app = createTestApp({}, { metricsToken: 'internal-test-token' });
+
+  const response = await request(app).get('/health').expect(200);
+  assert.match(response.headers['x-request-id'], /^[0-9a-f-]{36}$/);
+
+  await request(app).get('/metrics').expect(401);
+  const metrics = await withBearer(request(app).get('/metrics'), 'internal-test-token').expect(200);
+  assert.match(metrics.text, /http_request_duration_seconds_count/);
+
+  await request(createTestApp()).get('/metrics').expect(404);
+});
+
+test('API documentation serves the single OpenAPI source only when enabled', async () => {
+  const enabled = createTestApp({}, { enableDocs: true });
+
+  const response = await request(enabled).get('/openapi.json').expect(200);
+  assert.equal(response.body.openapi, '3.0.3');
+  assert.ok(response.body.paths[USERS_BASE]);
+  await request(enabled).get('/api-docs/').expect(200);
+
+  await request(createTestApp()).get('/openapi.json').expect(404);
+});
+
+test('whoami does not expose private fields if a repository accidentally returns them', async () => {
+  const app = createTestApp({
+    findById: async () => ({ ...MEMBER_USER, password: 'hash', reset_token: 'private' }),
+  });
+
+  await withBearer(request(app).get(`${USERS_BASE}/whoami`), 'member').expect(200, MEMBER_USER);
+});
+
+test('configured proxy, CORS and successful readiness are supported', async () => {
+  let checked = false;
+  const app = createTestApp(
+    {},
+    {
+      trustProxy: 1,
+      corsOrigins: ['https://example.com'],
+      checkHealth: async () => {
+        checked = true;
+      },
+    },
+  );
+
+  const result = await request(app).get('/health').set('Origin', 'https://example.com').expect(200);
+  assert.equal(result.headers['access-control-allow-origin'], 'https://example.com');
+  assert.equal(app.get('trust proxy'), 1);
+  assert.equal(checked, true);
+});
+
+test('metrics reject same-length incorrect credentials', async () => {
+  await withBearer(
+    request(createTestApp({}, { metricsToken: 'abc' })).get('/metrics'),
+    'xyz',
+  ).expect(401);
+});
+
+test('registration handles a missing post-insert lookup and rejects malformed bodies', async () => {
+  const app = createTestApp({ findById: async () => null });
+  const oversizedPassword = 'é'.repeat(37);
+
+  await request(app)
+    .post(USERS_BASE)
+    .send(VALID_REGISTRATION)
+    .expect(201, { message: 'User created' });
+  await request(app).post(USERS_BASE).send([]).expect(400);
+  await request(app).post(USERS_BASE).send({}).expect(400);
+  await request(app)
+    .post(USERS_BASE)
+    .send({
+      ...VALID_REGISTRATION,
+      password: oversizedPassword,
+      confirm_password: oversizedPassword,
+    })
+    .expect(400);
+  await request(app)
+    .post(USERS_BASE)
+    .send({ ...VALID_REGISTRATION, confirm_password: undefined })
+    .expect(400);
+});
+
+test('readiness hides non-Error rejections and request body limits are enforced', async () => {
+  const app = createTestApp({}, { checkHealth: () => Promise.reject(null) });
+
+  await request(app).get('/health').expect(503);
+  const response = await request(app)
+    .post(USERS_BASE)
+    .send({ username: 'a'.repeat(33 * 1024) })
+    .expect(413);
+  assert.equal(response.body.message, 'Request payload too large');
+});
+
+test('validation rejects orphan confirmation and oversized login passwords', async () => {
+  const app = createTestApp();
+
+  await withBearer(request(app).patch(`${USERS_BASE}/id/2`))
+    .send({ confirm_password: 'orphan' })
+    .expect(400);
+  await request(app)
+    .post(`${USERS_BASE}/login`)
+    .send({ email: VALID_REGISTRATION.email, password: 'é'.repeat(37) })
+    .expect(400);
+});
+
+test('credential updates revoke prior sessions and expose aggregate auth metrics', async () => {
+  const tokens = createJwtService(TEST_JWT_SECRET);
+  const legacyToken = tokens.sign(MEMBER_USER.id, undefined);
+  const adminToken = tokens.sign(ADMIN_USER.id, 1);
+  let account = {
+    ...MEMBER_USER,
+    email: VALID_REGISTRATION.email,
+    password: 'hash:password123',
+    auth_version: 1,
+  };
+  const updatedPassword = 'replacement-secret';
+
+  const app = createTestApp(
+    {
+      findById: async (id) => (Number(id) === MEMBER_USER.id ? account : ADMIN_USER),
+      findCredentials: async (email) => (email === account.email ? account : null),
+      update: async (_id, changes) => {
+        account = {
+          ...account,
+          ...changes,
+          auth_version: account.auth_version + Number(Boolean(changes.password || changes.email)),
+        };
+        return true;
+      },
+    },
+    { tokens, metricsToken: 'internal-test-token' },
+  );
+
+  const login = (email, password) =>
+    request(app).post(`${USERS_BASE}/login`).send({ email, password });
+  const whoami = (token) => withBearer(request(app).get(`${USERS_BASE}/whoami`), token);
+  const update = (body) =>
+    withBearer(request(app).patch(`${USERS_BASE}/id/2`), adminToken).send(body);
+
+  await request(app).post(USERS_BASE).send(VALID_REGISTRATION).expect(201);
+  await whoami(legacyToken).expect(200);
+  const first = await login(VALID_REGISTRATION.email, VALID_REGISTRATION.password).expect(200);
+
+  await update({ age: 34 }).expect(200);
+  await whoami(first.body.token).expect(200);
+
+  await update({ password: updatedPassword, confirm_password: updatedPassword }).expect(200);
+  await whoami(first.body.token).expect(401);
+  await whoami(legacyToken).expect(401);
+  await login(VALID_REGISTRATION.email, VALID_REGISTRATION.password).expect(401);
+
+  const second = await login(VALID_REGISTRATION.email, updatedPassword).expect(200);
+  const profile = await whoami(second.body.token).expect(200);
+  assert.equal(profile.body.auth_version, undefined);
+  assert.equal(profile.body.password, undefined);
+
+  const newEmail = 'new@example.com';
+  await update({ email: newEmail }).expect(200);
+  await whoami(second.body.token).expect(401);
+  const final = await login(newEmail, updatedPassword).expect(200);
+  await whoami(final.body.token).expect(200);
+
+  const metrics = await withBearer(request(app).get('/metrics'), 'internal-test-token').expect(200);
+  assert.match(metrics.text, /^users_registered_total 1$/m);
+  assert.match(metrics.text, /^login_success_total 3$/m);
+  assert.match(metrics.text, /^login_failure_total 1$/m);
+  assert.doesNotMatch(metrics.text, /example\.com|replacement-secret|auth_version/);
+});
+
+test('normalizes international email domains consistently across registration, update and login', async () => {
+  const emails = [];
+  const email = 'Alice@café.example';
+  const normalized = 'alice@xn--caf-dma.example';
+
+  const app = createTestApp({
+    create: async (user) => {
+      emails.push(user.email);
+      return MEMBER_USER.id;
+    },
+    update: async (_id, user) => {
+      emails.push(user.email);
+      return true;
+    },
+    findCredentials: async (value) => {
+      emails.push(value);
+      return { ...MEMBER_USER, auth_version: 1, password: 'hash:password123' };
+    },
+  });
+
+  await request(app)
+    .post(USERS_BASE)
+    .send({ ...VALID_REGISTRATION, email })
+    .expect(201);
+  await withBearer(request(app).patch(`${USERS_BASE}/id/2`))
+    .send({ email })
+    .expect(200);
+  await request(app)
+    .post(`${USERS_BASE}/login`)
+    .send({ email, password: VALID_REGISTRATION.password })
+    .expect(200);
+  await request(app)
+    .post(USERS_BASE)
+    .send({ ...VALID_REGISTRATION, email: 'álîce@example.com' })
+    .expect(400);
+  await request(app)
+    .post(USERS_BASE)
+    .send({ ...VALID_REGISTRATION, email: 'alice@a\u200c.example' })
+    .expect(400);
+
+  assert.deepEqual(emails, [normalized, normalized, normalized]);
+});
