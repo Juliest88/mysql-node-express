@@ -5,7 +5,7 @@ import { PAGINATION } from '../config/pagination.ts';
 import { toPublicUser } from '../dtos/user.dto.ts';
 import type { AuthenticatedRequest } from '../middleware/auth.middleware.types.ts';
 import type { ValidatedRequest } from '../middleware/validators/user-validator.types.ts';
-import type { CreateUserInput, LoginInput, UpdateUserInput } from '../models/user.types.ts';
+import type { CreateUserInput, UpdateUserInput } from '../models/user.types.ts';
 import type { UserUseCases } from '../services/user.ports.ts';
 import type { UserPage } from '../services/user.types.ts';
 import type { UserController } from './user.controller.types.ts';
@@ -53,19 +53,18 @@ export function createUserController(service: UserUseCases): UserController {
 
     async update(req: AuthenticatedRequest, res: Response): Promise<void> {
       const { id } = matchedData<{ id: number }>(req, { locations: ['params'] });
-      const user = await service.update(id, validatedBody<UpdateUserInput>(req));
+      const user = await service.update(
+        id,
+        validatedBody<UpdateUserInput>(req),
+        req.currentUser?.id,
+      );
       res.json(user);
     },
 
     async remove(req: AuthenticatedRequest, res: Response): Promise<void> {
       const { id } = matchedData<{ id: number }>(req, { locations: ['params'] });
-      await service.remove(id);
+      await service.remove(id, req.currentUser?.id);
       res.status(204).end();
-    },
-
-    async login(req: AuthenticatedRequest, res: Response): Promise<void> {
-      const session = await service.login(validatedBody<LoginInput>(req));
-      res.json(session);
     },
   };
 }

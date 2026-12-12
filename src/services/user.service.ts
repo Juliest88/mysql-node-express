@@ -1,33 +1,20 @@
-import { toPublicUser, toUserSession } from '../dtos/user.dto.ts';
-import type {
-  CreateUserInput,
-  LoginInput,
-  PublicUser,
-  UpdateUserInput,
-} from '../models/user.types.ts';
-import HttpException from '../utils/HttpException.utils.ts';
-import type { PasswordHasher, TokenSigner } from './auth.ports.ts';
-import type { RefreshSessions } from './refresh-token.ports.ts';
+import { USER_ROLE } from '../constants/user-role.ts';
+import { toPublicUser } from '../dtos/user.dto.ts';
+import { DomainError } from '../models/domain-error.ts';
+import type { CreateUserInput, PublicUser, UpdateUserInput } from '../models/user.types.ts';
+import type { PasswordHasher } from './auth.ports.ts';
 import type { AuthMetrics, UserRepository, UserUseCases } from './user.ports.ts';
-import type {
-  LoginResult,
-  RegistrationResult,
-  UserChanges,
-  UserId,
-  UserPage,
-} from './user.types.ts';
+import type { RegistrationResult, UserChanges, UserId, UserPage } from './user.types.ts';
 
 interface UserServiceDependencies {
   repository: UserRepository;
   passwords: PasswordHasher;
-  tokens: TokenSigner;
-  refreshSessions?: Pick<RefreshSessions, 'issue'>;
   authMetrics?: AuthMetrics;
 }
 
 function assertFound<T>(result: T | null | false): T {
   if (!result) {
-    throw new HttpException(404, 'User not found');
+    throw new DomainError('USER_NOT_FOUND', 'User not found');
   }
   return result;
 }
@@ -95,36 +82,26 @@ export class UserService implements UserUseCases {
     return user ? toPublicUser(user) : { message: 'User created' };
   }
 
-  async update(id: UserId, changes: UserChanges): Promise<PublicUser> {
+  async update(id: UserId, changes: UserChanges, actorId?: UserId): Promise<PublicUser> {
+    if (actorId === id && changes.role === USER_ROLE.MEMBER) {
+      throw new DomainError('SELF_ADMIN_CHANGE', 'Administrators cannot demote themselves');
+    }
+
     const updates = await this.#buildUpdates(changes);
 
     if (Object.keys(updates).length === 0) {
-      throw new HttpException(400, 'No update fields provided');
+      throw new DomainError('INVALID_USER_UPDATE', 'No update fields provided');
     }
 
     assertFound(await this.#deps.repository.update(id, updates));
     return this.byId(id);
   }
 
-  async remove(id: UserId): Promise<void> {
-    assertFound(await this.#deps.repository.delete(id));
-  }
-
-  async login({ email, password }: LoginInput): Promise<LoginResult> {
-    const { repository, passwords, tokens, refreshSessions, authMetrics } = this.#deps;
-    const user = await repository.findCredentials(email);
-    // Compare even when there is no user, so response timing can stay uniform.
-    const isPasswordValid = await passwords.compare(password, user?.password);
-
-    if (!user || !isPasswordValid) {
-      authMetrics?.loginRejected();
-      throw new HttpException(401, 'Invalid credentials');
+  async remove(id: UserId, actorId?: UserId): Promise<void> {
+    if (actorId === id) {
+      throw new DomainError('SELF_ADMIN_CHANGE', 'Administrators cannot delete themselves');
     }
 
-    const token = await tokens.sign(user.id, user.auth_version);
-    const refreshToken = await refreshSessions?.issue(user.id, user.auth_version);
-    authMetrics?.loginSucceeded();
-    const session = toUserSession(user, token);
-    return refreshToken === undefined ? session : { ...session, refresh_token: refreshToken };
+    assertFound(await this.#deps.repository.delete(id));
   }
 }

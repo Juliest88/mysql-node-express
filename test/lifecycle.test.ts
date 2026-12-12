@@ -235,7 +235,7 @@ test('shutdown timeout forces exit without waiting in real time', async (t: Test
   processRef.emit('SIGINT');
   expire?.();
   assert.equal(processRef.exit.mock.callCount(), 1);
-  assert.deepEqual(processRef.exit.mock.calls[0].arguments, [1]);
+  assert.deepEqual(processRef.exit.mock.calls[0]?.arguments, [1]);
 
   await finish();
   assert.equal(clear.mock.callCount(), 1);
@@ -302,5 +302,5 @@ test('startup context recommends migration without exposing production errors', 
   assert.equal(production.code, 'DB_SCHEMA_NOT_READY');
   assert.equal(production.action, 'Run make migrate before deploying');
   assert.equal(Object.hasOwn(production, 'message'), false);
-  assert.equal(startupErrorContext(error, 'development').message, 'private schema details');
+  assert.equal(Object.hasOwn(startupErrorContext(error, 'development'), 'message'), false);
 });

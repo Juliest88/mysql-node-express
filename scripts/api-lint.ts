@@ -304,7 +304,10 @@ function collectPathParameters({
 function validatePathParameters(context: OperationContext): string[] {
   const { path, name } = context;
 
-  const tokens = new Set([...path.matchAll(PATH_PARAMETER)].map(([, token]) => token));
+  const tokens = new Set<string>();
+  for (const [, token] of path.matchAll(PATH_PARAMETER)) {
+    if (token !== undefined) tokens.add(token);
+  }
 
   const parameters = collectPathParameters(context);
 

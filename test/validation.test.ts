@@ -79,11 +79,13 @@ test('validation reports alternative validation errors against the request body'
 
 test('validation rejects non-object bodies before accepting field values', async () => {
   const invalidBodies: unknown[] = [null, 'invalid', [], {}];
+  const [bodyValidator] = createUserSchema;
+  assert.ok(bodyValidator);
 
   for (const rawBody of invalidBodies) {
     const req: MockValidatorRequest = { body: rawBody };
 
-    await createUserSchema[0].run(req as unknown as Request);
+    await bodyValidator.run(req as unknown as Request);
     validate(
       req as unknown as ValidateReqArg,
       {} as ValidateResArg,

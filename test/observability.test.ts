@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 
+import express from 'express';
+import request from 'supertest';
+
 import { createObservability } from '../src/middleware/observability.ts';
 
 type ObservabilityInstance = ReturnType<typeof createObservability>;
@@ -43,7 +46,12 @@ test('request ID and metrics record a response once without sensitive fields', (
   const { middleware, metrics } = createObservability({
     info: (...args: unknown[]) => logs.push(args),
   });
-  const req = { method: 'GET', url: '/private?token=secret' } as ReqArg & {
+  const req = {
+    method: 'GET',
+    url: '/users/id/secret?token=secret',
+    baseUrl: '/users/secret',
+    route: { path: '/id/:id' },
+  } as unknown as ReqArg & {
     requestId?: unknown;
   };
   const res = createMockResponse({ statusCode: 200, writableFinished: true });
@@ -55,6 +63,7 @@ test('request ID and metrics record a response once without sensitive fields', (
   assert.equal(res['X-Request-ID'], req.requestId);
   assert.match(metrics(), /http_request_duration_seconds_count\{status="200"\} 1/);
   assert.equal(logs.length, 1);
+  assert.match(JSON.stringify(logs), /"route":"\/id\/:id"/);
   assert.ok(!JSON.stringify(logs).includes('secret'));
 });
 
@@ -72,4 +81,25 @@ test('aborted requests count as 499 and repeated status samples aggregate', () =
   }
 
   assert.match(metrics(), /http_request_duration_seconds_count\{status="499"\} 2/);
+});
+
+test('Express request logging uses the static handler pattern even for dynamic mounts', async () => {
+  const logs: Array<Record<string, unknown> | undefined> = [];
+  const { middleware } = createObservability({
+    info: (_message, details) => logs.push(details),
+  });
+  const app = express();
+  const router = express.Router();
+  router.get('/members/:memberId', (_req, res) => res.sendStatus(204));
+  app.use(middleware);
+  app.use('/workspaces/:workspaceId', router);
+
+  await request(app)
+    .get('/workspaces/workspace-fixture/members/member-fixture?token=query-fixture')
+    .expect(204);
+  await request(app).get('/unknown/path-fixture').expect(404);
+
+  assert.equal(logs[0]?.route, '/members/:memberId');
+  assert.equal(logs[1]?.route, undefined);
+  assert.doesNotMatch(JSON.stringify(logs), /(?:workspace|member|query|path)-fixture/);
 });

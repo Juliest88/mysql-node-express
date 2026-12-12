@@ -2,7 +2,8 @@ import type { ExecuteValues, Pool, PoolConnection, PoolOptions, QueryResult } fr
 import mysql from 'mysql2/promise';
 
 import { DEFAULT_DB_OPERATION_TIMEOUT_MS } from '../config/index.ts';
-import HttpException from '../utils/HttpException.utils.ts';
+import type { DomainErrorCode } from '../models/domain-error.ts';
+import { DomainError } from '../models/domain-error.ts';
 
 type QueryFn = (sql: string, params?: unknown[]) => Promise<QueryResult>;
 
@@ -17,41 +18,39 @@ const DB_COMMAND_TIMEOUT = 'DB_COMMAND_TIMEOUT';
 const SCHEMA_PROBE =
   'SELECT user.auth_version, refresh_tokens.token_hash FROM user CROSS JOIN refresh_tokens LIMIT 0';
 
+const ROLE_SCHEMA_PROBE = `
+  SELECT 1 AS ready
+  FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user' AND COLUMN_NAME = 'role'
+    AND BINARY COLUMN_TYPE = 'enum(''Admin'',''Member'')'
+    AND BINARY COLUMN_DEFAULT = 'Member'
+    AND IS_NULLABLE = 'NO'
+`;
+
 const SCHEMA_ERROR_CODES: ReadonlySet<unknown> = new Set([
   'ER_BAD_FIELD_ERROR',
   'ER_NO_SUCH_TABLE',
 ]);
 
-const DUPLICATE_KEY_MESSAGES = Object.freeze({
-  uq_user_email: 'Email is already registered',
-  uq_user_username: 'Username is already taken',
-});
-
-const MYSQL_ERROR_MAPPERS: Readonly<Record<string, (error: Error) => HttpException>> =
-  Object.freeze({
-    ER_DUP_ENTRY(error) {
-      const match = Object.entries(DUPLICATE_KEY_MESSAGES).find(([key]) =>
-        error.message.includes(key),
-      );
-      return new HttpException(409, match?.[1] ?? 'Resource already exists');
-    },
-    ER_TRUNCATED_WRONG_VALUE_FOR_FIELD: () => new HttpException(422, 'Invalid field value'),
-    ER_NO_REFERENCED_ROW_2: () => new HttpException(422, 'Referenced resource does not exist'),
-  });
+const MYSQL_ERROR_MAPPERS: Readonly<Partial<Record<string, [DomainErrorCode, string]>>> = {
+  ER_DUP_ENTRY: ['DATABASE_CONFLICT', 'Resource already exists'],
+  ER_TRUNCATED_WRONG_VALUE_FOR_FIELD: ['DATABASE_INVALID_VALUE', 'Invalid field value'],
+  ER_NO_REFERENCED_ROW_2: ['DATABASE_MISSING_REFERENCE', 'Referenced resource does not exist'],
+};
 
 const getErrorCode = (error: unknown): unknown => (error as { code?: unknown } | null)?.code;
 
 /**
- * Translates known MySQL driver error codes into domain HttpExceptions.
+ * Translates known MySQL driver error codes into application failures.
  */
 function mapDatabaseError(error: unknown): unknown {
   const code = getErrorCode(error);
   const mapper = typeof code === 'string' ? MYSQL_ERROR_MAPPERS[code] : undefined;
-  return mapper ? mapper(error as Error) : error;
+  return mapper ? new DomainError(...mapper, { cause: error }) : error;
 }
 
-function unavailable(code: string, message: string = 'Service unavailable', cause?: unknown) {
-  return Object.assign(new HttpException(503, message, undefined, { cause }), { code });
+function unavailable(code: DomainErrorCode, message = 'Service unavailable', cause?: unknown) {
+  return new DomainError(code, message, { cause });
 }
 
 function mapSchemaError(error: unknown) {
@@ -64,7 +63,11 @@ function mapSchemaError(error: unknown) {
 /**
  * Bounds the caller's wait. The owner of the resource is responsible for cleanup.
  */
-async function withDeadline<T>(operation: Promise<T>, timeoutMs: number, code: string): Promise<T> {
+async function withDeadline<T>(
+  operation: Promise<T>,
+  timeoutMs: number,
+  code: DomainErrorCode,
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -172,7 +175,16 @@ export function createDatabase(
   return {
     async ready() {
       try {
-        await withConnection((_connection, lease) => lease.query(SCHEMA_PROBE));
+        await withConnection(async (_connection, lease) => {
+          await lease.query(SCHEMA_PROBE);
+          const rows = await lease.query(ROLE_SCHEMA_PROBE);
+          if (Array.isArray(rows) && rows.length === 0) {
+            throw unavailable(
+              DB_SCHEMA_NOT_READY,
+              'Database schema is not ready; run make migrate',
+            );
+          }
+        });
       } catch (error) {
         throw mapSchemaError(error);
       }

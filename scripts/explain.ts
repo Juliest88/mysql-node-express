@@ -221,11 +221,13 @@ function groupIndexes(rows: readonly JsonRecord[]): Map<string, JsonRecord[]> {
 function normalizeIndex(name: string, entries: readonly JsonRecord[]): NormalizedIndex {
   const columns = [...entries].sort((a, b) => Number(a.Seq_in_index) - Number(b.Seq_in_index));
 
+  const type = columns[0]?.Index_type;
+
   return {
     name,
     unique: columns.every((row) => toNullableNumber(row.Non_unique) === 0),
     visible: columns.every((row) => row.Visible === 'YES'),
-    type: typeof columns[0].Index_type === 'string' ? columns[0].Index_type : null,
+    type: typeof type === 'string' ? type : null,
     columns: columns.map((row) => (typeof row.Column_name === 'string' ? row.Column_name : null)),
     fullLength: columns.every((row) => row.Sub_part === null || row.Sub_part === undefined),
   };
@@ -360,6 +362,7 @@ export function inspectPlan(name: string, rows: unknown): PlanInspectionResult {
  */
 function extractExplainValue(rows: unknown): unknown {
   const [row] = requireRows(rows, 'EXPLAIN');
+  if (row === undefined) throw new Error('Empty or invalid result: EXPLAIN');
 
   const value = row.EXPLAIN ?? Object.values(row)[0];
 

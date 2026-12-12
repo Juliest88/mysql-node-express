@@ -68,6 +68,12 @@ const spec = JSON.parse(
 
 const cloneSpec = (): OpenApiDocument => structuredClone(spec);
 
+function getOperation(document: OpenApiDocument, path: string, method: string) {
+  const operation = document.paths[path]?.[method];
+  assert.ok(operation && typeof operation === 'object', `missing ${method.toUpperCase()} ${path}`);
+  return operation as OpenApiOperationObject;
+}
+
 test('OpenAPI contains explicit operations, security and valid local references', () => {
   assert.deepEqual(inspectApi(spec as unknown as ApiSpecInput), []);
 });
@@ -87,9 +93,10 @@ test('OpenAPI defaults to Bearer auth with explicit public exceptions', () => {
     'GET /live',
     'POST /api/v1/users',
     'POST /api/v1/users/login',
+    'POST /api/v1/users/logout',
     'POST /api/v1/users/refresh',
   ]);
-  const refresh = spec.paths['/api/v1/users/refresh'].post as OpenApiOperationObject;
+  const refresh = getOperation(spec, '/api/v1/users/refresh', 'post');
   assert.equal(refresh.requestBody?.required, true);
   assert.equal(
     refresh.requestBody?.content?.['application/json']?.schema?.$ref,
@@ -98,14 +105,15 @@ test('OpenAPI defaults to Bearer auth with explicit public exceptions', () => {
 });
 
 test('OpenAPI array maxima match runtime limits', () => {
-  const getUsers = spec.paths['/api/v1/users'].get as OpenApiOperationObject;
-  const list = getUsers.responses?.['200'].content?.['application/json']?.schema;
+  const getUsers = getOperation(spec, '/api/v1/users', 'get');
+  const list = getUsers.responses?.['200']?.content?.['application/json']?.schema;
   assert.equal(list?.maxItems, PAGINATION.maxLimit);
-  assert.equal(spec.components.schemas.Error.properties?.details?.maxItems, MAX_ERROR_DETAILS);
+  assert.equal(spec.components.schemas.Error?.properties?.details?.maxItems, MAX_ERROR_DETAILS);
 });
 
 test('OpenAPI user and session responses match the public user fields', () => {
   const { User, Session, TokenPair } = spec.components.schemas;
+  assert.ok(User && Session && TokenPair);
   const publicFields = [...USER_PUBLIC_FIELDS].sort();
 
   assert.deepEqual(Object.keys(User.properties ?? {}).sort(), publicFields);
@@ -129,9 +137,9 @@ test('OpenAPI user and session responses match the public user fields', () => {
 
 test('API gate catches broken references and undocumented deprecations', () => {
   const broken = cloneSpec();
-  const getHealth = broken.paths['/health'].get as OpenApiOperationObject;
+  const getHealth = getOperation(broken, '/health', 'get');
   getHealth.deprecated = true;
-  const healthSchema = getHealth.responses?.['200'].content?.['application/json']?.schema;
+  const healthSchema = getHealth.responses?.['200']?.content?.['application/json']?.schema;
   assert.ok(healthSchema);
   healthSchema.$ref = '#/missing';
 
@@ -147,11 +155,11 @@ test('API gate catches broken references and undocumented deprecations', () => {
 test('API gate reports unresolved references without cascading contract errors', () => {
   const broken = cloneSpec();
   broken.paths['/health'] = { $ref: '#/components/pathItems/Missing' };
-  const postUsers = broken.paths['/api/v1/users'].post as OpenApiOperationObject;
+  const postUsers = getOperation(broken, '/api/v1/users', 'post');
   postUsers.requestBody = {
     $ref: '#/components/requestBodies/Missing',
   };
-  const getUserById = broken.paths['/api/v1/users/id/{id}'].get as OpenApiOperationObject;
+  const getUserById = getOperation(broken, '/api/v1/users/id/{id}', 'get');
   getUserById.parameters = [{ $ref: '#/components/parameters/Missing' }];
 
   assert.deepEqual(
@@ -189,8 +197,8 @@ test('API gate reports circular reference chains without rejecting recursive sch
 
 test('API gate reports malformed references directly', () => {
   const malformed = cloneSpec();
-  const getHealth = malformed.paths['/health'].get as OpenApiOperationObject;
-  const healthSchema = getHealth.responses?.['200'].content?.['application/json']?.schema;
+  const getHealth = getOperation(malformed, '/health', 'get');
+  const healthSchema = getHealth.responses?.['200']?.content?.['application/json']?.schema;
   assert.ok(healthSchema);
   healthSchema.$ref = 42;
 

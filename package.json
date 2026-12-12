@@ -34,7 +34,7 @@
     "test:coverage:html": "npm run test:coverage:lcov && node scripts/coverage-html.ts",
     "sbom": "npm sbom --sbom-format=cyclonedx --omit=dev",
     "build": "tsc -p tsconfig.build.json && node scripts/copy-runtime-assets.ts",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.tools.json && tsc -p tsconfig.integration.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.tools.json && tsc -p tsconfig.test.json && tsc -p tsconfig.integration.json"
   },
   "author": "Julia Strichash",
   "license": "ISC",

@@ -1,17 +1,10 @@
 import type {
   CreateUserInput,
-  LoginInput,
   PublicUser,
   UpdateUserInput,
   UserCredentialsRecord,
 } from '../models/user.types.ts';
-import type {
-  LoginResult,
-  RegistrationResult,
-  UserChanges,
-  UserId,
-  UserPage,
-} from './user.types.ts';
+import type { RegistrationResult, UserChanges, UserId, UserPage } from './user.types.ts';
 
 export interface UserRepository {
   list: (options: UserPage) => Promise<PublicUser[]>;
@@ -34,7 +27,6 @@ export interface UserUseCases {
   byId(id: UserId): Promise<PublicUser>;
   byUsername(username: string): Promise<PublicUser>;
   register(input: CreateUserInput): Promise<RegistrationResult>;
-  update(id: UserId, changes: UserChanges): Promise<PublicUser>;
-  remove(id: UserId): Promise<void>;
-  login(input: LoginInput): Promise<LoginResult>;
+  update(id: UserId, changes: UserChanges, actorId?: UserId): Promise<PublicUser>;
+  remove(id: UserId, actorId?: UserId): Promise<void>;
 }

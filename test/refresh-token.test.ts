@@ -4,10 +4,10 @@ import { test } from 'node:test';
 
 import request from 'supertest';
 
-import { createApp } from '../src/app.ts';
 import { createTokenService } from '../src/infrastructure/auth.adapters.ts';
 import { createRefreshTokenRepository } from '../src/repositories/refresh-token.repository.ts';
 import { RefreshTokenService } from '../src/services/refresh-token.service.ts';
+import { createApp } from './helpers/create-app.ts';
 
 type AppOptions = NonNullable<Parameters<typeof createApp>[0]>;
 type RefreshServiceOptions = ConstructorParameters<typeof RefreshTokenService>[0];
@@ -56,6 +56,11 @@ function makeSessionApp() {
   const store: RefreshStore = {
     async issue(session: IssuedSession): Promise<void> {
       entries.set(session.hash.toString('hex'), { ...session, used: false });
+    },
+    async revoke(token: Buffer): Promise<void> {
+      const row = entries.get(token.toString('hex'));
+      if (!row) return;
+      for (const [key, item] of entries) if (item.family.equals(row.family)) entries.delete(key);
     },
     async rotate(current: Buffer, next: Buffer) {
       const row = entries.get(current.toString('hex'));
@@ -118,6 +123,26 @@ test('login and refresh return no-store token pairs; reuse clears only its token
   const { body: independent } = await refresh(other.refresh_token).expect(200);
   user.auth_version++;
   await refresh(independent.refresh_token).expect(401);
+});
+
+test('logout revokes only the supplied refresh family and is idempotent', async () => {
+  const { api, user } = makeSessionApp();
+  const login = () =>
+    api.post('/api/v1/users/login').send({ email: user.email, password: 'fixture' }).expect(200);
+  const { body: first } = await login();
+  const { body: other } = await login();
+  const refresh = (refresh_token: string) =>
+    api.post('/api/v1/users/refresh').send({ refresh_token });
+  const logout = (refresh_token: string) =>
+    api.post('/api/v1/users/logout').send({ refresh_token });
+  const { body: rotated } = await refresh(first.refresh_token).expect(200);
+
+  await logout('invalid').expect(400);
+  await logout(first.refresh_token).expect(204).expect('Cache-Control', 'no-store');
+  await logout(first.refresh_token).expect(204);
+  await refresh(rotated.refresh_token).expect(401);
+  await refresh(other.refresh_token).expect(200);
+  await api.get('/api/v1/users/whoami').set('Authorization', `Bearer ${first.token}`).expect(200);
 });
 
 test('refresh repository binds digests, serializes rotation, and commits family revocation', async () => {
@@ -186,4 +211,47 @@ test('refresh repository binds digests, serializes rotation, and commits family 
   assert.equal(await rotate(), null);
   assert.match((events.at(-2) as QueryEvent).sql, /DELETE FROM/);
   assert.equal(events.at(-1), 'commit');
+});
+
+test('refresh repository revokes a family under the same account lock used by rotation', async () => {
+  const refreshHash = Buffer.alloc(32, 1);
+  const family = Buffer.alloc(16, 2);
+  const events: Array<{ sql: string; args?: unknown[] }> = [];
+  let ownerExists = false;
+  let userExists = false;
+  let familyExists = false;
+  let transactions = 0;
+  const query = (async (sql: string, args?: unknown[]) => {
+    events.push({ sql, args });
+    if (sql.startsWith('SELECT user_id')) return ownerExists ? [{ user_id: 42 }] : [];
+    if (sql.startsWith('SELECT id FROM user')) return userExists ? [{ id: 42 }] : [];
+    if (sql.startsWith('SELECT family_id')) return familyExists ? [{ family_id: family }] : [];
+    return [];
+  }) as QueryFn;
+  const repository = createRefreshTokenRepository({
+    query,
+    async withTransaction<T>(work: TransactionCallback): Promise<T> {
+      transactions++;
+      return (await work({ query })) as T;
+    },
+  });
+
+  await repository.revoke(refreshHash);
+  assert.equal(transactions, 0);
+  ownerExists = true;
+  await repository.revoke(refreshHash);
+  assert.equal(transactions, 1);
+  userExists = true;
+  await repository.revoke(refreshHash);
+  assert.ok(!events.some(({ sql }) => sql.startsWith('DELETE')));
+  familyExists = true;
+  events.length = 0;
+  await repository.revoke(refreshHash);
+  assert.deepEqual(
+    events.map(({ args }) => args),
+    [[refreshHash], [42], [refreshHash], [family]],
+  );
+  assert.match(events[1]?.sql ?? '', /FOR UPDATE$/);
+  assert.match(events[2]?.sql ?? '', /FOR UPDATE$/);
+  assert.match(events[3]?.sql ?? '', /^DELETE FROM refresh_tokens WHERE family_id =/);
 });

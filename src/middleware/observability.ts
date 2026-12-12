@@ -111,9 +111,13 @@ function createMiddleware(logger: Logger, requestMetrics: RequestMetrics): Obser
       const status = aborted ? 499 : res.statusCode;
 
       requestMetrics.record(status, duration);
+      // Express's route path is a registration template. req.path and req.baseUrl
+      // can contain user input, so neither is a safe fallback.
+      const template: unknown = req.route?.path;
       logger.info?.('HTTP request', {
         requestId,
         method: req.method,
+        route: typeof template === 'string' ? template : undefined,
         status,
         durationMs: Number(duration.toFixed(2)),
       });

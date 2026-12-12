@@ -10,5 +10,4 @@ export interface UserController {
   register(req: AuthenticatedRequest, res: Response): Promise<void>;
   update(req: AuthenticatedRequest, res: Response): Promise<void>;
   remove(req: AuthenticatedRequest, res: Response): Promise<void>;
-  login(req: AuthenticatedRequest, res: Response): Promise<void>;
 }
