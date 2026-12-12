@@ -5,7 +5,7 @@
   "description": "Optional local analysis tools; install explicitly via make tools-install",
   "dependencies": {
     "@redocly/cli": "2.88.0",
-    "@scalar/api-reference": "1.87.0",
+    "@scalar/api-reference": "1.87.1",
     "@types/cors": "2.8.19",
     "@types/express": "5.0.6",
     "@types/jsonwebtoken": "9.0.10",
