@@ -151,7 +151,7 @@ redis-status: ## Ping Redis container
 
 # --- Deep Analysis Tools ---
 
-.PHONY: tools-install dead-code duplicates architecture-deep architecture-parity api-lint-full \
+.PHONY: tools-install dead-code duplicates architecture-deep architecture-parity api-lint-full api-lint-parity \
 	api-html deprecated-static api-breaking
 
 tools-install: ## Install locked analysis tools (see tools/README.md)
@@ -171,6 +171,9 @@ architecture-parity: architecture-deep ## Compare the architecture scanners on a
 
 api-lint-full: ## Lint OpenAPI spec with Redocly
 	$(REDOCLY) lint $(REDOCLY_FLAGS) $(OPENAPI_SPEC)
+
+api-lint-parity: api-lint-full ## Compare the OpenAPI linters on a fixture suite
+	node --test tools/redocly-parity.test.mjs
 
 api-html: ## Build static OpenAPI HTML docs
 	mkdir -p $(COVERAGE_DIR)
