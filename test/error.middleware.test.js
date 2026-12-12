@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { createErrorMiddleware } from '../src/middleware/error.middleware.js';
+import { createErrorMiddleware, MAX_ERROR_DETAILS } from '../src/middleware/error.middleware.js';
 
 function invoke(error) {
   const logs = [];
@@ -68,4 +68,14 @@ test('client errors keep safe details and map parser errors', () => {
     assert.equal(logs.length, 0);
     assert.deepEqual(response.body.details, error.details);
   }
+});
+
+test('client error details are bounded without changing their order', () => {
+  const details = Array.from({ length: MAX_ERROR_DETAILS + 1 }, (_, i) => ({
+    field: `field${i}`,
+    message: 'Invalid field',
+  }));
+  const { response } = invoke({ status: 400, details });
+
+  assert.deepEqual(response.body.details, details.slice(0, MAX_ERROR_DETAILS));
 });

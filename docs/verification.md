@@ -45,15 +45,30 @@ Coverage is restricted to application JavaScript files under `src/`. The gate al
 
 The results above come from the supplied local test output, not a new run against archive commit `46541f704829a76134059c6e280fa23415a259bb`. The remote CI status, Docker build and extended analysis after the final coverage changes have not been independently verified here. Earlier extended analysis passed before the final coverage changes. The original release baseline had 116 unit/API tests and one MySQL integration test.
 
-For a fresh verification, install both locked dependency trees and initialize a disposable local database, then run:
+For a fresh verification, install both locked dependency trees and initialize a disposable MySQL and Redis stack, then run:
 
 ```bash
-npm ci
+make setup
 make tools-install
-make db-up db-key migrate
-make validate && make quality && make types && make integration
+make verify-integration
 make dead-code && make duplicates && make architecture-deep
 make api-lint-full && make deprecated-static
 ```
 
 See [GitHub Actions](https://github.com/Juliest88/mysql-node-express/actions) for remote verification of a specific commit.
+
+## Reviewing scanner findings
+
+- The OpenAPI default is Bearer authentication. Registration, login, refresh,
+  liveness, and readiness intentionally declare `security: []`. Refresh
+  authenticates the request using a refresh token in the JSON body. A check
+  that requires a non-empty Bearer policy on every operation can still flag
+  these intentional exceptions.
+- Review SQL alerts at the callers: repositories bind values, user updates
+  allowlist column names, and the migration runner loads versioned SQL files.
+  Keep that review when adding a new query; parameter binding does not make
+  arbitrary SQL text safe.
+- Local environment files must remain untracked and Git-ignored. If a
+  credential appears in Git history, check whether it was real and exposed
+  and revoke or rotate it if applicable. Editing the current file does not
+  remove historical values.

@@ -29,13 +29,17 @@ const METRICS = Object.freeze([
 
 const SUMMARY_FIELDS = new Set(METRICS.flatMap(({ hit, found }) => [hit, found]));
 
-function escapeHtml(value) {
-  return String(value)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
+const HTML_ENTITIES = Object.freeze({
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+});
+
+// For plain text and double-quoted attributes only, never URLs, scripts, or markup.
+function escapeHtmlText(value) {
+  return String(value).replace(/[&<>"']/g, (character) => HTML_ENTITIES[character]);
 }
 
 function parseCount(value, field) {
@@ -436,7 +440,7 @@ function renderGaps(row) {
           ([label, value]) => `
         <div class="gap">
           <span>${label}</span>
-          <code>${escapeHtml(value)}</code>
+          <code>${escapeHtmlText(value)}</code>
         </div>
       `,
         )
@@ -447,7 +451,7 @@ function renderGaps(row) {
 function renderFileRow(row, thresholds) {
   return `
     <tr
-      data-file="${escapeHtml(row.file)}"
+      data-file="${escapeHtmlText(row.file)}"
       data-status="${row.status}"
       data-minimum="${row.minimum ?? 101}"
       data-lines="${row.metrics.lines.percent ?? 101}"
@@ -455,7 +459,7 @@ function renderFileRow(row, thresholds) {
       data-functions="${row.metrics.functions.percent ?? 101}"
     >
       <th scope="row">
-        <code>${escapeHtml(row.file)}</code>
+        <code>${escapeHtmlText(row.file)}</code>
       </th>
       ${renderMetricCells(row.metrics, thresholds)}
       <td>${renderGaps(row)}</td>
