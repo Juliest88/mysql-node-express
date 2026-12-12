@@ -46,7 +46,7 @@ const DEFAULTS = Object.freeze({
   dbQueueLimit: 100,
   dbConnectTimeoutMs: 10_000,
   jwtAlgorithm: /** @type {JwtAlgorithm} */ ('HS256'),
-  jwtExpiresIn: '24h',
+  jwtExpiresIn: '15m',
   requestLimit: 100,
   bcryptRounds: 12,
 });

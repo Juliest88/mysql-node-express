@@ -8,7 +8,9 @@ import { createApp } from './app.js';
 import { loadConfig } from './config/index.js';
 import { createDatabase, DB_SCHEMA_NOT_READY } from './db/index.js';
 import { createRedis } from './infrastructure/redis.js';
+import { createRefreshTokenRepository } from './repositories/refresh-token.repository.js';
 import { createUserRepository } from './repositories/user.repository.js';
+import { createRefreshTokenService } from './services/refresh-token.service.js';
 import logger from './utils/logger.utils.js';
 
 /** @typedef {import('./middleware/auth.middleware.js').TokenPayload} TokenPayload */
@@ -236,9 +238,16 @@ export function registerShutdownHandlers({
 async function buildApp(config, database, redis) {
   const { corsOrigins, trustProxy, enableDocs, metricsToken, requestLimit } = config;
 
+  const tokens = createTokenService(config.jwt);
+  const refreshSessions = createRefreshTokenService({
+    repository: createRefreshTokenRepository(database),
+    tokens,
+  });
+
   return createApp({
     passwords: await createPasswordService(config.bcryptRounds),
-    tokens: createTokenService(config.jwt),
+    tokens,
+    refreshSessions,
     repository: createUserRepository(database.query),
     checkHealth: () => checkReadiness(database, redis),
     logger,

@@ -349,6 +349,25 @@ Apply the database migration with `make migrate` before starting this version. S
 
 Admin updates that include a password or email invalidate all earlier tokens for that account. Other profile edits do not invalidate sessions. Tokens issued before this update retain their original expiration and become invalid on the first credential update. Account deletion already prevents further authenticated requests for that account. This does not add a per-device logout or email ownership verification flow.
 
+### Refreshing an authenticated session
+
+`POST /api/v1/users/login` returns `token` (the Bearer access token) and
+`refresh_token`. The access token expires after 15 minutes by default; an
+existing `JWT_EXPIRES_IN` setting still takes precedence. A refresh session
+expires seven days after login, even if it is refreshed in the meantime.
+
+Send `{"refresh_token":"..."}` to `POST /api/v1/users/refresh` without a
+Bearer header. Store both returned tokens together, replacing the previous
+pair. Serialize refresh requests; reusing a consumed refresh token revokes
+the corresponding refresh session. If refresh returns 401, sign in again.
+A password or email change invalidates older tokens. This API has no
+server-side logout endpoint; discarding tokens locally does not revoke copies.
+
+Run `make migrate` before starting this version. Only refresh-token hashes
+are stored. Expired rows for a user are removed on the next login; deployments
+with many inactive users can periodically purge expired rows in batches using
+`DELETE FROM refresh_tokens WHERE expires_at <= UTC_TIMESTAMP(6) LIMIT 1000`.
+
 ### Distributed rate limiting
 
 Local setup starts Redis alongside MySQL. Set `REDIS_URL=redis://127.0.0.1:6379` for local development; an empty URL keeps the existing single-process memory store. Production Redis URLs must use `rediss://` with a trusted TLS endpoint. Configure Redis authentication and restrict network access separately. All replicas of this API must use the same Redis database; dedicate it to one deployment so rate-limit keys do not collide with other deployments.
