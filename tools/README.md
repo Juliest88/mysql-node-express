@@ -4,7 +4,8 @@ Run `make tools-install` to install the exact dependencies recorded in `tools/pa
 
 - `make dead-code`: Knip (static analysis; review false positives).
 - `make duplicates`: jscpd duplicate detection.
-- `make architecture-deep`: dependency-cruiser import graph.
+- `make architecture-deep`: Dependency Cruiser import graph and layer rules.
+- `make architecture-parity`: run Dependency Cruiser on the application and compare both scanners on focused fixtures.
 - `make api-lint-full`: Redocly full spec validation.
 - `make api-html`: Redocly static API docs, generated under coverage/.
 - `make deprecated-static`: ESLint Node deprecated API rules.
