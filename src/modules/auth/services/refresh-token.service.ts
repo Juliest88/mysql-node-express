@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 import { DomainError } from '../../../shared/models/domain-error.ts';
+import { REFRESH_TOKEN_BYTES } from '../constants/refresh-token-format.ts';
 import type { TokenSigner } from './auth.ports.ts';
 import type { RefreshRepository, RefreshSessions } from './refresh-token.ports.ts';
 import type { RefreshResponse } from './refresh-token.types.ts';
@@ -11,7 +12,7 @@ interface RefreshTokenServiceDependencies {
 }
 
 const LIFETIME_SECONDS = 7 * 24 * 60 * 60;
-const generateToken = (): string => randomBytes(32).toString('base64url');
+const generateToken = (): string => randomBytes(REFRESH_TOKEN_BYTES).toString('base64url');
 
 const hashToken = (token: string): Buffer => createHash('sha256').update(token).digest();
 
