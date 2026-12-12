@@ -4,20 +4,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { loadConfig } from '../src/config/index.js';
 import { createDatabase } from '../src/db/index.js';
+import { USER_PUBLIC_FIELDS } from '../src/models/user.model.js';
 
 const REPORT_PATH = fileURLToPath(new URL('../coverage/query-plans.json', import.meta.url));
 
-const PUBLIC_COLUMNS = [
-  'id',
-  'username',
-  'first_name',
-  'last_name',
-  'email',
-  'role',
-  'age',
-  'created_at',
-  'updated_at',
-].join(', ');
+const PUBLIC_COLUMNS = USER_PUBLIC_FIELDS.join(', ');
 
 function defineQuery(name, sql, params) {
   return Object.freeze({
