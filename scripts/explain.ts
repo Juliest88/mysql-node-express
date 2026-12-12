@@ -3,8 +3,8 @@ import { dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { loadConfig } from '../src/config/index.ts';
-import { createDatabase } from '../src/db/index.ts';
-import { USER_PUBLIC_FIELDS } from '../src/models/user.model.ts';
+import { USER_PUBLIC_FIELDS } from '../src/modules/users/models/user.model.ts';
+import { createDatabase } from '../src/shared/db/index.ts';
 
 type JsonRecord = Record<string, unknown>;
 type QueryParams = readonly unknown[];

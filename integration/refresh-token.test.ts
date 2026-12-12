@@ -6,9 +6,9 @@ import { test } from 'node:test';
 import request from 'supertest';
 
 import { loadConfig } from '../src/config/index.ts';
-import { createDatabase } from '../src/db/index.ts';
-import { createUserRepository } from '../src/repositories/user.repository.ts';
+import { createUserRepository } from '../src/modules/users/repositories/user.repository.ts';
 import { main } from '../src/server.ts';
+import { createDatabase } from '../src/shared/db/index.ts';
 
 const PASSWORD = 'fixture-password-123!';
 

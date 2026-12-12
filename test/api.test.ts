@@ -6,11 +6,14 @@ import type request from 'supertest';
 import supertest from 'supertest';
 
 import type { AppPasswordHasher, AppTokenService, AppUserRepository } from '../src/app.types.ts';
-import { createPasswordService, createTokenService } from '../src/infrastructure/auth.adapters.ts';
-import type { JwtOptions } from '../src/infrastructure/auth.adapters.types.ts';
-import type { PublicUser } from '../src/models/user.types.ts';
-import type { UserPage } from '../src/services/user.types.ts';
-import HttpException from '../src/utils/HttpException.utils.ts';
+import {
+  createPasswordService,
+  createTokenService,
+} from '../src/modules/auth/infrastructure/auth.adapters.ts';
+import type { JwtOptions } from '../src/modules/auth/infrastructure/auth.adapters.types.ts';
+import type { PublicUser } from '../src/modules/users/models/user.types.ts';
+import type { UserPage } from '../src/modules/users/services/user.types.ts';
+import HttpException from '../src/shared/utils/HttpException.utils.ts';
 import { createApp, type CreateAppOptions } from './helpers/create-app.ts';
 
 interface TestAccount extends PublicUser {

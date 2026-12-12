@@ -6,7 +6,7 @@ import type {
   CreateAppOptions as HttpAppOptions,
 } from '../../src/app.types.ts';
 import { composeApplication } from '../../src/composition.ts';
-import type { RefreshSessions } from '../../src/services/refresh-token.ports.ts';
+import type { RefreshSessions } from '../../src/modules/auth/services/refresh-token.ports.ts';
 
 export interface CreateAppOptions extends Omit<
   HttpAppOptions,

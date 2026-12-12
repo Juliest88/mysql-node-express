@@ -6,15 +6,18 @@ import type { Express } from 'express';
 import { createApp } from './app.ts';
 import { composeApplication } from './composition.ts';
 import { ConfigError, loadConfig } from './config/index.ts';
-import { createDatabase, DB_SCHEMA_NOT_READY } from './db/index.ts';
-import { createPasswordService, createTokenService } from './infrastructure/auth.adapters.ts';
-import type { JwtOptions } from './infrastructure/auth.adapters.types.ts';
-import { createRedis } from './infrastructure/redis.ts';
-import { createRefreshTokenRepository } from './repositories/refresh-token.repository.ts';
-import { createUserRepository } from './repositories/user.repository.ts';
-import { RefreshTokenService } from './services/refresh-token.service.ts';
-import { safeErrorDiagnostics } from './utils/error-diagnostics.utils.ts';
-import logger from './utils/logger.utils.ts';
+import {
+  createPasswordService,
+  createTokenService,
+} from './modules/auth/infrastructure/auth.adapters.ts';
+import type { JwtOptions } from './modules/auth/infrastructure/auth.adapters.types.ts';
+import { createRefreshTokenRepository } from './modules/auth/repositories/refresh-token.repository.ts';
+import { RefreshTokenService } from './modules/auth/services/refresh-token.service.ts';
+import { createUserRepository } from './modules/users/repositories/user.repository.ts';
+import { createDatabase, DB_SCHEMA_NOT_READY } from './shared/db/index.ts';
+import { createRedis } from './shared/infrastructure/redis.ts';
+import { safeErrorDiagnostics } from './shared/utils/error-diagnostics.utils.ts';
+import logger from './shared/utils/logger.utils.ts';
 
 type DatabaseClient = ReturnType<typeof createDatabase>;
 

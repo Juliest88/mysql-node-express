@@ -1,18 +1,19 @@
-import type { AuthDependencies } from './middleware/auth.middleware.types.ts';
-import type { Observability } from './middleware/observability.types.ts';
-import type { RedisClient } from './middleware/rate-limit.types.ts';
+import type { AuthDependencies } from './modules/auth/middleware/auth.middleware.types.ts';
 import type {
   AuthUseCases,
   AuthUserReader,
+  CredentialReader,
   PasswordHasher,
   TokenSigner,
   TokenVerifier,
-} from './services/auth.ports.ts';
-import type { UserRepository, UserUseCases } from './services/user.ports.ts';
+} from './modules/auth/services/auth.ports.ts';
+import type { UserRepository, UserUseCases } from './modules/users/services/user.ports.ts';
+import type { Observability } from './shared/middleware/observability.types.ts';
+import type { RedisClient } from './shared/middleware/rate-limit.types.ts';
 
 type AppLogger = Pick<Console, 'info' | 'warn' | 'error'>;
 
-export type AppUserRepository = UserRepository & AuthUserReader;
+export type AppUserRepository = UserRepository & AuthUserReader & CredentialReader;
 
 export type AppPasswordHasher = PasswordHasher;
 

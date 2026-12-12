@@ -96,19 +96,14 @@ flowchart TD
     DB --> MySQL[(MySQL)]
 ```
 
-| Component               | Responsibility                                             |
-| ----------------------- | ---------------------------------------------------------- |
-| `server.ts`             | Composition root, adapters, startup and graceful shutdown  |
-| `app.ts`                | Express factory, middleware composition and route mounting |
-| `routes/`               | Endpoints and access policies                              |
-| `controllers/`          | HTTP input and responses                                   |
-| `services/`             | Business use cases                                         |
-| `models/`, `constants/` | Domain policies, public fields and roles                   |
-| `dtos/`                 | Explicit public response mapping                           |
-| `repositories/`         | Parameterized SQL and persistence                          |
-| `db/`                   | Connection pool, transactions and migrations               |
-| `config/`               | Validated environment settings and OpenAPI contract        |
-| `middleware/`           | Authentication, validation, errors and observability       |
+| Component        | Responsibility                                              |
+| ---------------- | ----------------------------------------------------------- |
+| `server.ts`      | Composition root, adapters, startup and graceful shutdown   |
+| `app.ts`         | Express factory, middleware composition and route mounting  |
+| `modules/auth/`  | Login, refresh, logout, access tokens and session storage   |
+| `modules/users/` | Registration, public user projection and admin operations   |
+| `shared/`        | Database, Redis, errors, logging and common HTTP middleware |
+| `config/`        | Validated environment settings and OpenAPI contract         |
 
 ### Login sequence
 
@@ -161,20 +156,20 @@ See [architecture decisions](docs/architecture.md). Factory functions and object
 
 ```text
 src/
-  config/        Environment, pagination, OpenAPI
-  constants/     Role values
-  controllers/   HTTP handlers
-  db/            Connection pool and migrations
+  modules/
+    auth/        Session routes, use cases, ports and adapters
+    users/       User routes, use cases, models and persistence
+  shared/
+    db/          Connection pool, migration runner and SQL files
+    infrastructure/ Redis adapter
+    middleware/  Common HTTP middleware and validation rules
+    models/      Shared domain errors
+    utils/       Logging and HTTP error utilities
+  config/        Environment settings and OpenAPI
   docs/          API documentation mounting
-  dtos/          Public response mapping
-  middleware/    Authentication, validation, errors, metrics
-  models/        Domain policies
-  repositories/  SQL
-  routes/        Endpoint definitions
-  services/      Business logic
-  utils/         Logger and HTTP exceptions
-  app.ts         Application factory
-  server.ts      Composition root and lifecycle
+  app.ts         Express application factory
+  composition.ts Use-case wiring
+  server.ts      Startup and lifecycle
 test/            Unit, API and lifecycle tests
 integration/     Real MySQL tests
 scripts/         Operational and quality tools

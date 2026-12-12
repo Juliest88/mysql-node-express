@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { createAuth } from '../src/middleware/auth.middleware.ts';
-import { createUserRepository } from '../src/repositories/user.repository.ts';
-import { AuthService } from '../src/services/auth.service.ts';
-import { UserService } from '../src/services/user.service.ts';
+import { createAuth } from '../src/modules/auth/middleware/auth.middleware.ts';
+import { AuthService } from '../src/modules/auth/services/auth.service.ts';
+import { createUserRepository } from '../src/modules/users/repositories/user.repository.ts';
+import { UserService } from '../src/modules/users/services/user.service.ts';
 
 type UserServiceOptions = ConstructorParameters<typeof UserService>[0];
 type UserServiceRepo = UserServiceOptions['repository'];

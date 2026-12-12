@@ -5,7 +5,7 @@ import type { Connection, ConnectionOptions, PoolOptions } from 'mysql2/promise'
 import mysql from 'mysql2/promise';
 
 import { loadConfig } from '../src/config/index.ts';
-import { migrate } from '../src/db/migrate.ts';
+import { migrate } from '../src/shared/db/migrate.ts';
 
 const DEFAULTS = Object.freeze({
   connectTimeoutMs: 10_000,

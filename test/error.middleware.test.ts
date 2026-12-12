@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { createErrorMiddleware, MAX_ERROR_DETAILS } from '../src/middleware/error.middleware.ts';
-import { DomainError } from '../src/models/domain-error.ts';
+import {
+  createErrorMiddleware,
+  MAX_ERROR_DETAILS,
+} from '../src/shared/middleware/error.middleware.ts';
+import { DomainError } from '../src/shared/models/domain-error.ts';
 
 type ErrorMiddleware = ReturnType<typeof createErrorMiddleware>;
 type ErrorArg = Parameters<ErrorMiddleware>[0];

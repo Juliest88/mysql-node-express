@@ -4,9 +4,9 @@ import { test } from 'node:test';
 
 import { inspectApi } from '../scripts/api-lint.ts';
 import { checkGraph } from '../scripts/architecture.ts';
-import { PAGINATION } from '../src/config/pagination.ts';
-import { MAX_ERROR_DETAILS } from '../src/middleware/error.middleware.ts';
-import { USER_PUBLIC_FIELDS } from '../src/models/user.model.ts';
+import { PAGINATION } from '../src/modules/users/constants/pagination.ts';
+import { USER_PUBLIC_FIELDS } from '../src/modules/users/models/user.model.ts';
+import { MAX_ERROR_DETAILS } from '../src/shared/middleware/error.middleware.ts';
 
 type ApiSpecInput = Parameters<typeof inspectApi>[0];
 type DependencyGraph = Parameters<typeof checkGraph>[0];

@@ -4,11 +4,11 @@ import { test } from 'node:test';
 import type { Request } from 'express';
 import { body, oneOf } from 'express-validator';
 
-import { createUserController } from '../src/controllers/user.controller.ts';
+import { createUserController } from '../src/modules/users/controllers/user.controller.ts';
 import {
   createUserSchema,
   validate,
-} from '../src/middleware/validators/userValidator.middleware.ts';
+} from '../src/modules/users/middleware/validators/userValidator.middleware.ts';
 
 type ControllerService = Parameters<typeof createUserController>[0];
 type ListOptions = Parameters<ControllerService['list']>[0];

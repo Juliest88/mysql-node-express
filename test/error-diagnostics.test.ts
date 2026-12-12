@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { safeErrorDiagnostics } from '../src/utils/error-diagnostics.utils.ts';
+import { safeErrorDiagnostics } from '../src/shared/utils/error-diagnostics.utils.ts';
 
 const source = new URL('../src/server.ts', import.meta.url);
 const unavailable = { name: 'Error', diagnostic: 'Unexpected server failure' };

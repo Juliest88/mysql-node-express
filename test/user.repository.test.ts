@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { USER_ROLE } from '../src/constants/user-role.ts';
-import { DomainError } from '../src/models/domain-error.ts';
-import { createUserRepository } from '../src/repositories/user.repository.ts';
+import { USER_ROLE } from '../src/modules/users/constants/user-role.ts';
+import { createUserRepository } from '../src/modules/users/repositories/user.repository.ts';
+import { DomainError } from '../src/shared/models/domain-error.ts';
 
 type UserRepoQueryFn = Parameters<typeof createUserRepository>[0]['query'];
 type UserCreateInput = Parameters<ReturnType<typeof createUserRepository>['create']>[0];
