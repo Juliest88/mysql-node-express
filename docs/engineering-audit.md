@@ -19,7 +19,7 @@ The two revisions diverge from `a41c13c`. GitHub comparison and local Git show o
 | P1    | F-04 | Medium              | S            | Verified locally. Reject invalid roles before admin updates             |
 | P1    | F-09 | Medium              | M            | Documented and verified; formal schema constraints deferred             |
 | P1    | F-06 | Medium              | M            | Verified locally. Validate metadata before schema decisions             |
-| P1    | F-05 | Medium              | L            | Verify schema postconditions after F-06                                 |
+| P1    | F-05 | Medium              | L            | Verified locally. Schema postconditions and integration checks passed   |
 | P1    | F-07 | Medium              | S            | Fixed locally. Pool saturation tested with fakes                        |
 | P1    | F-17 | Medium              | S            | Verified locally. Suppress external 4xx messages and details            |
 | P2    | F-21 | Low                 | S            | Verified locally. Sign with validated seconds                           |
@@ -119,6 +119,8 @@ Reviewed AGENTS.md, all nine companion documents under docs/, the original repor
 **Regression results.** `test/api-users.test.ts` verifies the exact 400 validation envelope for empty, single-value, multiple-value and mixed arrays, objects, numbers, null, booleans and unrecognized strings. Neither the admin update service nor the repository update ran for these requests. Admin and Member pass unchanged, SuperUser becomes Member, and self-demotion remains forbidden. Shared gate results appear under F-17.
 
 ### F-05. Migration completion omits refresh-token and audit schema checks
+
+**Local fix.** Migration-time postconditions validate auth_version, refresh-token and audit table definitions, indexes, engines, cascading foreign key and enforced used constraint before recording the relevant migration and on rerun. Historical SQL files and runtime probes are unchanged. All 280 local tests and the 100% application coverage gate passed. Disposable MySQL 8.4 and Redis 8 passed the existing schema-upgrade check, migration rerun and all 19 integration tests. An index metadata HAVING expression was corrected following real MySQL testing. The malformed schema cases were tested with fixtures; a dedicated live drift matrix remains unverified.
 
 **P1 · Medium · Mandatory · Confirmed verification gap**
 

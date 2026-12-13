@@ -22,6 +22,9 @@ import {
   getUserColumns,
   matchesRoleColumn,
   matchesRoleIndex,
+  validateAuditSchema,
+  validateAuthVersion,
+  validateRefreshSchema,
   validateUserBaseline,
 } from './migrate.schema.ts';
 import { sql } from './sql.ts';
@@ -102,6 +105,7 @@ async function applyMigration(connection: DbConnection, migration: Migration) {
     await executeMigrationSql(connection, sql);
   }
 
+  await validateMigrationSchema(connection, version);
   await recordMigration(connection, migration);
 }
 
@@ -118,6 +122,8 @@ async function validateFinalSchema(connection: DbConnection, migrations: Migrati
     throw new Error('User schema auth_version missing');
   }
 
+  for (const { version } of migrations) await validateMigrationSchema(connection, version);
+
   const requiresFinalRole = migrations.some(({ version }) => version === FINAL_ROLE_MIGRATION);
   if (requiresFinalRole && !matchesRoleColumn(await getRoleColumn(connection), FINAL_ROLE_COLUMN)) {
     throw new Error('User schema Member role missing');
@@ -126,5 +132,16 @@ async function validateFinalSchema(connection: DbConnection, migrations: Migrati
   const requiresRoleIndex = migrations.some(({ version }) => version === ROLE_INDEX_MIGRATION);
   if (requiresRoleIndex && !matchesRoleIndex(await getRoleIndex(connection))) {
     throw new Error('User schema role index missing or invalid');
+  }
+}
+
+async function validateMigrationSchema(connection: DbConnection, version: string) {
+  switch (version) {
+    case AUTH_VERSION_MIGRATION:
+      return validateAuthVersion(connection);
+    case '003-refresh-tokens':
+      return validateRefreshSchema(connection);
+    case '008-audit-events':
+      return validateAuditSchema(connection);
   }
 }

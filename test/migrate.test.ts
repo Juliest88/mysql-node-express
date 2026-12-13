@@ -120,6 +120,20 @@ function createMigrationFixture(initialHistory: MigrationRecord[] = [], initialR
       if (sql.includes('GET_LOCK')) return [[{ acquired: 1 }]];
       if (sql.includes('@@SESSION.sql_mode')) return [[{ sqlMode: 'STRICT_TRANS_TABLES' }]];
       if (sql.includes("COLUMN_NAME = 'role'")) return [[roleDefinition]];
+      if (sql.includes('AS schema_ok')) {
+        const count = sql.includes('auth_version definition')
+          ? Number(names.includes('auth_version'))
+          : sql.includes('refresh columns')
+            ? 6
+            : sql.includes('audit columns')
+              ? 7
+              : sql.includes('refresh indexes')
+                ? 4
+                : sql.includes('audit indexes')
+                  ? 3
+                  : 1;
+        return [Array.from({ length: count }, () => ({ schema_ok: 1 }))];
+      }
       if (sql.includes('information_schema.COLUMNS')) return [names.map((name) => ({ name }))];
       if (sql.includes("WHERE Key_name = 'ix_user_role_id'")) {
         return [
@@ -678,4 +692,40 @@ test('migration accepts integer-string index metadata and unrelated functional i
 
   await migrate(connection, TEST_DB);
   assert.equal(history.length, 8);
+});
+
+test('migration rejects incomplete schema definitions before recording their migration', async () => {
+  for (const [probe, version] of [
+    ['auth_version definition', '002-auth-version'],
+    ['refresh columns', '003-refresh-tokens'],
+    ['refresh engine', '003-refresh-tokens'],
+    ['refresh indexes', '003-refresh-tokens'],
+    ['refresh cascade', '003-refresh-tokens'],
+    ['refresh used check', '003-refresh-tokens'],
+    ['audit columns', '008-audit-events'],
+    ['audit engine', '008-audit-events'],
+    ['audit indexes', '008-audit-events'],
+  ] as const) {
+    const { connection, rawConnection, history, statements } = createMigrationFixture();
+    const query = rawConnection.query;
+    rawConnection.query = async (statement) =>
+      statement.includes(probe) ? [[]] : query(statement);
+    await assert.rejects(migrate(connection, TEST_DB), /Invalid migration schema/);
+    assert.ok(!history.some((entry) => entry.version === version));
+    assert.match(statements.at(-1) ?? '', /RELEASE_LOCK/);
+  }
+});
+
+test('migration verifies recorded schema on rerun without changing history', async () => {
+  const { connection, rawConnection, history, statements } = createMigrationFixture();
+  await migrate(connection, TEST_DB);
+  const original = [...history];
+  const query = rawConnection.query;
+  for (const probe of ['auth_version definition', 'refresh cascade', 'audit engine']) {
+    rawConnection.query = async (statement) =>
+      statement.includes(probe) ? [[]] : query(statement);
+    await assert.rejects(migrate(connection, TEST_DB), /Invalid migration schema/);
+    assert.deepEqual(history, original);
+    assert.match(statements.at(-1) ?? '', /RELEASE_LOCK/);
+  }
 });
