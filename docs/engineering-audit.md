@@ -17,7 +17,7 @@ The two revisions diverge from `a41c13c`. GitHub comparison and local Git show o
 | P0    | F-02 | High if unprotected | S to verify  | Verify policy ownership and effective enforcement separately            |
 | P1    | F-08 | Medium              | M            | Verified locally. Load migration settings from one database environment |
 | P1    | F-04 | Medium              | S            | Verified locally. Reject invalid roles before admin updates             |
-| P1    | F-09 | Medium              | M            | Align documented request constraints with validation                    |
+| P1    | F-09 | Medium              | M            | Documented and verified; formal schema constraints deferred             |
 | P1    | F-06 | Medium              | M            | Validate metadata before schema decisions                               |
 | P1    | F-05 | Medium              | L            | Verify schema postconditions after F-06                                 |
 | P1    | F-07 | Medium              | S            | Fixed locally. Pool saturation tested with fakes                        |
@@ -198,6 +198,8 @@ The same gap extends to migration 002. `src/shared/db/migrate.ts:228–234,368�
 The live run used a clean environment, a fresh Compose project, generated credentials and verified loopback mappings. Its containers, network and volume were removed. Production checks used synthetic settings and intercepted connections. Live production TLS, deployed account grants and remote CI were outside this verification.
 
 ### F-09. OpenAPI omits enforced request constraints
+
+**Local documentation fix.** Request descriptions now document the runtime username, normalized email, password byte limit, password confirmation, age string coercion, nonempty admin updates and cursor bounds. Regression tests exercise the descriptions and existing HTTP validation boundaries. All 274 tests passed locally with 100% application line, branch and function coverage, along with architecture parity, naming, dead-code and duplication checks. The CI-pinned oasdiff image reported no breaking changes against the previous revision without waivers. Formal schema tightening is deferred to the independent compatibility-policy process; no runtime validation or existing schema constraints changed.
 
 **P1 · Medium · Mandatory contract alignment · Confirmed documentation drift**
 

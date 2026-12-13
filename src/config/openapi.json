@@ -342,7 +342,8 @@
               "type": "integer",
               "minimum": 0,
               "default": 0
-            }
+            },
+            "description": "Exclusive user ID cursor, from 0 to 4294967295 inclusive."
           }
         ],
         "description": "Admin only.",
@@ -427,37 +428,44 @@
                 "additionalProperties": false,
                 "properties": {
                   "username": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "3 to 25 characters after trimming surrounding whitespace."
                   },
                   "first_name": {
                     "type": "string",
                     "minLength": 3,
-                    "maxLength": 50
+                    "maxLength": 50,
+                    "description": "Length is checked after trimming surrounding whitespace."
                   },
                   "last_name": {
                     "type": "string",
                     "minLength": 3,
-                    "maxLength": 50
+                    "maxLength": 50,
+                    "description": "Length is checked after trimming surrounding whitespace."
                   },
                   "email": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Valid email address. Surrounding whitespace is trimmed; the address is lowercased and the domain is converted to ASCII. Maximum 254 characters after normalization; UTF-8 local parts are not accepted."
                   },
                   "password": {
                     "type": "string",
                     "format": "password",
                     "writeOnly": true,
-                    "minLength": 15
+                    "minLength": 15,
+                    "description": "At least 15 characters and at most 72 UTF-8 bytes. Password whitespace is preserved."
                   },
                   "confirm_password": {
                     "type": "string",
                     "format": "password",
                     "writeOnly": true,
-                    "minLength": 15
+                    "minLength": 15,
+                    "description": "Must exactly match password."
                   },
                   "age": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 150
+                    "maximum": 150,
+                    "description": "Integer from 0 to 150. Integer strings in this range are also accepted and converted to integers."
                   }
                 },
                 "required": [
@@ -560,7 +568,8 @@
             "required": true,
             "schema": {
               "type": "integer"
-            }
+            },
+            "description": "User ID from 1 to 4294967295 inclusive."
           }
         ],
         "description": "Admin only.",
@@ -649,7 +658,8 @@
             "required": true,
             "schema": {
               "type": "integer"
-            }
+            },
+            "description": "User ID from 1 to 4294967295 inclusive."
           }
         ],
         "requestBody": {
@@ -661,44 +671,52 @@
                 "additionalProperties": false,
                 "properties": {
                   "username": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "3 to 25 characters after trimming surrounding whitespace."
                   },
                   "first_name": {
                     "type": "string",
                     "minLength": 3,
-                    "maxLength": 50
+                    "maxLength": 50,
+                    "description": "Length is checked after trimming surrounding whitespace."
                   },
                   "last_name": {
                     "type": "string",
                     "minLength": 3,
-                    "maxLength": 50
+                    "maxLength": 50,
+                    "description": "Length is checked after trimming surrounding whitespace."
                   },
                   "email": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Valid email address. Surrounding whitespace is trimmed; the address is lowercased and the domain is converted to ASCII. Maximum 254 characters after normalization; UTF-8 local parts are not accepted."
                   },
                   "password": {
                     "type": "string",
                     "format": "password",
                     "writeOnly": true,
-                    "minLength": 15
+                    "minLength": 15,
+                    "description": "At least 15 characters and at most 72 UTF-8 bytes. Password whitespace is preserved."
                   },
                   "confirm_password": {
                     "type": "string",
                     "format": "password",
                     "writeOnly": true,
-                    "minLength": 15
+                    "minLength": 15,
+                    "description": "Required when password is supplied; must exactly match password. Do not supply it without password."
                   },
                   "age": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 150
+                    "maximum": 150,
+                    "description": "Integer from 0 to 150. Integer strings in this range are also accepted and converted to integers."
                   },
                   "role": {
                     "type": "string",
                     "enum": ["Admin", "Member", "SuperUser"],
                     "description": "SuperUser is a deprecated input alias for Member."
                   }
-                }
+                },
+                "description": "Provide at least one allowed field; an empty object is rejected."
               }
             }
           }
@@ -782,7 +800,8 @@
             "required": true,
             "schema": {
               "type": "integer"
-            }
+            },
+            "description": "User ID from 1 to 4294967295 inclusive."
           }
         ],
         "description": "Admin only.",
@@ -873,7 +892,8 @@
             "required": true,
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "3 to 25 characters after trimming surrounding whitespace."
           }
         ],
         "description": "Admin only.",
@@ -985,17 +1005,20 @@
                   "first_name": {
                     "type": "string",
                     "minLength": 3,
-                    "maxLength": 50
+                    "maxLength": 50,
+                    "description": "Length is checked after trimming surrounding whitespace."
                   },
                   "last_name": {
                     "type": "string",
                     "minLength": 3,
-                    "maxLength": 50
+                    "maxLength": 50,
+                    "description": "Length is checked after trimming surrounding whitespace."
                   },
                   "age": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 150
+                    "maximum": 150,
+                    "description": "Integer from 0 to 150. Integer strings in this range are also accepted and converted to integers."
                   }
                 }
               }
@@ -1075,17 +1098,20 @@
                   "current_password": {
                     "type": "string",
                     "format": "password",
-                    "minLength": 1
+                    "minLength": 1,
+                    "description": "Nonempty existing password, at most 72 UTF-8 bytes. Whitespace is preserved; the minimum for new passwords does not apply."
                   },
                   "password": {
                     "type": "string",
                     "format": "password",
-                    "minLength": 15
+                    "minLength": 15,
+                    "description": "At least 15 characters and at most 72 UTF-8 bytes. Password whitespace is preserved."
                   },
                   "confirm_password": {
                     "type": "string",
                     "format": "password",
-                    "minLength": 15
+                    "minLength": 15,
+                    "description": "Must exactly match password."
                   }
                 }
               }
@@ -1205,12 +1231,14 @@
                 "additionalProperties": false,
                 "properties": {
                   "email": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Valid email address. Surrounding whitespace is trimmed; the address is lowercased and the domain is converted to ASCII. Maximum 254 characters after normalization; UTF-8 local parts are not accepted."
                   },
                   "password": {
                     "type": "string",
                     "format": "password",
-                    "writeOnly": true
+                    "writeOnly": true,
+                    "description": "Nonempty existing password, at most 72 UTF-8 bytes. Whitespace is preserved; the minimum for new passwords does not apply."
                   }
                 },
                 "required": ["email", "password"]
