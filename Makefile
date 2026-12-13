@@ -214,7 +214,7 @@ image: ## Build production Docker image
 	docker build -t $(IMAGE_TAG) .
 
 image-smoke: ## Run smoke tests against built container
-	node --env-file=.env scripts/smoke-container.ts
+	node scripts/run-integration.ts smoke
 
 image-scan: image ## Scan Docker image for HIGH/CRITICAL vulnerabilities
 	trivy image $(TRIVY_GATE) $(IMAGE_TAG)

@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
-import { loadConfig } from '../src/config/index.ts';
+import { loadIntegrationConfig } from '../scripts/integration-config.ts';
 import { USER_ROLE } from '../src/modules/users/constants/user-role.constants.ts';
 import { createUserRepository } from '../src/modules/users/repositories/user.repository.ts';
 import { createDatabase } from '../src/shared/db/index.ts';
 import { sql } from '../src/shared/db/sql.ts';
 import { InfrastructureError } from '../src/shared/errors/infrastructure-error.ts';
+
+const integration = loadIntegrationConfig();
 
 // Stand-ins for password hashes.
 const INITIAL_HASH = 'x'.repeat(60);
@@ -18,7 +20,7 @@ async function withDatabase(
   run: (db: ReturnType<typeof createDatabase>) => Promise<void>,
   options?: Parameters<typeof createDatabase>[1],
 ) {
-  const db = createDatabase(loadConfig().db, options);
+  const db = createDatabase(integration.db, options);
   try {
     await db.ready();
     await run(db);
@@ -89,7 +91,7 @@ test('MySQL command deadline discards the stalled connection and allows recovery
     { timeoutMs: 500 },
   ));
 
-test('concurrent admin deletion and demotion preserve one admin across pools', (t) =>
+test('concurrent admin deletion and demotion preserve one admin across pools', () =>
   withDatabase(async (db) => {
     const indexes = await db.query(
       sql`SELECT COLUMN_NAME AS columnName FROM information_schema.STATISTICS
@@ -102,13 +104,10 @@ test('concurrent admin deletion and demotion preserve one admin across pools', (
       sql`SELECT id FROM user WHERE role = ${USER_ROLE.ADMIN} LIMIT 1`,
     );
     assert.ok(Array.isArray(existing));
-    if (existing.length !== 0) {
-      t.skip('Requires a disposable integration schema with no preexisting administrators');
-      return;
-    }
+    assert.equal(existing.length, 0, 'Expected a disposable database without administrators');
 
     const repository = createUserRepository(db);
-    const competingDb = createDatabase(loadConfig().db);
+    const competingDb = createDatabase(integration.db);
     const competingRepository = createUserRepository(competingDb);
     const created: number[] = [];
     try {
@@ -225,7 +224,7 @@ test('a MySQL deadlock rolls back one transaction without replaying either callb
 test('concurrent password changes from the same version commit only once in MySQL', () =>
   withDatabase(async (firstDb) => {
     const first = createUserRepository(firstDb);
-    const secondDb = createDatabase(loadConfig().db);
+    const secondDb = createDatabase(integration.db);
     const second = createUserRepository(secondDb);
     const username = `it_${randomUUID().slice(0, 16)}`;
     let id: number | undefined;

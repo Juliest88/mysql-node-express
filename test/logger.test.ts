@@ -48,3 +48,17 @@ test('test logger is silent and production logger emits JSON', (t: TestContext) 
   const info = transformInfo(production, { message: 'fixture' });
   assert.equal(JSON.parse(info[RENDERED_MESSAGE]).message, 'fixture');
 });
+
+test('an unset environment defaults to non-silent JSON logging even under the integration runner', (t) => {
+  const previous = process.env.NODE_ENV;
+  delete process.env.NODE_ENV;
+  try {
+    const logger = createAppLogger();
+    t.after(() => logger.close());
+    assert.equal(logger.silent, false);
+    const output = transformInfo(logger, { message: 'ready', requestId: 'fixture' });
+    assert.equal(JSON.parse(output[RENDERED_MESSAGE]).requestId, 'fixture');
+  } finally {
+    if (previous !== undefined) process.env.NODE_ENV = previous;
+  }
+});

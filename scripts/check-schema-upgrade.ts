@@ -5,11 +5,11 @@ import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
-import { loadConfig } from '../src/config/index.ts';
 import { main } from '../src/server.ts';
 import { createDatabase, DB_SCHEMA_NOT_READY } from '../src/shared/db/index.ts';
 import { migrate } from '../src/shared/db/migrate.ts';
 import { sql } from '../src/shared/db/sql.ts';
+import { loadIntegrationConfig } from './integration-config.ts';
 import { runMigrations } from './migrate.ts';
 
 type MigrationConnection = Parameters<typeof migrate>[0];
@@ -17,14 +17,8 @@ type MainOptions = NonNullable<Parameters<typeof main>[0]>;
 type MainConfig = NonNullable<MainOptions['config']>;
 type RunMigrationsParams = Parameters<typeof runMigrations>[0];
 
-const config = loadConfig();
-assert.ok(
-  process.env.CI === 'true' &&
-    process.env.NODE_ENV !== 'production' &&
-    config.db.host === '127.0.0.1' &&
-    config.db.database === 'test_db',
-  'This check requires the disposable CI MySQL database',
-);
+assert.equal(process.env.CI, 'true', 'Schema upgrade checks require CI');
+const config = loadIntegrationConfig();
 
 const baseline = '001-users.sql';
 const memberFixture = 'legacy_member_fixture';

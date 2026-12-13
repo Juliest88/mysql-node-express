@@ -5,13 +5,15 @@ import { test } from 'node:test';
 
 import request from 'supertest';
 
-import { loadConfig } from '../src/config/index.ts';
+import { loadIntegrationConfig } from '../scripts/integration-config.ts';
 import { createRefreshTokenRepository } from '../src/modules/auth/repositories/refresh-token.repository.ts';
 import { createUserRepository } from '../src/modules/users/repositories/user.repository.ts';
 import { main } from '../src/server.ts';
 import { createDatabase } from '../src/shared/db/index.ts';
 import { sql } from '../src/shared/db/sql.ts';
 import { InfrastructureError } from '../src/shared/errors/infrastructure-error.ts';
+
+const integration = loadIntegrationConfig();
 
 const PASSWORD = 'fixture-password-123!';
 
@@ -26,7 +28,7 @@ type RegisteredFixture = {
 
 async function withRegisteredUser(run: (fixture: RegisteredFixture) => Promise<void>) {
   const config = {
-    ...loadConfig(),
+    ...integration,
     port: 0,
     bcryptRounds: 4,
     redisUrl: undefined,
