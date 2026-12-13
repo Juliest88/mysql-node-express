@@ -201,7 +201,7 @@ All user endpoints have the prefix `/api/v1/users`.
 
 Registration returns the same `202 Accepted` acknowledgement for a new or already-used email or username. It never returns a user record. Clients must treat this as an acknowledgement and log in separately (previous versions returned `201` for a new account and `409` for duplicates). Registration rejects client-supplied roles and assigns `Member`, the ordinary non-administrative role. Provision administrators through a trusted database administration process. Administrators cannot delete or demote themselves, and concurrent writes cannot remove the last administrator. These rejected writes return 409.
 
-Authenticated requests use `Authorization: Bearer <token>`. Login returns public user fields, an access JWT in `token`, and `refresh_token`. The [refresh flow](#refreshing-an-authenticated-session) does not require a Bearer access token. Listing returns an array and supports cursor pagination (`limit` 1–100, default 100; `after` default 0). An empty list is a successful response.
+Authenticated requests use `Authorization: Bearer <token>`. Login returns public user fields, an access JWT in `token`, and `refresh_token`. The [refresh flow](#refreshing-an-authenticated-session) does not require a Bearer access token. Listing returns an array and supports cursor pagination (`limit` 1–100, default 100; `after` default 0). An empty list is a successful response. When more results exist, the response includes a relative Link header with rel="next"; the JSON array contract is unchanged.
 
 The [OpenAPI contract](src/config/openapi.json) defines request and response schemas. Swagger and optional Scalar share that contract. Registration, login, refresh, logout, readiness, and liveness explicitly opt out of the default Bearer requirement; refresh and logout still require a refresh token in the request body. Open `bruno/` in Bruno for sample requests; configure tokens locally and never commit credentials.
 
@@ -217,14 +217,14 @@ Use [.env.example](.env.example) as the local configuration reference. `make set
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_DATABASE` | Runtime database connection                                            |
 | `DB_ROOT_PASSWORD`                                            | Local Compose database setup                                           |
 | `DB_CONN_LIMIT`, `DB_QUEUE_LIMIT`, `DB_CONNECT_TIMEOUT_MS`    | Pool and connection limits                                             |
-| `DB_OPERATION_TIMEOUT_MS`                                     | MySQL checkout or command deadline (default: 5 s)                      |
+| `DB_OPERATION_TIMEOUT_MS`                                     | MySQL checkout, command or transaction deadline (default: 5 s)         |
 | `DB_SERVER_PUBLIC_KEY`                                        | Local RSA authentication key                                           |
 | `DB_TLS_CA`                                                   | Trusted CA file; required in production                                |
 | `DB_MIGRATION_USER`, `DB_MIGRATION_PASSWORD`                  | Separate production migration credentials                              |
 | `SECRET_JWT`, `JWT_ALGORITHM`, `JWT_EXPIRES_IN`               | Signing configuration                                                  |
 | `JWT_ISSUER`, `JWT_AUDIENCE`                                  | Expected JWT scope; set the same values on all replicas                |
 | `JWT_LEGACY_ACCEPT_UNTIL`                                     | Optional UTC cutoff for old unscoped tokens (at most seven days ahead) |
-| `REDIS_URL`, `REDIS_RATE_LIMIT_MODE`                          | Production TLS Redis or explicit single-instance memory mode           |
+| `REDIS_URL`, `REDIS_RATE_LIMIT_MODE`                          | Production TLS Redis; memory mode for development and test only        |
 | `BCRYPT_ROUNDS`, `REQUEST_LIMIT`, `CORS_ORIGINS`              | Password and HTTP security controls                                    |
 | `METRICS_TOKEN`                                               | Optional metrics credential; empty disables endpoint                   |
 
@@ -360,25 +360,31 @@ For historical verification results and their scope, see [docs/verification.md](
 
 ## Security
 
-The application uses Helmet, configurable CORS, request body limits, rate limits, parameterized SQL, bcrypt, JWT algorithm restrictions, role-based authorization, safe DTOs and centralized error handling. Login compares against a runtime-generated dummy hash when the account is absent. Public registration cannot assign an administrative role.
+The application uses Helmet, configurable CORS, request body limits, rate limits, parameterized SQL, bcrypt, JWT algorithm restrictions, role-based authorization, safe DTOs and centralized error handling. Login compares against a runtime-generated dummy hash when the account is absent. Public registration cannot assign an administrative role. New passwords (registration, admin reset, and self-service changes) must have at least 15 characters and at most 72 UTF-8 bytes. Existing shorter passwords can still authenticate until changed.
 
 ### Session invalidation
 
 Apply the database migration with `make migrate` before starting this version. Startup refuses a database missing the credential version, refresh-token storage or the current role schema; runtime readiness reports it as unavailable. The application never runs migrations automatically. Roll out the updated application to all replicas before relying on session invalidation; do not leave old workers serving protected traffic.
 
-Admin updates that include a password or email invalidate all earlier tokens for that account. Other profile edits do not invalidate sessions. Account deletion prevents further authenticated requests for that account. JWTs now verify issuer and audience, in addition to the signing algorithm and expiry. Keep `JWT_ISSUER` and `JWT_AUDIENCE` consistent across the deployment. To keep old unscoped access tokens working temporarily, set an explicit `JWT_LEGACY_ACCEPT_UNTIL` UTC timestamp (format `YYYY-MM-DDTHH:mm:ssZ`). Otherwise clients can refresh to obtain a scoped access token or sign in again.
+Admin updates that include a password, email or role invalidate all earlier tokens for that account. Other profile edits do not invalidate sessions. Account deletion prevents further authenticated requests for that account. JWTs now verify issuer and audience, in addition to the signing algorithm and expiry. Keep `JWT_ISSUER` and `JWT_AUDIENCE` consistent across the deployment. To keep old unscoped access tokens working temporarily, set an explicit `JWT_LEGACY_ACCEPT_UNTIL` UTC timestamp (format `YYYY-MM-DDTHH:mm:ssZ`). Otherwise clients can refresh to obtain a scoped access token or sign in again.
 
 ### Refreshing an authenticated session
 
 `POST /api/v1/users/login` returns `token` (the Bearer access token) and
-`refresh_token`. The access token expires after 15 minutes by default; an
+`refresh_token`. The access token expires after 15 minutes by default (maximum one hour in production); an
 existing `JWT_EXPIRES_IN` setting still takes precedence. A refresh session
 expires seven days after login, even if it is refreshed in the meantime.
 
 Send `{"refresh_token":"..."}` to `POST /api/v1/users/refresh` without a
 Bearer header. Store both returned tokens together, replacing the previous
 pair. Serialize refresh requests; reusing a consumed refresh token revokes
-the corresponding refresh session. If refresh returns 401, sign in again.
+the corresponding refresh session. If refresh returns 401, sign in again. If refresh returns 503, the connection is
+lost, or the response cannot be read, the outcome may be unknown: do not
+automatically retry the old refresh token. Discard the old pair and sign in
+again. The server attempts to reconcile a lost database acknowledgement using
+only the exact new token generated by the same in-flight request; if it cannot
+confirm the rotation, it fails closed. Reauthentication creates a new family,
+not recovery of the original session. Reuse detection remains strict.
 Send the same request shape to `POST /api/v1/users/logout` to revoke that refresh
 session. Logout returns 204 for an already revoked or unknown well-formed token.
 Discard both tokens locally; an already-issued access JWT can still be used until
@@ -429,9 +435,13 @@ credentials in the job's environment.
 
 ### Distributed rate limiting
 
-Local setup starts Redis alongside MySQL. Set `REDIS_URL=redis://127.0.0.1:6379` for local development; an empty URL uses process-local counters in development and test. Production requires `REDIS_URL` using `rediss://` with a trusted TLS endpoint. Only a deliberately single-instance deployment may set `REDIS_RATE_LIMIT_MODE=memory` and leave `REDIS_URL` unset. Configure Redis authentication and restrict network access separately. All replicas of this API must use the same Redis database; dedicate it to one deployment so rate-limit keys do not collide with other deployments.
+Local setup starts Redis alongside MySQL. Set `REDIS_URL=redis://127.0.0.1:6379` for local development; an empty URL uses process-local counters in development and test. Production requires `REDIS_URL` using `rediss://` with a trusted TLS endpoint. Production rejects memory mode, including single-instance deployments. Production also requires Redis authentication in the URL; use a dedicated, least-privilege ACL user and restrict network access. All replicas of this API must use the same Redis database; dedicate it to one deployment so rate-limit keys do not collide with other deployments.
 
-Global, login IP, login account, registration, refresh and logout counters have separate key prefixes. Login allows 10 requests per IP per 15 minutes and five validated attempts per normalized email per five minutes, including unknown accounts. The account key is a keyed digest, not an email address. All replicas must use the same independent `LOGIN_RATE_LIMIT_HMAC_SECRET` (at least 32 bytes). Provision it before deployment; switching from the old JWT-derived counters starts new account counters. Subsequent JWT key changes do not reset these counters. The short account window is a rate limit, not a persistent lockout. If configured Redis cannot connect at startup, startup fails after bounded retries. After startup, the client keeps reconnecting with capped backoff. Readiness and rate-limited requests return `503` when Redis cannot respond; commands have a one-second client-side timeout, including the wait for replies. Requests fail closed rather than silently using independent local counters, and an exceeded limit still returns `429`. Redis is used only for rate limiting in this phase, not as a user-data cache or session store.
+Global IP, authenticated user, login IP, login account, registration, refresh and logout counters have separate key prefixes. Login allows 10 requests per IP per 15 minutes and five validated attempts per normalized email per five minutes, including unknown accounts. The account key is a keyed digest, not an email address. All replicas must use the same independent `LOGIN_RATE_LIMIT_HMAC_SECRET` (at least 32 bytes). Provision it before deployment; switching from the old JWT-derived counters starts new account counters. Subsequent JWT key changes do not reset these counters. The short account window is a rate limit, not a persistent lockout. If configured Redis cannot connect at startup, startup fails after bounded retries. After startup, the client keeps reconnecting with capped backoff. Readiness checks exercise the actual Redis limiter scripts in all seven counter
+namespaces (including `ratelimit:authenticated:*`), with short-lived reserved
+probe keys. ACLs must permit script loading/execution and the script's PTTL,
+SET and INCR commands on those namespaces. Readiness and rate-limited requests
+return `503` when Redis cannot respond or lacks the necessary quota permissions; commands have a one-second client-side timeout, including the wait for replies. Requests fail closed rather than silently using independent local counters, and an exceeded limit still returns `429`. Redis is used only for rate limiting in this phase, not as a user-data cache or session store.
 
 Run `make redis-up`, `make redis-status` or `make redis-down` to manage the local service. `make integration` includes a real Redis shared-counter test; start both databases first. The existing v2.0.0 verification figures are historical and must be remeasured for this development branch.
 
@@ -510,3 +520,34 @@ GitHub Actions installs both locked dependency trees, runs validation and covera
 ## License
 
 ISC. See the [LICENSE](LICENSE) file and the declaration in [package.json](package.json).
+
+### Durable security audit
+
+Migration 008 creates the `audit_events` table. Admin updates, admin deletions
+and successful self-service password changes persist actor ID, target ID, event
+name, changed field names, the server request ID and database timestamp in the
+same transaction as the mutation. No credentials or field values are recorded.
+A failed audit insert rolls back the mutation. The runtime account needs
+SELECT and INSERT on this table, not UPDATE or DELETE; the separate migration
+account provisions the table. Protect retention and export to a separately
+controlled audit sink as required. Controller log messages are operational
+signals, not the authoritative audit record.
+
+### Compatibility policy approvals
+
+The CI gate reads approved waivers only from the PR base commit, not from the
+proposed tree. Merge a policy-only PR containing narrowly scoped waivers before
+submitting the API change; remove obsolete waivers in a later policy-only PR.
+For PR #84, the existing password-policy waiver needs this bootstrap step.
+Enable required reviews from code owners, stale-approval dismissal, required
+status checks, and no bypass on the main branch. CODEOWNERS is not sufficient
+without enforced settings and an independent reviewer with write access; add
+that reviewer to the policy owners. The workflow itself must also be protected.
+
+### Runtime container
+
+The production stage uses the digest-pinned nonroot Node.js 24 distroless
+image on Debian 13. npm and build tools stay in the build stages. The final
+container intentionally has no shell or package manager. Operational commands
+must use Node directly, and the healthcheck uses exec form. Keep both build
+and runtime base digests updated.

@@ -71,5 +71,17 @@ export default [
       '@typescript-eslint/consistent-type-imports': 'error',
     },
   },
+  {
+    files: ['src/**/*.ts', 'scripts/**/*.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'CallExpression[callee.name=sql]',
+          message: 'Use sql only as a tagged template literal.',
+        },
+      ],
+    },
+  },
   prettier,
 ];

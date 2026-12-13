@@ -1,0 +1,58 @@
+name: Security
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  static-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Semgrep SAST
+        run: |
+          docker run --rm --entrypoint semgrep -v "$PWD/src:/src:ro" -w /src \
+            semgrep/semgrep@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8 \
+            scan --metrics off --config p/default --config p/owasp-top-ten --error .
+
+      - name: Gitleaks history scan
+        run: |
+          docker run --rm --entrypoint gitleaks -v "$PWD:/repo:ro" \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
+            zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git --redact=100 --no-banner /repo
+
+  api-compatibility:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Compare OpenAPI to PR base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git show "$BASE_SHA:src/config/openapi.json" > "$RUNNER_TEMP/openapi-base.json"
+          # Waivers must be approved separately on the protected base branch.
+          if git cat-file -e "$BASE_SHA:.github/oasdiff-approved-breaking-changes.txt" 2>/dev/null; then
+            git show "$BASE_SHA:.github/oasdiff-approved-breaking-changes.txt" > "$RUNNER_TEMP/oasdiff-waivers.txt"
+          else
+            : > "$RUNNER_TEMP/oasdiff-waivers.txt"
+          fi
+
+          docker run --rm --entrypoint oasdiff \
+            -v "$RUNNER_TEMP:/baseline:ro" \
+            -v "$PWD/src/config:/revision:ro" \
+            tufin/oasdiff@sha256:d4a2f32767f4e8599ebc09355e35a51dc792cd512ed9c71e1b6a99322ba3e211 \
+            breaking /baseline/openapi-base.json /revision/openapi.json \
+            --err-ignore /baseline/oasdiff-waivers.txt \
+            --fail-on ERR

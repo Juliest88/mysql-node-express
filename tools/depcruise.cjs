@@ -39,7 +39,7 @@ const policies = {
   routes: ['middleware', 'constants'],
   middleware: ['models', 'dtos', 'constants', 'config', 'utils', 'errors'],
   db: ['config', 'utils', 'errors'],
-  infrastructure: ['config', 'utils'],
+  infrastructure: ['config', 'utils', 'constants'],
   docs: ['config'],
   config: ['constants'],
   utils: ['constants', 'errors'],
@@ -110,6 +110,7 @@ const typeDependencies = ['type-only', 'type-import'];
 function layerRules([name, allowed]) {
   const slug = name.replaceAll('.', '-');
   const permitted = [name, ...allowed].map(layer);
+  if (name === 'repositories') permitted.push(file('shared/db/sql.ts'));
   const exceptions = (typeExceptions[name] ?? []).map(file);
   const from = { path: layer(name) };
   return [
@@ -145,6 +146,18 @@ const packageRules = Object.entries(forbiddenPackages).map(([name, packages]) =>
 
 module.exports = {
   forbidden: [
+    {
+      name: 'mysql-driver-boundary',
+      severity: 'error',
+      from: { path: '^src/', pathNot: '^src/shared/db/' },
+      to: { path: '(^|node_modules/)mysql2($|/)' },
+    },
+    {
+      name: 'migration-boundary',
+      severity: 'error',
+      from: { path: '^src/', pathNot: '^src/shared/db/migrate\\.ts$' },
+      to: { path: '^src/shared/db/migrate\\.ts$' },
+    },
     {
       name: 'no-runtime-cycles',
       severity: 'error',

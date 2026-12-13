@@ -158,8 +158,11 @@ describe('UserService', () => {
 describe('UserRepository', () => {
   test('binds user input and excludes password from listing', async () => {
     let lastCall: [string, unknown[] | undefined] = ['', undefined];
-    const query = (async (sql: string, params?: unknown[]): Promise<unknown> => {
-      lastCall = [sql, params];
+    const query = (async ({
+      text: sql,
+      values,
+    }: Parameters<UserRepoQueryFn>[0]): Promise<unknown> => {
+      lastCall = [sql, [...values]];
       return [];
     }) as unknown as UserRepoQueryFn;
     const repo = createUserRepository({ query, withTransaction: (work) => work({ query }) });
@@ -179,8 +182,11 @@ describe('UserRepository', () => {
 
   test('registration SQL always assigns Member regardless of input role', async () => {
     let capturedArgs: [string, unknown[] | undefined] = ['', undefined];
-    const query = (async (sql: string, params?: unknown[]): Promise<unknown> => {
-      capturedArgs = [sql, params];
+    const query = (async ({
+      text: sql,
+      values,
+    }: Parameters<UserRepoQueryFn>[0]): Promise<unknown> => {
+      capturedArgs = [sql, [...values]];
       return { insertId: 42 };
     }) as unknown as UserRepoQueryFn;
     const repo = createUserRepository({ query, withTransaction: (work) => work({ query }) });

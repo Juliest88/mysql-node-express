@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { test } from 'node:test';
 
 import supertest from 'supertest';
@@ -17,6 +18,41 @@ test('health checks readiness, hides errors and returns 503', async () => {
     },
   );
   await supertest(failing).get('/health').expect(503);
+});
+
+test('concurrent readiness probes share an in-flight dependency check', async () => {
+  const pending = Promise.withResolvers<void>();
+  let checks = 0;
+  const app = createTestApp(
+    {},
+    {
+      checkHealth: async () => {
+        checks++;
+        await pending.promise;
+      },
+    },
+  );
+  const arrived = Promise.withResolvers<void>();
+  let arrivals = 0;
+  const listener = (req: IncomingMessage, res: ServerResponse) => {
+    // Signal after dispatch through the synchronous middleware to the readiness handler.
+    app(req, res);
+    if (++arrivals === 2) arrived.resolve();
+  };
+  const requests = [
+    supertest(listener).get('/health').timeout({ deadline: 5000 }).expect(200),
+    supertest(listener).get('/health').timeout({ deadline: 5000 }).expect(200),
+  ];
+  const responses = Promise.all(requests);
+  try {
+    await Promise.race([arrived.promise, responses]);
+  } finally {
+    pending.resolve();
+  }
+  await responses;
+  assert.equal(checks, 1);
+  await supertest(app).get('/health').expect(200);
+  assert.equal(checks, 2);
 });
 
 test('liveness stays available when readiness fails', async () => {
@@ -52,6 +88,8 @@ test('metrics require an explicit token and request IDs are returned', async () 
     200,
   );
   assert.match(metrics.text, /http_request_duration_seconds_count/);
+  assert.match(metrics.text, /^process_resident_memory_bytes \d+$/m);
+  assert.match(metrics.text, /^nodejs_eventloop_utilization \d+(?:\.\d+)?$/m);
 
   await supertest(createTestApp()).get('/metrics').expect(404);
 });

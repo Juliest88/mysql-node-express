@@ -133,7 +133,7 @@ const LAYER_POLICIES: Rules = freezePolicies({
   routes: ['middleware', 'constants'],
   middleware: ['models', 'dtos', 'constants', 'config', 'utils', 'errors'],
   db: ['config', 'utils', 'errors'],
-  infrastructure: ['config', 'utils'],
+  infrastructure: ['config', 'utils', 'constants'],
   docs: ['config'],
   config: ['constants'],
   utils: ['constants', 'errors'],
@@ -268,6 +268,12 @@ function validateLayerDependencies(
   for (const target of imports) {
     const targetLayer = layerOf(target);
 
+    // The statement builder is the only runtime DB dependency allowed in repositories.
+    if (sourceLayer === 'repositories' && target === 'shared/db/sql.ts') continue;
+    if (target === 'shared/db/migrate.ts' && file !== target) {
+      issues.push(`Forbidden dependency: ${file} -> ${target}`);
+      continue;
+    }
     if (
       sourceLayer !== targetLayer &&
       !allowed.includes(targetLayer) &&
@@ -456,7 +462,10 @@ function validateExternalImport(file: string, specifier: string, issues: string[
   const layer = layerOf(file);
   const blocked = FORBIDDEN_PACKAGES[layer] ?? [];
 
-  if (blocked.includes(packageName(specifier))) {
+  if (
+    blocked.includes(packageName(specifier)) ||
+    (packageName(specifier) === 'mysql2' && layer !== 'db')
+  ) {
     issues.push(`Forbidden package in ${layer}: ${file} -> ${specifier}`);
   }
 }

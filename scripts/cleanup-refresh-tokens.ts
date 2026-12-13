@@ -13,12 +13,7 @@ const DEFAULT_MAX_BATCHES = 20;
 const MAX_BATCH_SIZE = 1_000;
 const MAX_BATCHES = 100;
 
-const DELETE_EXPIRED = `
-  DELETE FROM refresh_tokens
-  WHERE expires_at <= UTC_TIMESTAMP(6)
-  ORDER BY expires_at, token_hash
-  LIMIT ?
-`;
+import { sql } from '../src/shared/db/sql.ts';
 
 function boundedInteger(raw: string, max: number, option: string): number {
   const value = Number(raw);
@@ -54,13 +49,18 @@ export async function runRefreshTokenCleanup(
   const { batchSize, maxBatches } = cleanupOptions(args);
   const database = openDatabase();
   // mysql2 encodes JS numbers as DOUBLE; MySQL LIMIT accepts a decimal string instead.
-  const params = [String(batchSize)];
+  const statement = sql`
+  DELETE FROM refresh_tokens
+  WHERE expires_at <= UTC_TIMESTAMP(6)
+  ORDER BY expires_at, token_hash
+  LIMIT ${String(batchSize)}
+`;
   let deleted = 0;
   let batches = 0;
   try {
     while (batches < maxBatches) {
       // Commit each statement independently to release locks before the next batch.
-      const { affectedRows } = (await database.query(DELETE_EXPIRED, params)) as ResultSetHeader;
+      const { affectedRows } = (await database.query(statement)) as ResultSetHeader;
       batches += 1;
       deleted += affectedRows;
       if (affectedRows < batchSize) return { deleted, batches, limitReached: false };

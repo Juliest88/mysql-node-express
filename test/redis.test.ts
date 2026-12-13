@@ -57,7 +57,9 @@ function createFakeRedis(): FakeRedis {
 }
 
 test('Redis adapter forwards operations, bounds retries and closes open clients', async (t: TestContext) => {
-  const sendCommandMock = t.mock.fn(async (_args?: string[]): Promise<unknown> => 'OK');
+  const sendCommandMock = t.mock.fn(async (args?: string[]): Promise<unknown> =>
+    args?.[0] === 'EVALSHA' ? [1, 5000] : 'OK',
+  );
   const withCommandOptionsMock = t.mock.fn((_opts?: unknown) => client);
 
   const client = Object.assign(new EventEmitter(), {
@@ -93,7 +95,22 @@ test('Redis adapter forwards operations, bounds retries and closes open clients'
   assert.equal(reconnect?.(10), 5_000);
   assert.equal(await redis.ready(), 'PONG');
   assert.equal(await redis.sendCommand(['PING']), 'OK');
-  assert.deepEqual(sendCommandMock.mock.calls[0]?.arguments, [['PING']]);
+  assert.deepEqual(sendCommandMock.mock.calls.at(-1)?.arguments, [['PING']]);
+  const keys = sendCommandMock.mock.calls.flatMap(({ arguments: args }) =>
+    args[0]?.[0] === 'EVALSHA' ? [args[0][3]] : [],
+  );
+  assert.equal(keys.length, 14);
+  for (const scope of [
+    'global',
+    'login',
+    'login-account',
+    'register',
+    'refresh',
+    'logout',
+    'authenticated',
+  ]) {
+    assert.equal(keys.filter((key) => key?.startsWith(`ratelimit:${scope}:readiness:`)).length, 2);
+  }
 
   client.emit('error', new Error('private details'));
   assert.deepEqual(error.mock.calls[0]?.arguments, ['Redis connection error', { name: 'Error' }]);
@@ -246,4 +263,30 @@ test('main uses injected Redis for readiness and registers it for shutdown', asy
   assert.equal(registeredState.redis, redis);
   await request(server).get('/health').expect(200);
   assert.equal(ready.mock.callCount(), 2);
+});
+
+test('readiness rejects an authenticated quota ACL failure even when Redis PING succeeds', async (t) => {
+  let allowed = false;
+  const client = Object.assign(new EventEmitter(), {
+    isOpen: true,
+    connect: async () => {},
+    destroy: () => {},
+    ping: async () => 'PONG',
+    sendCommand: async (args: string[]) => {
+      if (args[0] === 'SCRIPT') return 'fixture-sha';
+      if (args[0] === 'EVALSHA' && args[3]?.startsWith('ratelimit:authenticated:') && !allowed) {
+        throw new Error('NOPERM quota namespace denied');
+      }
+      return [1, 5000];
+    },
+    withCommandOptions: t.mock.fn(() => client),
+  });
+  const redis = createRedis({
+    url: 'redis://localhost:6379',
+    logger: { error() {} },
+    clientFactory: (() => client) as unknown as ClientFactory,
+  });
+  await assert.rejects(redis.ready(), /NOPERM/);
+  allowed = true;
+  assert.equal(await redis.ready(), 'PONG');
 });

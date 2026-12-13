@@ -82,5 +82,6 @@ export function createRateLimiter({
     skip,
     store: createStore({ prefix, redis }),
     passOnStoreError: false,
+    handler: (_req, _res, next) => next(new HttpException(429, 'Too many requests')),
   });
 }

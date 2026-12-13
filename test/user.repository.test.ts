@@ -7,7 +7,6 @@ import { InfrastructureError } from '../src/shared/errors/infrastructure-error.t
 
 type RepoDeps = Parameters<typeof createUserRepository>[0];
 type UserRepoQueryFn = RepoDeps['query'];
-type QueryArgs = Parameters<UserRepoQueryFn>;
 type QueryResult = Awaited<ReturnType<UserRepoQueryFn>>;
 type UserCreateInput = Parameters<ReturnType<typeof createUserRepository>['create']>[0];
 type UserUpdateInput = Parameters<ReturnType<typeof createUserRepository>['update']>[1];
@@ -35,12 +34,14 @@ function createHarness(options: HarnessOptions = {}) {
   const baseHandler = options.query ?? defaultHandler;
   const txHandler = options.txQuery ?? baseHandler;
 
-  const query: UserRepoQueryFn = async (...[sql, params]: QueryArgs) => {
+  const query: UserRepoQueryFn = async ({ text: sql, values }) => {
+    const params = [...values];
     calls.push({ sql, params });
     return (await baseHandler(sql, params)) as QueryResult;
   };
 
-  const txQuery: UserRepoQueryFn = async (...[sql, params]: QueryArgs) => {
+  const txQuery: UserRepoQueryFn = async ({ text: sql, values }) => {
+    const params = [...values];
     txCalls.push({ sql, params });
     return (await txHandler(sql, params)) as QueryResult;
   };
@@ -161,7 +162,10 @@ describe('userRepository', () => {
 
       assert.deepEqual(calls, [
         { sql: 'UPDATE user SET first_name = ? WHERE id = ?', params: ['Ana', 1] },
-        { sql: 'UPDATE user SET role = ? WHERE id = ?', params: ['Admin', 999] },
+        {
+          sql: 'UPDATE user SET role = ?, auth_version = auth_version + 1 WHERE id = ?',
+          params: ['Admin', 999],
+        },
         {
           sql: 'UPDATE user SET password = ?, email = ?, auth_version = auth_version + 1 WHERE id = ?',
           params: ['hash', 'next@example.com', 1],
@@ -192,7 +196,7 @@ describe('userRepository', () => {
 
     test('binds atomic password changes guarded by the verified version', async () => {
       const credential = { password: 'old-hash', auth_version: 7 };
-      const { repository, calls } = createHarness({
+      const { repository, calls, txCalls } = createHarness({
         query: (sql, params) => {
           if (sql.startsWith('SELECT')) return [credential];
           return { affectedRows: params?.[2] === 7 ? 1 : 0 };
@@ -205,15 +209,59 @@ describe('userRepository', () => {
 
       assert.deepEqual(calls, [
         { sql: 'SELECT password, auth_version FROM user WHERE id = ? LIMIT 1', params: [2] },
+      ]);
+      assert.deepEqual(txCalls, [
         {
           sql: 'UPDATE user SET password = ?, auth_version = auth_version + 1 WHERE id = ? AND auth_version = ?',
           params: ['new-hash', 2, 7],
+        },
+        {
+          sql: 'INSERT INTO audit_events (actor_id, target_id, event_type, changed_fields, request_id)\n    VALUES (?, ?, ?, ?, ?)',
+          params: [2, 2, 'user.password.changed', '["password"]', null],
         },
         {
           sql: 'UPDATE user SET password = ?, auth_version = auth_version + 1 WHERE id = ? AND auth_version = ?',
           params: ['different-hash', 2, 6],
         },
       ]);
+    });
+  });
+
+  describe('atomic administrator authorization', () => {
+    test('rejects a revoked administrator before writing within the transaction', async () => {
+      const { repository, calls, txCalls } = createHarness({
+        txQuery: (sql) => {
+          if (sql.includes('AS is_target')) return [{ is_target: 0 }];
+          assert.match(sql, /SELECT role FROM user WHERE id = \? FOR UPDATE/);
+          return [{ role: USER_ROLE.MEMBER }];
+        },
+      });
+      await assert.rejects(repository.update(2, { age: 40 }, 1), { code: 'ADMIN_REQUIRED' });
+      await assert.rejects(repository.delete(2, 1), { code: 'ADMIN_REQUIRED' });
+      assert.equal(calls.length, 0);
+      assert.equal(txCalls.length, 4);
+    });
+
+    test('permits an authorized actor and checks the last administrator only for removal', async () => {
+      const { repository, calls } = createHarness({
+        txQuery: (sql) => {
+          if (sql.includes('AS is_target')) return [{ is_target: 1 }];
+          if (sql.startsWith('SELECT role')) return [{ role: USER_ROLE.ADMIN }];
+          return { affectedRows: 1 };
+        },
+      });
+      assert.equal(await repository.update(2, { age: 40 }, 1), true);
+      await assert.rejects(repository.delete(2, 1), { code: 'LAST_ADMIN' });
+      assert.equal(calls.length, 0);
+    });
+
+    test('rejects a deleted actor and malformed role rows', async () => {
+      for (const rows of [[], [{ role: 'unexpected' }]]) {
+        const { repository } = createHarness({
+          txQuery: (sql) => (sql.includes('AS is_target') ? [] : rows),
+        });
+        await assert.rejects(repository.update(2, { age: 40 }, 1));
+      }
     });
   });
 
@@ -316,4 +364,35 @@ describe('userRepository', () => {
       );
     });
   });
+});
+
+test('privileged mutations record only metadata in the same transaction, never on a miss', async () => {
+  const { repository, calls, txCalls } = createHarness({
+    query: () => assert.fail('Privileged mutation escaped transaction'),
+    txQuery: (text, params) => {
+      if (text.includes('AS is_target')) return [{ is_target: 0 }];
+      if (text.startsWith('SELECT role')) return [{ role: USER_ROLE.ADMIN }];
+      if (text.startsWith('INSERT INTO audit_events')) return { affectedRows: 1 };
+      return { affectedRows: params?.includes(999) ? 0 : 1 };
+    },
+  });
+  assert.equal(
+    await repository.update(2, { password: 'fixture-hash', age: 40 }, 1, 'request-one'),
+    true,
+  );
+  assert.equal(await repository.update(999, { age: 40 }, 1), false);
+  assert.equal(await repository.delete(2, 1, 'request-two'), true);
+  assert.equal(await repository.delete(999, 1), false);
+  assert.equal(await repository.replacePassword(2, 7, 'fixture-hash', 'request-three'), true);
+  const audits = txCalls.filter((call) => call.sql.startsWith('INSERT INTO audit_events'));
+  assert.deepEqual(
+    audits.map((call) => call.params),
+    [
+      [1, 2, 'admin.user.updated', '["password","age"]', 'request-one'],
+      [1, 2, 'admin.user.deleted', '[]', 'request-two'],
+      [2, 2, 'user.password.changed', '["password"]', 'request-three'],
+    ],
+  );
+  assert.equal(calls.length, 0);
+  assert.doesNotMatch(JSON.stringify(audits), /fixture-hash/);
 });

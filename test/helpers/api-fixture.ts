@@ -30,8 +30,8 @@ export const VALID_REGISTRATION = {
   first_name: 'Alice',
   last_name: 'Smith',
   email: 'alice@example.com',
-  password: 'password123',
-  confirm_password: 'password123',
+  password: 'fixture-password123',
+  confirm_password: 'fixture-password123',
   age: 30,
 } as const;
 
@@ -54,10 +54,10 @@ export function createTestApp(
     list: async () => [ADMIN_USER, MEMBER_USER],
     findCredentials: async () => ({
       ...MEMBER_USER,
-      password: 'hash:password123',
+      password: 'hash:fixture-password123',
       auth_version: 1,
     }),
-    findPasswordById: async () => ({ password: 'hash:password123', auth_version: 1 }),
+    findPasswordById: async () => ({ password: 'hash:fixture-password123', auth_version: 1 }),
     replacePassword: async () => true,
     create: async () => 2,
     update: async () => true,

@@ -7,12 +7,11 @@ import { USER_PUBLIC_FIELDS } from '../src/modules/users/models/user.model.ts';
 import { createDatabase } from '../src/shared/db/index.ts';
 
 type JsonRecord = Record<string, unknown>;
-type QueryParams = readonly unknown[];
+import { sql, sqlIdentifier, sqlList, type SqlStatement } from '../src/shared/db/sql.ts';
 
 interface QueryDefinition {
   readonly name: string;
-  readonly sql: string;
-  readonly params: QueryParams;
+  readonly statement: SqlStatement;
 }
 
 interface RequiredIndexSpec {
@@ -96,7 +95,7 @@ interface ExplainOptions {
 }
 
 interface DatabaseAdapter {
-  query(sql: string, params?: QueryParams): Promise<unknown>;
+  query(statement: SqlStatement): Promise<unknown>;
   close(): Promise<void>;
 }
 
@@ -109,43 +108,36 @@ type PlanRule = (context: PlanRuleContext, warnings: PlanWarning[]) => void;
 
 const REPORT_PATH = fileURLToPath(new URL('../coverage/query-plans.json', import.meta.url));
 
-const PUBLIC_COLUMNS = USER_PUBLIC_FIELDS.join(', ');
+const PUBLIC_COLUMNS = sqlList(USER_PUBLIC_FIELDS.map(sqlIdentifier));
 
-function defineQuery(name: string, sql: string, params: readonly unknown[]): QueryDefinition {
-  return Object.freeze({
-    name,
-    sql: sql.trim(),
-    params: Object.freeze([...params]),
-  });
+function defineQuery(name: string, statement: SqlStatement): QueryDefinition {
+  return Object.freeze({ name, statement });
 }
 
 const QUERIES: readonly QueryDefinition[] = Object.freeze([
   defineQuery(
     'cursor pagination',
-    `SELECT ${PUBLIC_COLUMNS}
+    sql`SELECT ${PUBLIC_COLUMNS}
      FROM user
-     WHERE id > ?
+     WHERE id > ${0}
      ORDER BY id ASC
-     LIMIT ?`,
-    [0, 100],
+     LIMIT ${100}`,
   ),
 
   defineQuery(
     'username lookup',
-    `SELECT ${PUBLIC_COLUMNS}
+    sql`SELECT ${PUBLIC_COLUMNS}
      FROM user
-     WHERE username = ?
+     WHERE username = ${'benchmark_nonexistent'}
      LIMIT 1`,
-    ['benchmark_nonexistent'],
   ),
 
   defineQuery(
     'credentials email lookup',
-    `SELECT ${PUBLIC_COLUMNS}, password
+    sql`SELECT ${PUBLIC_COLUMNS}, password
      FROM user
-     WHERE email = ?
+     WHERE email = ${'benchmark@example.invalid'}
      LIMIT 1`,
-    ['benchmark@example.invalid'],
   ),
 ]);
 
@@ -377,13 +369,13 @@ async function readTraditionalPlan(
   db: DatabaseAdapter,
   query: QueryDefinition,
 ): Promise<PlanInspectionResult> {
-  const rows = await db.query(`EXPLAIN FORMAT=TRADITIONAL ${query.sql}`, query.params);
+  const rows = await db.query(sql`EXPLAIN FORMAT=TRADITIONAL ${query.statement}`);
 
   return inspectPlan(query.name, rows);
 }
 
 async function readJsonPlan(db: DatabaseAdapter, query: QueryDefinition): Promise<JsonRecord> {
-  const rows = await db.query(`EXPLAIN FORMAT=JSON ${query.sql}`, query.params);
+  const rows = await db.query(sql`EXPLAIN FORMAT=JSON ${query.statement}`);
 
   const value = extractExplainValue(rows);
 
@@ -397,7 +389,7 @@ async function readJsonPlan(db: DatabaseAdapter, query: QueryDefinition): Promis
 }
 
 async function readRuntimePlan(db: DatabaseAdapter, query: QueryDefinition): Promise<string> {
-  const rows = await db.query(`EXPLAIN ANALYZE FORMAT=TREE ${query.sql}`, query.params);
+  const rows = await db.query(sql`EXPLAIN ANALYZE FORMAT=TREE ${query.statement}`);
 
   const plan = extractExplainValue(rows);
 
@@ -496,7 +488,7 @@ export async function runExplain(
     throw new Error('A valid database adapter is required');
   }
 
-  const indexRows = await db.query('SHOW INDEX FROM user');
+  const indexRows = await db.query(sql`SHOW INDEX FROM user`);
 
   const indexes = normalizeIndexes(indexRows);
   const issues = validateIndexes(indexes);
@@ -614,7 +606,7 @@ async function runCli(): Promise<void> {
 
   rmSync(REPORT_PATH, { force: true });
 
-  const db = createDatabase(loadConfig().db) as unknown as DatabaseAdapter;
+  const db = createDatabase(loadConfig().db);
 
   let operationFailed = false;
   let operationError: unknown;

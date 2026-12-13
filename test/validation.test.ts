@@ -25,7 +25,7 @@ interface MockValidatorRequest {
   body?: unknown;
 }
 
-const DEFAULT_PAGINATION: ListOptions = Object.freeze({ limit: 100, after: 0 });
+const DEFAULT_PAGINATION: ListOptions = Object.freeze({ limit: 101, after: 0 });
 
 test('controller supplies default pagination when query validation did not supply fields', async () => {
   const controller = createUserController({

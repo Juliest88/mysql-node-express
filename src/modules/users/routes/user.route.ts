@@ -19,6 +19,7 @@ interface UserRouterDependencies {
   controller: UserController;
   auth: RequireAuthMiddleware;
   registerLimiter: RequestHandler;
+  authenticatedLimiter: RequestHandler;
 }
 
 /**
@@ -28,11 +29,12 @@ export function createUserRouter({
   controller,
   auth,
   registerLimiter,
+  authenticatedLimiter,
 }: UserRouterDependencies): Router {
   const router = Router({ mergeParams: true });
 
-  const requireAuth = auth();
-  const requireAdmin = auth(USER_ROLE.ADMIN);
+  const requireAuth = [auth(), authenticatedLimiter];
+  const requireAdmin = [auth(USER_ROLE.ADMIN), authenticatedLimiter];
 
   // Public authentication & onboarding routes
   router.post('/', registerLimiter, createUserSchema, requireValidRequest, controller.register);

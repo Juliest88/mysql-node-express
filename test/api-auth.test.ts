@@ -49,7 +49,7 @@ test('login limits a normalized account across IPs after validation, including u
     api
       .post(`${USERS_BASE}/login`)
       .set('X-Forwarded-For', address)
-      .send({ email, password: 'password123' });
+      .send({ email, password: 'fixture-password123' });
 
   await api.post(`${USERS_BASE}/login`).send({ email: 'missing@example.com' }).expect(400);
   for (let index = 1; index <= 5; index++) {
@@ -57,6 +57,8 @@ test('login limits a normalized account across IPs after validation, including u
   }
 
   const limited = await login('missing@example.com', '192.0.2.6').expect(429);
+  assert.deepEqual(limited.body, { type: 'error', status: 429, message: 'Too many requests' });
+  assert.match(limited.headers['content-type'] ?? '', /application\/json/);
   assert.match(limited.headers['ratelimit-policy'] ?? '', /"login-account"; q=5; w=300/);
   const retryAfter = Number(limited.headers['retry-after']);
   assert.ok(retryAfter > 0 && retryAfter <= 300);
@@ -71,7 +73,7 @@ test('login retains the IP quota when every request targets a different account'
   const login = (index: number) =>
     api
       .post(`${USERS_BASE}/login`)
-      .send({ email: `account-${index}@example.com`, password: 'password123' });
+      .send({ email: `account-${index}@example.com`, password: 'fixture-password123' });
 
   for (let index = 1; index <= 10; index++) await login(index).expect(401);
   await login(11).expect(429);
@@ -101,7 +103,7 @@ test('login account keys are digests and a store failure stops authentication', 
 
   const api = supertest(app);
   const login = (email: string) =>
-    api.post(`${USERS_BASE}/login`).send({ email, password: 'password123' });
+    api.post(`${USERS_BASE}/login`).send({ email, password: 'fixture-password123' });
   await login(' Alice@Example.com ').expect(503, {
     type: 'error',
     status: 503,
@@ -116,6 +118,30 @@ test('login account keys are digests and a store failure stops authentication', 
   assert.match(first, /^ratelimit:login-account:[a-f0-9]{64}$/);
   assert.equal(first, normalized);
   assert.notEqual(first, other);
+});
+
+test('new passwords require fifteen characters while legacy credentials can still log in', async () => {
+  const app = createTestApp({
+    findCredentials: async () => ({
+      ...MEMBER_USER,
+      password: 'hash:legacy123',
+      auth_version: 1,
+    }),
+  });
+  const api = supertest(app);
+  const password = 'a'.repeat(14);
+  await api
+    .post(USERS_BASE)
+    .send({ ...VALID_REGISTRATION, password, confirm_password: password })
+    .expect(400);
+  await api
+    .post(USERS_BASE)
+    .send({ ...VALID_REGISTRATION, password: 'a'.repeat(15), confirm_password: 'a'.repeat(15) })
+    .expect(202);
+  await api
+    .post(`${USERS_BASE}/login`)
+    .send({ email: MEMBER_USER.email, password: 'legacy123' })
+    .expect(200);
 });
 
 test('registration rejects role injection and password mismatch', async () => {
@@ -184,8 +210,8 @@ test('registration does not swallow infrastructure failures', async () => {
 
 test('real password and JWT adapters support authentication', async () => {
   const passwords = await createPasswordService(10);
-  const hash = await passwords.hash('password123');
-  assert.ok(await passwords.compare('password123', hash));
+  const hash = await passwords.hash('fixture-password123');
+  assert.ok(await passwords.compare('fixture-password123', hash));
   assert.equal(await passwords.compare('wrong', hash), false);
   assert.equal(await passwords.compare('wrong', undefined), false);
 
@@ -222,7 +248,7 @@ test('registration never reads an account back and rejects malformed bodies', as
 
 test('login validates its own fields, normalizes email, and preserves password bytes', async () => {
   const lookups: string[] = [];
-  const password = '  password123  ';
+  const password = '  fixture-password123  ';
   const api = supertest(
     createTestApp({
       findCredentials: async (email) => {
@@ -252,7 +278,7 @@ test('credential updates revoke prior sessions and expose aggregate auth metrics
   let account: TestAccount = {
     ...MEMBER_USER,
     email: VALID_REGISTRATION.email,
-    password: 'hash:password123',
+    password: 'hash:fixture-password123',
     auth_version: 1,
   };
   const updatedPassword = 'replacement-secret';
