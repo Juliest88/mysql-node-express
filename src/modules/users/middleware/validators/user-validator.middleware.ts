@@ -27,6 +27,7 @@ const CONSTRAINTS = {
   roles: USER_ROLES,
 } as const;
 
+const ROLE_ERROR = `role must be one of: ${CONSTRAINTS.roles.join(', ')}`;
 const CREATE_FIELDS = [...USER_CREATE_FIELDS, 'confirm_password'] as const;
 const UPDATE_FIELDS = [...USER_MUTABLE_FIELDS, 'confirm_password'] as const;
 
@@ -113,9 +114,12 @@ export const updateUserSchema: ValidationChain[] = [
   ...buildUserFieldRules({ partial: true }),
   body('role')
     .optional()
+    .isString()
+    .withMessage(ROLE_ERROR)
+    .bail()
     .customSanitizer((role: unknown) => (role === 'SuperUser' ? USER_ROLE.MEMBER : role))
     .isIn(CONSTRAINTS.roles)
-    .withMessage(`role must be one of: ${CONSTRAINTS.roles.join(', ')}`),
+    .withMessage(ROLE_ERROR),
 ];
 
 export const updateProfileSchema: ValidationChain[] = [

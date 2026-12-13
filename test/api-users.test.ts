@@ -6,6 +6,7 @@ import supertest from 'supertest';
 import { createUserController } from '../src/modules/users/controllers/user.controller.ts';
 import type { PublicUser } from '../src/modules/users/models/user.types.ts';
 import type { UserUseCases } from '../src/modules/users/services/user.ports.ts';
+import { UserService } from '../src/modules/users/services/user.service.ts';
 import type { UserPage } from '../src/modules/users/services/user.types.ts';
 import {
   ADMIN_USER,
@@ -183,6 +184,35 @@ test('normalizes international email domains consistently across registration, u
   assert.deepEqual(emails, [normalized, normalized, normalized]);
 });
 
+test('invalid roles stop at the admin PATCH boundary before any update', async (t) => {
+  const service = t.mock.method(UserService.prototype, 'adminUpdate');
+  const update = t.mock.fn(async () => true);
+  const api = supertest(createTestApp({ update }));
+  for (const role of [
+    [],
+    ['Member'],
+    ['Admin', 'Member'],
+    ['Member', 1],
+    ['SuperUser'],
+    {},
+    1,
+    null,
+    false,
+    'Other',
+  ]) {
+    await withBearer(api.patch(`${USERS_BASE}/id/2`))
+      .send({ role })
+      .expect(400, {
+        type: 'error',
+        status: 400,
+        message: 'Validation failed',
+        details: [{ field: 'role', message: 'role must be one of: Admin, Member' }],
+      });
+  }
+  assert.equal(service.mock.callCount(), 0);
+  assert.equal(update.mock.callCount(), 0);
+});
+
 test('admin cannot delete or demote their own account; old ordinary roles normalize at the boundary', async () => {
   let updates: unknown;
   const api = supertest(
@@ -200,10 +230,13 @@ test('admin cannot delete or demote their own account; old ordinary roles normal
     .expect(409);
   assert.equal(updates, undefined);
 
-  await withBearer(api.patch(`${USERS_BASE}/id/2`))
-    .send({ role: 'SuperUser' })
-    .expect(200);
-  assert.deepEqual(updates, { role: 'Member' });
+  for (const role of ['Admin', 'Member', 'SuperUser']) {
+    updates = undefined;
+    await withBearer(api.patch(`${USERS_BASE}/id/2`))
+      .send({ role })
+      .expect(200);
+    assert.deepEqual(updates, { role: role === 'SuperUser' ? 'Member' : role });
+  }
 });
 
 test('members update only their own public profile fields', async () => {

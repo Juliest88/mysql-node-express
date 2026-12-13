@@ -6,9 +6,9 @@
 
 ## Decision and remediation order
 
-**F-01 remains open; the proposed automatic isolation and fixed Docker paths were reverted by maintainer decision.** F-03 and F-08 are implemented and verified locally. Verify independent control of the API compatibility gate in parallel. No critical defect, production incident or successful authorization bypass was demonstrated. Keep the modular monolith and its existing transaction boundaries.
+**F-01 remains open; the proposed automatic isolation and fixed Docker paths were reverted by maintainer decision.** F-03, F-04, F-08 and F-17 are implemented and verified locally. Verify independent control of the API compatibility gate in parallel. No critical defect, production incident or successful authorization bypass was demonstrated. Keep the modular monolith and its existing transaction boundaries.
 
-The two revisions diverge from `a41c13c`. GitHub comparison and local Git show only policy and documentation changes on each side. No executable change retires an earlier finding. This pass corrects the scope of F-09, expands F-05 and F-08, separates decisions from defects and adds F-17 through F-21. The findings describe the audited revision. The F-01 status below records an attempted remediation and its subsequent rollback. F-03 and F-08 record subsequent local fixes. Other fixes remain proposals.
+The two revisions diverge from `a41c13c`. GitHub comparison and local Git show only policy and documentation changes on each side. No executable change retires an earlier finding. This pass corrects the scope of F-09, expands F-05 and F-08, separates decisions from defects and adds F-17 through F-21. The findings describe the audited revision. The F-01 status below records an attempted remediation and its subsequent rollback. F-03, F-04, F-08 and F-17 record subsequent local fixes. Other fixes remain proposals.
 
 | Order | ID   | Severity            | Effort       | Evidence and action                                                     |
 | ----- | ---- | ------------------- | ------------ | ----------------------------------------------------------------------- |
@@ -16,12 +16,12 @@ The two revisions diverge from `a41c13c`. GitHub comparison and local Git show o
 | P0    | F-03 | High                | S            | Verified locally. Enforce separate production migration credentials     |
 | P0    | F-02 | High if unprotected | S to verify  | Verify policy ownership and effective enforcement separately            |
 | P1    | F-08 | Medium              | M            | Verified locally. Load migration settings from one database environment |
-| P1    | F-04 | Medium              | S            | Reject array roles before the service                                   |
+| P1    | F-04 | Medium              | S            | Verified locally. Reject invalid roles before admin updates             |
 | P1    | F-09 | Medium              | M            | Align documented request constraints with validation                    |
 | P1    | F-06 | Medium              | M            | Validate metadata before schema decisions                               |
 | P1    | F-05 | Medium              | L            | Verify schema postconditions after F-06                                 |
 | P1    | F-07 | Medium              | S            | Classify pool capacity failures at acquisition                          |
-| P1    | F-17 | Medium              | S            | Restrict externally supplied 4xx diagnostics                            |
+| P1    | F-17 | Medium              | S            | Verified locally. Suppress external 4xx messages and details            |
 | P2    | F-21 | Low                 | S            | Ensure every accepted JWT lifetime works at signing time                |
 | P2    | F-18 | Low                 | S            | Verify MySQL and Redis readiness results                                |
 | P2    | F-19 | Low                 | S            | Stop cleanup on malformed driver counts                                 |
@@ -106,23 +106,15 @@ Reviewed AGENTS.md, all nine companion documents under docs/, the original repor
 
 **Regression and acceptance evidence.** Before implementation, padded production exposed a configuration diagnostic and passed the schema guard. The subprocess test trapped network calls. Afterward, `test/lifecycle.test.ts` and `test/migration-config.test.ts` confirmed both production spellings redact startup details and reject schema upgrades before connection. Missing, partial, blank or identical migration credentials, missing runtime identity, invalid mode, missing or unreadable CA and invalid migration timeouts all failed with zero connection factory calls. Synthetic production options retained certificate and identity verification, disabled multiple statements and excluded pool settings.
 
-### F-04. Role validation accepts arrays for a scalar field
+### F-04. Scalar role validation
 
-**P1 · Medium · Mandatory · Reproduced validation defect**
+**P1 · Medium · Implemented and verified locally on the working tree based on `441d6bc`.**
 
-**References.** `src/modules/users/middleware/validators/user-validator.middleware.ts:111–119`, `src/modules/users/controllers/user.controller.ts:18–25,77–85`, `src/modules/users/repositories/user.repository.ts:44–55`, `src/config/openapi.json:696–700`.
+**Cause and evidence.** Membership checks validated arrays element by element. Before the fix, the new admin PATCH regression sent an empty array and received 200 from the fixture-backed API. The real repository had a separate guard that would reject the invalid role late. No privilege escalation was demonstrated.
 
-**Evidence.** The actual validation chains returned zero errors for `["Member"]`, `[]` and `["Admin", "Member"]`. Matched data retained the arrays. The controller assumes UpdateUserInput and the repository rejects invalid roles with TypeError.
+**Fix.** In `src/modules/users/middleware/validators/user-validator.middleware.ts`, the optional role chain requires a string and stops on failure before alias normalization or membership validation. Omitted roles remain valid. Both checks use the existing role error message. Authorization and the repository guard are unchanged.
 
-**Root cause.** Membership validation runs without first enforcing a scalar string. The controller's generic type does not validate runtime input.
-
-**Impact.** Invalid requests can reach persistence validation and surface as 500 instead of 400. The independent repository guard still rejects invalid roles. No privilege escalation was demonstrated.
-
-**Recommended solution.** Require a string and stop on failure before applying the legacy alias sanitizer and role membership check. Retain the repository guard.
-
-**Regression tests.** Exercise empty, one-element and mixed arrays, objects, numbers and null through the admin PATCH route. Verify Admin, Member and the SuperUser alias. Assert no update call for invalid input.
-
-**Acceptance criteria.** Every invalid shape returns the standard 400 envelope before mutation. Valid strings retain existing authorization and normalization behavior.
+**Regression results.** `test/api-users.test.ts` verifies the exact 400 validation envelope for empty, single-value, multiple-value and mixed arrays, objects, numbers, null, booleans and unrecognized strings. Neither the admin update service nor the repository update ran for these requests. Admin and Member pass unchanged, SuperUser becomes Member, and self-demotion remains forbidden. Shared gate results appear under F-17.
 
 ### F-05. Migration completion omits refresh-token and audit schema checks
 
@@ -326,13 +318,26 @@ A separate instance of the same rule appears in `src/shared/middleware/rate-limi
 
 ## Additional findings from the second pass
 
-### F-17. Unrecognized client errors expose their own diagnostics
+### F-17. Protect client errors from diagnostic disclosure
 
-**P1 · Medium · Confirmed security standard gap.** `src/shared/middleware/error.middleware.ts:72–111` accepts numeric status fields and forwards arbitrary 4xx messages and array details. The 20-item cap limits count only. `test/error.middleware.test.ts:98–120` explicitly expects this behavior. An in-memory call with a plain object carrying status 422, message “fixture” and details containing “diagnostic” returned both strings verbatim. A dependency passing internal context through this shape could disclose it. No real secret exposure was observed. This conflicts with `docs/security-standards.md:3–6`.
+**P1 · Medium · Implemented and verified locally on the working tree based on `441d6bc`.**
 
-**Regression tests.** Inject unknown 4xx errors with distinctive private text in both fields, including nested details. Cover malformed JSON, oversized bodies, known domain errors, validation details, 429 and existing 5xx sanitization.
+**Cause and evidence.** The middleware accepted an HTTP status as sufficient reason to return external messages and array details. Before implementation, two new regressions reproduced disclosure of a synthetic 422 message with nested private data and passthrough of private parser details. No actual disclosure incident was observed.
 
-**Acceptance criteria.** Only reviewed application errors and explicitly mapped parser errors supply public text. Unknown 4xx errors preserve the appropriate status and envelope with a generic message and no external details. Keep approved validation messages and their cap. Update the tests that currently require passthrough.
+**Fix.** `src/shared/middleware/error.middleware.ts` preserves valid status codes and the error envelope. Unknown 4xx failures return `Request failed` without details. Malformed JSON and oversized bodies retain fixed public messages. Only recognized HttpException, DomainError and InfrastructureError instances supply application messages. Only client-side HttpException instances can supply details, still limited to 20 in order. The 5xx and 503 sanitization paths take precedence. Application callers must continue to construct these trusted errors using safe text.
+
+**Regression results.** `test/error.middleware.test.ts` covers plain objects, a spoofed exception name, statusCode on an Error, inherited property names, private nested data, parser overrides, domain and database errors, 429, detail ordering and sanitized server failures. The F-04 route regression independently confirms legitimate validation details still reach clients.
+
+**Local verification for F-04 and F-17**
+
+| Check                                                   | Result                                                                                                                                                                         |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `make verify`                                           | 258 tests passed, zero failed or skipped. Application line, branch and function coverage each reached 100%. npm audit reported zero vulnerabilities.                           |
+| `make architecture-parity`                              | All 16 fixtures passed. Dependency Cruiser reported no violations across 85 modules and 233 dependencies.                                                                      |
+| `make dead-code`, `make duplicates`, `make conventions` | Passed. Two existing clones, 25 lines (0.15%).                                                                                                                                 |
+| Disposable MySQL 8.4 and Redis 8                        | All 19 integration tests passed without skips. The run used generated credentials and verified loopback mappings. Docker removed the temporary containers, volume and network. |
+
+No coverage policy, integration orchestration or infrastructure files changed. These results are local. Remote CI has not run this working tree.
 
 ### F-18. Readiness accepts invalid dependency probe results
 
@@ -373,7 +378,7 @@ A separate instance of the same rule appears in `src/shared/middleware/rate-limi
 ## Reassessed and closed observations
 
 - **F-15 and F-16 leave the remediation backlog.** Rotation complexity in `src/modules/auth/repositories/refresh-token.repository.ts:77–170` reflects separate reuse revocation and exact-replacement recovery. No incorrect replay was established. Retain the account lock, family deadline and bounded recovery. CI jscpd measured two test clones, 25 lines across 108 files (0.15%). The overlap in `integration/refresh-token.test.ts:148–160,190–201,217–227` does not establish duplicated business policy. Neither warrants a standalone refactor.
-- **Authorization.** Role arrays fail the repository guard before SQL. F-04 affects validation and error classification. Refresh and logout use body tokens (`src/modules/auth/routes/auth.route.ts:35–39`), so empty Bearer requirements alone do not indicate missing authentication. Middleware checks credential version at request time and administrative writes recheck role under lock (`src/modules/auth/middleware/auth.middleware.ts:50–65`, `src/modules/users/repositories/user.repository.ts:73–95`). Whether to cancel already authorized in-flight requests after a credential change remains a policy decision.
+- **Authorization.** The F-04 route guard now rejects role arrays before the update service. The repository guard remains in place. Refresh and logout use body tokens (`src/modules/auth/routes/auth.route.ts:35–39`), so empty Bearer requirements alone do not indicate missing authentication. Middleware checks credential version at request time and administrative writes recheck role under lock (`src/modules/auth/middleware/auth.middleware.ts:50–65`, `src/modules/users/repositories/user.repository.ts:73–95`). Whether to cancel already authorized in-flight requests after a credential change remains a policy decision.
 - **Architecture and SQL.** `src/server.ts:177–200` and `src/composition.ts:15–37` assemble use cases through ports. The SQL builder registers statements, adapters bind values and user updates validate column names before construction (`src/shared/db/sql.ts`, `src/modules/users/repositories/user.repository.ts:42–60,215–231`). Reviewed migration files use a separate raw executor. The scoped scanner annotations alone do not establish injection. Preserve this separation and the existing type ownership.
 - **Performance.** F-11 establishes variable work only. The expiry index and scheduled batch limits do not cap login deletion. For the comparison record fixture distribution, warm-up, concurrency, duration, throughput, p50/p95/p99, lock waits, affected rows and errors including 429s. Separate business requests from cached readiness. No benchmark or index change is justified by a complexity score alone.
 
