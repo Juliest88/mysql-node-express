@@ -515,7 +515,7 @@ make image
 
 The Dockerfile shares a Node base between the dependency and runtime stages, compiles TypeScript in a build stage, and runs the compiled app as a non-root user with production dependencies only. The application validates production database TLS settings. Mount trusted CA files read-only, inject secrets at runtime, and run migrations separately before starting the API.
 
-GitHub Actions installs both locked dependency trees, runs validation and coverage, exports coverage artifacts, runs integration tests with MySQL and Redis, audits production dependencies, exports an SBOM and builds the image. A smoke check then runs that same image against the disposable CI services and verifies readiness, registration, login, token refresh, authenticated profile lookup and logout. It uses `NODE_ENV=test` for the CI services' local transport; it does not validate production TLS. Run `make image-smoke` only against a disposable Compose stack: the smoke registers a uniquely named test account. Dependabot checks root and tools npm dependencies, GitHub Actions and Docker images weekly, with a seven-day cooldown for version updates. Docker Node major upgrades require explicit review. Node type declarations are kept on major version 24, and the tooling TypeScript compiler is kept below version 7 until compatibility is verified. The quality run also produces the LCOV and HTML artifacts, avoiding a separate coverage test run. CI runs both architecture scanners. The API compatibility gate compares pull requests with their base commit, pushes with the previous commit, and newly created branches with the default branch. Waivers are read from the comparison baseline. OpenAPI lint starts with a local preflight, then runs Redocly once. CI also runs Knip dead-code detection and jscpd duplication checks. Other optional deep quality checks are available locally.
+GitHub Actions installs both locked dependency trees, runs validation and coverage, exports coverage artifacts, runs integration tests with MySQL and Redis, audits production dependencies, exports an SBOM and builds the image. A smoke check then runs that same image against the disposable CI services and verifies readiness, registration, login, token refresh, authenticated profile lookup and logout. It uses `NODE_ENV=test` for the CI services' local transport; it does not validate production TLS. Run `make image-smoke` only against a disposable Compose stack: the smoke registers a uniquely named test account. Dependabot checks root and tools npm dependencies, GitHub Actions and Docker images weekly, with a seven-day cooldown for version updates. Docker Node major upgrades require explicit review. Node type declarations are kept on major version 24, and the tooling TypeScript compiler is kept below version 7 until compatibility is verified. The quality run also produces the LCOV and HTML artifacts, avoiding a separate coverage test run. CI runs both architecture scanners. The API compatibility gate compares pull requests with their base commit, pushes with the previous commit, and newly created branches with the default branch. Waivers are read independently from the default branch policy: its PR base SHA, its previous tip on default-branch pushes, or its current remote tip for other branches. OpenAPI lint starts with a local preflight, then runs Redocly once. CI also runs Knip dead-code detection and jscpd duplication checks. Other optional deep quality checks are available locally.
 
 ## License
 
@@ -535,8 +535,11 @@ signals, not the authoritative audit record.
 
 ### Compatibility policy approvals
 
-The CI gate reads approved waivers only from the PR base commit, not from the
-proposed tree. Merge a policy-only PR containing narrowly scoped waivers before
+The CI gate reads waiver policy from the default branch, independently of
+feature-branch history. For PRs targeting the default branch it uses the PR
+base SHA; for pushes to the default branch it uses the previous tip. For
+other branches it uses the remote default-branch tip. Independent approval
+requires enforced default-branch protection and independent code owners. Merge a policy-only PR containing narrowly scoped waivers before
 submitting the API change; remove obsolete waivers in a later policy-only PR.
 For PR #84, the existing password-policy waiver needs this bootstrap step.
 Enable required reviews from code owners, stale-approval dismissal, required

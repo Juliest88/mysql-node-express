@@ -1,7 +1,7 @@
 import { DomainError } from '../../../shared/models/domain-error.ts';
 import { toUserSession } from '../dtos/auth.dto.ts';
-import type { AuthUseCases } from './auth.ports.ts';
-import type { AuthServiceDependencies, LoginInput, LoginResult } from './auth.types.ts';
+import type { AuthServiceDependencies, AuthUseCases } from './auth.ports.ts';
+import type { LoginInput, LoginResult } from './auth.types.ts';
 
 export class AuthService implements AuthUseCases {
   readonly #deps: AuthServiceDependencies;
