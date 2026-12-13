@@ -49,6 +49,23 @@ const port = 'src/modules/users/services/user.ports.ts';
 
 const cases = [
   {
+    name: 'application database adapter cannot import migration internals',
+    files: {
+      'src/shared/db/index.ts': "import './migrate.execute.ts';",
+      'src/shared/db/migrate.execute.ts': 'export {};',
+    },
+    diagnostic: /Forbidden dependency/,
+    rule: 'migration-boundary',
+  },
+  {
+    name: 'migration modules may import their own internals',
+    files: {
+      'src/shared/db/migrate.ts': "import './migrate.execute.ts';",
+      'src/shared/db/migrate.execute.ts': 'export {};',
+    },
+  },
+
+  {
     name: 'explicit type imports and type queries can use the public contract',
     files: {
       [controller]:

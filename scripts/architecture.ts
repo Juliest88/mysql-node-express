@@ -270,7 +270,8 @@ function validateLayerDependencies(
 
     // The statement builder is the only runtime DB dependency allowed in repositories.
     if (sourceLayer === 'repositories' && target === 'shared/db/sql.ts') continue;
-    if (target === 'shared/db/migrate.ts' && file !== target) {
+    const migrationModule = /^shared\/db\/migrate(?:\.[a-z-]+)?\.ts$/;
+    if (migrationModule.test(target) && !migrationModule.test(file)) {
       issues.push(`Forbidden dependency: ${file} -> ${target}`);
       continue;
     }

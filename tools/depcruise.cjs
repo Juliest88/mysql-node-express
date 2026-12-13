@@ -155,8 +155,14 @@ module.exports = {
     {
       name: 'migration-boundary',
       severity: 'error',
-      from: { path: '^src/', pathNot: '^src/shared/db/migrate\\.ts$' },
-      to: { path: '^src/shared/db/migrate\\.ts$' },
+      from: {
+        path: '^src/',
+        pathNot:
+          '^src/shared/db/migrate\\.(ts|execute\\.ts|handlers\\.ts|history\\.ts|schema\\.ts)$',
+      },
+      to: {
+        path: '^src/shared/db/migrate\\.(ts|execute\\.ts|handlers\\.ts|history\\.ts|schema\\.ts)$',
+      },
     },
     {
       name: 'no-runtime-cycles',
