@@ -12,10 +12,20 @@ export interface UserRepository {
   findById: (id: UserId) => Promise<PublicUser | null>;
   findByUsername: (username: string) => Promise<PublicUser | null>;
   create: (user: CreateUserInput) => Promise<number>;
-  update: (id: UserId, updates: UpdateUserInput) => Promise<boolean>;
+  update: (
+    id: UserId,
+    updates: UpdateUserInput,
+    actorId?: UserId,
+    requestId?: string,
+  ) => Promise<boolean>;
   findPasswordById: (id: UserId) => Promise<PasswordSnapshot | null>;
-  replacePassword: (id: UserId, version: number, hash: string) => Promise<boolean>;
-  delete: (id: UserId) => Promise<boolean>;
+  replacePassword: (
+    id: UserId,
+    version: number,
+    hash: string,
+    requestId?: string,
+  ) => Promise<boolean>;
+  delete: (id: UserId, actorId?: UserId, requestId?: string) => Promise<boolean>;
 }
 
 export interface UserUseCases {
@@ -23,8 +33,18 @@ export interface UserUseCases {
   byId(id: UserId): Promise<PublicUser>;
   byUsername(username: string): Promise<PublicUser>;
   register(input: CreateUserInput): Promise<void>;
-  adminUpdate(actorId: UserId, id: UserId, changes: UpdateUserInput): Promise<PublicUser>;
+  adminUpdate(
+    actorId: UserId,
+    id: UserId,
+    changes: UpdateUserInput,
+    requestId?: string,
+  ): Promise<PublicUser>;
   updateProfile(id: UserId, updates: UpdateProfileInput): Promise<PublicUser>;
-  changePassword(id: UserId, version: number, input: ChangePasswordInput): Promise<void>;
-  adminRemove(actorId: UserId, id: UserId): Promise<void>;
+  changePassword(
+    id: UserId,
+    version: number,
+    input: ChangePasswordInput,
+    requestId?: string,
+  ): Promise<void>;
+  adminRemove(actorId: UserId, id: UserId, requestId?: string): Promise<void>;
 }

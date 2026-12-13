@@ -41,7 +41,7 @@ const createProductionConfig = (overrides: Record<string, string | undefined> = 
       NODE_ENV: 'production',
       DB_PASSWORD,
       DB_TLS_CA: 'fixture-ca.pem',
-      REDIS_URL: 'rediss://redis.example.internal',
+      REDIS_URL: 'rediss://fixture:fixture@redis.example.internal',
       ...overrides,
     },
     { readFile: () => CERTIFICATE },
@@ -314,7 +314,7 @@ describe('Database transport security', () => {
       NODE_ENV: 'production',
       DB_PASSWORD,
       DB_TLS_CA: certificate,
-      REDIS_URL: 'rediss://redis.example.internal',
+      REDIS_URL: 'rediss://fixture:fixture@redis.example.internal',
     });
 
     assert.deepEqual(config.db.ssl, {
@@ -419,6 +419,10 @@ describe('Metrics configuration', () => {
 
 test('Redis defaults to memory outside production and validates Redis transport', () => {
   assert.equal(createConfig().redisUrl, undefined);
+  assert.throws(
+    () => createConfig({ REDIS_RATE_LIMIT_MODE: 'memory', REDIS_URL: 'redis://localhost' }),
+    /REDIS_URL must be unset/,
+  );
   assert.equal(
     createConfig({ REDIS_URL: 'redis://localhost:6379' }).redisUrl,
     'redis://localhost:6379',
@@ -427,21 +431,30 @@ test('Redis defaults to memory outside production and validates Redis transport'
     assert.throws(() => createConfig({ REDIS_URL: url }), /REDIS_URL/);
   }
   assert.throws(() => createProductionConfig({ REDIS_URL: 'redis://localhost' }), /rediss/);
+  assert.throws(
+    () => createProductionConfig({ REDIS_URL: 'rediss://localhost' }),
+    /Redis authentication/,
+  );
   assert.equal(
-    createProductionConfig({ REDIS_URL: 'rediss://localhost' }).redisUrl,
-    'rediss://localhost',
+    createProductionConfig({ REDIS_URL: 'rediss://fixture:fixture@localhost' }).redisUrl,
+    'rediss://fixture:fixture@localhost',
   );
 });
 
-test('production requires TLS Redis unless memory mode is explicitly selected', () => {
+test('production limits access token lifetime to one hour', () => {
+  assert.equal(createProductionConfig({ JWT_EXPIRES_IN: '1h' }).jwt.expiresIn, '1h');
+  assert.throws(() => createProductionConfig({ JWT_EXPIRES_IN: '2h' }), /one hour/);
+});
+
+test('production requires TLS Redis and rejects process-local quotas', () => {
   assert.throws(() => createProductionConfig({ REDIS_URL: undefined }), /REDIS_URL is required/);
-  assert.equal(
-    createProductionConfig({ REDIS_URL: undefined, REDIS_RATE_LIMIT_MODE: 'memory' }).redisUrl,
-    undefined,
+  assert.throws(
+    () => createProductionConfig({ REDIS_URL: undefined, REDIS_RATE_LIMIT_MODE: 'memory' }),
+    /Redis is required in production/,
   );
   assert.throws(
     () => createProductionConfig({ REDIS_RATE_LIMIT_MODE: 'memory' }),
-    /REDIS_URL must be unset/,
+    /Redis is required in production/,
   );
   assert.throws(() => createConfig({ REDIS_RATE_LIMIT_MODE: 'redis' }), /REDIS_URL is required/);
   assert.throws(

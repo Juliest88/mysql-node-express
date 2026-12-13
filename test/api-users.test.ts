@@ -28,6 +28,24 @@ test('authentication and admin-only directory access', async () => {
   await withBearer(supertest(app).get(USERS_BASE)).expect(200);
 });
 
+test('authenticated quotas follow the account across different IP addresses', async () => {
+  const app = createTestApp(
+    {},
+    { disableRateLimit: false, trustProxy: ['loopback'], requestLimit: 2 },
+  );
+  const request = (ip: string, token: string) =>
+    withBearer(supertest(app).get(`${USERS_BASE}/whoami`), token).set('X-Forwarded-For', ip);
+  await request('192.0.2.1', 'member').expect(200);
+  await request('192.0.2.2', 'member').expect(200);
+  await request('192.0.2.3', 'member').expect(429, {
+    type: 'error',
+    status: 429,
+    message: 'Too many requests',
+  });
+  const admin = await request('192.0.2.3', 'admin').expect(200);
+  assert.deepEqual(admin.body, ADMIN_USER);
+});
+
 test('pagination uses sanitized integers and validates bounds', async () => {
   let captured: UserPage | undefined;
   const app = createTestApp({
@@ -38,12 +56,52 @@ test('pagination uses sanitized integers and validates bounds', async () => {
   });
 
   await withBearer(supertest(app).get(`${USERS_BASE}?limit=5&after=2`)).expect(200);
-  assert.deepEqual(captured, { limit: 5, after: 2 });
+  assert.deepEqual(captured, { limit: 6, after: 2 });
 
   await withBearer(supertest(app).get(USERS_BASE)).expect(200);
-  assert.deepEqual(captured, { limit: 100, after: 0 });
+  assert.deepEqual(captured, { limit: 101, after: 0 });
 
   await withBearer(supertest(app).get(`${USERS_BASE}?limit=101`)).expect(400);
+});
+
+test('pagination keeps the array contract and advertises only a real next page', async () => {
+  const app = createTestApp({
+    list: async ({ after }) => (after === 0 ? [ADMIN_USER, MEMBER_USER] : [MEMBER_USER]),
+  });
+  const api = supertest(app);
+  const first = await withBearer(api.get(`${USERS_BASE}?limit=1`)).expect(200, [ADMIN_USER]);
+  assert.equal(first.headers.link, '<?limit=1&after=1>; rel="next"');
+  const last = await withBearer(api.get(`${USERS_BASE}?limit=1&after=1`)).expect(200, [
+    MEMBER_USER,
+  ]);
+  assert.equal(last.headers.link, undefined);
+});
+
+test('security audit events contain actor and target IDs but never credential values', async () => {
+  const events: unknown[] = [];
+  const app = createTestApp(
+    {},
+    {
+      logger: {
+        info(message, details) {
+          if (message === 'Security audit') events.push(details);
+        },
+        warn() {},
+        error() {},
+      },
+    },
+  );
+  const api = supertest(app);
+  const password = 'new-fixture-password';
+  await withBearer(api.patch(`${USERS_BASE}/id/2`))
+    .send({ password, confirm_password: password })
+    .expect(200);
+  await withBearer(api.delete(`${USERS_BASE}/id/2`)).expect(204);
+  assert.equal(events.length, 2);
+  assert.match(JSON.stringify(events), /"actorId":1,"targetId":2/);
+  assert.match(JSON.stringify(events), /admin.user.updated/);
+  assert.match(JSON.stringify(events), /admin.user.deleted/);
+  assert.doesNotMatch(JSON.stringify(events), /new-fixture-password/);
 });
 
 test('admin mutations and lookups return documented status codes', async () => {
@@ -98,7 +156,7 @@ test('normalizes international email domains consistently across registration, u
     },
     findCredentials: async (value) => {
       emails.push(value);
-      return { ...MEMBER_USER, auth_version: 1, password: 'hash:password123' };
+      return { ...MEMBER_USER, auth_version: 1, password: 'hash:fixture-password123' };
     },
   });
 
@@ -183,7 +241,7 @@ test('members update only their own public profile fields', async () => {
 });
 
 test('self-service password change validates the current password and invalidates the old access token', async () => {
-  let credential = { password: 'hash:password123', auth_version: 1 };
+  let credential = { password: 'hash:fixture-password123', auth_version: 1 };
   let writes = 0;
   const app = createTestApp({
     findAuthUser: async (id) =>
@@ -195,7 +253,7 @@ test('self-service password change validates the current password and invalidate
     replacePassword: async (id, version, password) => {
       assert.equal(id, MEMBER_USER.id);
       assert.equal(version, credential.auth_version);
-      assert.equal(password, 'hash:new-password123');
+      assert.equal(password, 'hash:new-fixture-password123');
       writes++;
       credential = { password, auth_version: version + 1 };
       return true;
@@ -204,9 +262,9 @@ test('self-service password change validates the current password and invalidate
   const sendPassword = (body: object) =>
     withBearer(supertest(app).patch(`${USERS_BASE}/me/password`), 'member').send(body);
   const input = {
-    current_password: 'password123',
-    password: 'new-password123',
-    confirm_password: 'new-password123',
+    current_password: 'fixture-password123',
+    password: 'new-fixture-password123',
+    confirm_password: 'new-fixture-password123',
   };
 
   await supertest(app).patch(`${USERS_BASE}/me/password`).send(input).expect(401);
@@ -233,7 +291,7 @@ test('simultaneous self-service password changes never overwrite the committed w
     findPasswordById: async () => {
       if (++compareReads === 2) readTogether.resolve();
       await readTogether.promise;
-      return { password: 'hash:password123', auth_version: 1 };
+      return { password: 'hash:fixture-password123', auth_version: 1 };
     },
     replacePassword: async (_id, expectedVersion) => {
       if (expectedVersion !== authVersion) return false;
@@ -243,7 +301,7 @@ test('simultaneous self-service password changes never overwrite the committed w
   });
   const changeTo = (password: string) =>
     withBearer(supertest(app).patch(`${USERS_BASE}/me/password`), 'member').send({
-      current_password: 'password123',
+      current_password: 'fixture-password123',
       password,
       confirm_password: password,
     });
@@ -254,14 +312,14 @@ test('simultaneous self-service password changes never overwrite the committed w
 
 test('a credential change during password snapshot loading requires signing in again', async () => {
   const app = createTestApp({
-    findPasswordById: async () => ({ password: 'hash:password123', auth_version: 2 }),
+    findPasswordById: async () => ({ password: 'hash:fixture-password123', auth_version: 2 }),
     replacePassword: async () => assert.fail('must not write with a stale session'),
   });
   await withBearer(supertest(app).patch(`${USERS_BASE}/me/password`), 'member')
     .send({
-      current_password: 'password123',
-      password: 'new-password123',
-      confirm_password: 'new-password123',
+      current_password: 'fixture-password123',
+      password: 'new-fixture-password123',
+      confirm_password: 'new-fixture-password123',
     })
     .expect(401);
 });

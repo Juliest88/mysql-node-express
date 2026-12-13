@@ -12,6 +12,7 @@ import {
 import { createTokenService } from '../src/modules/auth/infrastructure/auth.adapters.ts';
 import { createRefreshTokenRepository } from '../src/modules/auth/repositories/refresh-token.repository.ts';
 import { RefreshTokenService } from '../src/modules/auth/services/refresh-token.service.ts';
+import { InfrastructureError } from '../src/shared/errors/infrastructure-error.ts';
 import { createApp } from './helpers/create-app.ts';
 
 type AppOptions = NonNullable<Parameters<typeof createApp>[0]>;
@@ -20,6 +21,7 @@ type RefreshStore = RefreshServiceOptions['repository'];
 type IssuedSession = Parameters<RefreshStore['issue']>[0];
 type RepoOptions = Parameters<typeof createRefreshTokenRepository>[0];
 type QueryFn = RepoOptions['query'];
+type Statement = Parameters<QueryFn>[0];
 type TransactionCallback = Parameters<RepoOptions['withTransaction']>[0];
 
 interface StoredSession extends IssuedSession {
@@ -159,7 +161,8 @@ test('refresh repository binds digests, serializes rotation, and commits family 
   let result: FakeRepoResult = {};
   let affectedRows = 1;
   const events: Array<QueryEvent | string> = [];
-  const query = (async (sql: string, args?: unknown[]): Promise<unknown> => {
+  const query = (async ({ text: sql, values }: Statement): Promise<unknown> => {
+    const args = [...values];
     events.push({ sql, args });
     if (sql.startsWith('SELECT user_id FROM')) return result.owner ? [result.owner] : [];
     if (sql.startsWith('SELECT auth_version')) return result.user ? [result.user] : [];
@@ -241,7 +244,8 @@ test('refresh repository revokes a family under the same account lock used by ro
   let userExists = false;
   let familyExists = false;
   let transactions = 0;
-  const query = (async (sql: string, args?: unknown[]) => {
+  const query = (async ({ text: sql, values }: Statement) => {
+    const args = [...values];
     events.push({ sql, args });
     if (sql.startsWith('SELECT user_id')) return ownerExists ? [{ user_id: 42 }] : [];
     if (sql.startsWith('SELECT id FROM user')) return userExists ? [{ id: 42 }] : [];
@@ -321,4 +325,75 @@ test('issued refresh tokens match the OpenAPI format and extra fields remain acc
     .post('/api/v1/users/logout')
     .send({ refresh_token: refresh.refresh_token, client_metadata: 'fixture' })
     .expect(204);
+});
+
+test('ambiguous rotation only reconciles the exact replacement and never retries the mutation', async () => {
+  const original = Buffer.alloc(32, 1);
+  const replacement = Buffer.alloc(32, 2);
+  const timeout = new InfrastructureError('DB_COMMAND_TIMEOUT', 'timeout');
+  const unavailable = new InfrastructureError('DB_UNAVAILABLE', 'offline');
+  const deadlock = new InfrastructureError('DB_DEADLOCK', 'deadlock');
+  for (const scenario of [
+    { failure: timeout, rows: [{ user_id: 42, auth_version: 2 }], success: true },
+    { failure: unavailable, rows: [], success: false },
+    { failure: timeout, rows: [{ user_id: 42 }], success: false },
+    { failure: timeout, rows: [{ auth_version: 2 }], success: false },
+    { failure: timeout, rows: null, success: false },
+    { failure: deadlock, rows: [], success: false },
+    { failure: new Error('other'), rows: [], success: false },
+  ]) {
+    let writes = 0;
+    let reconciliationReads = 0;
+    const repository = createRefreshTokenRepository({
+      query: (async (statement: Statement) => {
+        if (statement.text.startsWith('SELECT user_id FROM')) return [{ user_id: 42 }];
+        reconciliationReads++;
+        assert.deepEqual(statement.values, [replacement, original]);
+        assert.match(statement.text, /original.used = 1 AND replacement.used = 0/);
+        assert.match(statement.text, /user.auth_version = replacement.auth_version/);
+        if (scenario.rows === null) throw new Error('reconciliation unavailable');
+        return scenario.rows;
+      }) as QueryFn,
+      async withTransaction() {
+        writes++;
+        throw scenario.failure;
+      },
+    });
+    const rotation = repository.rotate(original, replacement);
+    if (scenario.success) assert.deepEqual(await rotation, { userId: 42, authVersion: 2 });
+    else await assert.rejects(rotation, (error) => error === scenario.failure);
+    assert.equal(writes, 1);
+    assert.equal(
+      reconciliationReads,
+      scenario.failure === timeout || scenario.failure === unavailable ? 1 : 0,
+    );
+  }
+});
+
+test('reuse revocation retries only the observed family after a transaction timeout', async () => {
+  const family = Buffer.alloc(16, 3);
+  const timeout = new InfrastructureError('DB_COMMAND_TIMEOUT', 'timeout');
+  let transactions = 0;
+  const statements: Statement[] = [];
+  const query = (async (statement: Statement) => {
+    statements.push(statement);
+    if (statement.text.startsWith('SELECT user_id FROM')) return [{ user_id: 42 }];
+    if (statement.text.startsWith('SELECT auth_version')) return [{ auth_version: 2 }];
+    if (statement.text.startsWith('SELECT user_id, auth_version'))
+      return [{ user_id: 42, auth_version: 2, family_id: family, used: 1 }];
+    return [];
+  }) as QueryFn;
+  const repository = createRefreshTokenRepository({
+    query,
+    async withTransaction<T>(work: TransactionCallback): Promise<T> {
+      const result = await work({ query });
+      if (++transactions === 1) throw timeout;
+      return result as T;
+    },
+  });
+  assert.equal(await repository.rotate(Buffer.alloc(32, 1), Buffer.alloc(32, 2)), null);
+  assert.equal(transactions, 2);
+  assert.deepEqual(statements.at(-1)?.values, [family, 42]);
+  assert.match(statements.at(-1)?.text ?? '', /DELETE FROM refresh_tokens/);
+  assert.ok(!statements.some((statement) => statement.text.startsWith('INSERT')));
 });

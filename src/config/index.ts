@@ -160,7 +160,7 @@ function validateJwtSecret(secret: string, algorithm: JwtAlgorithm) {
   }
 }
 
-function validateJwtExpiration(expiresIn: string) {
+function validateJwtExpiration(expiresIn: string, production: boolean) {
   const match = /^(\d+)([smhd])$/.exec(expiresIn);
 
   if (!match) {
@@ -173,6 +173,9 @@ function validateJwtExpiration(expiresIn: string) {
 
   if (!Number.isSafeInteger(seconds) || seconds <= 0) {
     throw new ConfigError('JWT_EXPIRES_IN must be a positive duration');
+  }
+  if (production && seconds > 3600) {
+    throw new ConfigError('JWT_EXPIRES_IN cannot exceed one hour in production');
   }
 }
 
@@ -209,7 +212,7 @@ function readLegacyJwtDeadline(read: EnvReader): number | undefined {
   return cutoff;
 }
 
-function loadJwtConfig(read: EnvReader) {
+function loadJwtConfig(read: EnvReader, production: boolean) {
   const algorithm = read.enumValue('JWT_ALGORITHM', DEFAULTS.jwtAlgorithm, JWT_ALGORITHMS);
 
   const secret = read.secret('SECRET_JWT');
@@ -219,7 +222,7 @@ function loadJwtConfig(read: EnvReader) {
     'JWT_EXPIRES_IN',
     DEFAULTS.jwtExpiresIn,
   ) as SignOptions['expiresIn'];
-  validateJwtExpiration(expiresIn as string);
+  validateJwtExpiration(expiresIn as string, production);
 
   return Object.freeze({
     secret,
@@ -344,6 +347,7 @@ function loadRedisUrl(read: EnvReader, production: boolean) {
   );
 
   if (mode === 'memory') {
+    if (production) throw new ConfigError('Redis is required in production');
     if (value) throw new ConfigError('REDIS_URL must be unset with REDIS_RATE_LIMIT_MODE=memory');
     return undefined;
   }
@@ -360,6 +364,9 @@ function loadRedisUrl(read: EnvReader, production: boolean) {
   }
   if (production && url.protocol !== 'rediss:') {
     throw new ConfigError('Production REDIS_URL must use rediss://');
+  }
+  if (production && !url.password) {
+    throw new ConfigError('Redis authentication is required in production');
   }
 
   return value;
@@ -413,7 +420,7 @@ export function loadConfig(
 
   const port = read.integer('PORT', DEFAULTS.port, 1, 65535);
   const db = loadDbConfig(read, production, readFile);
-  const jwt = loadJwtConfig(read);
+  const jwt = loadJwtConfig(read, production);
   const loginAccountKeySecret = read.secret('LOGIN_RATE_LIMIT_HMAC_SECRET');
   if (Buffer.byteLength(loginAccountKeySecret, 'utf8') < 32) {
     throw new ConfigError('LOGIN_RATE_LIMIT_HMAC_SECRET must be at least 32 bytes');

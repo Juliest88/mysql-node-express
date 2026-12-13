@@ -86,3 +86,25 @@ test('feature folders preserve layer boundaries for runtime imports and contract
     'Forbidden dependency: shared/models/error.ts -> shared/db/index.ts',
   ]);
 });
+
+test('SQL builder is the only repository runtime database dependency', () => {
+  assert.deepEqual(
+    checkFixture({
+      'modules/users/repositories/user.repository.ts':
+        "import { sql } from '../../../shared/db/sql.ts'; export const statement = sql;",
+      'shared/db/sql.ts': 'export const sql = 1;',
+    }),
+    [],
+  );
+  assert.deepEqual(
+    checkFixture({
+      'modules/users/repositories/user.repository.ts':
+        "import mysql from 'mysql2/promise'; import '../../../shared/db/migrate.ts';",
+      'shared/db/migrate.ts': 'export const migrate = 1;',
+    }),
+    [
+      'Forbidden dependency: modules/users/repositories/user.repository.ts -> shared/db/migrate.ts',
+      'Forbidden package in repositories: modules/users/repositories/user.repository.ts -> mysql2/promise',
+    ],
+  );
+});

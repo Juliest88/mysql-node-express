@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
+import { lstat, readdir, readFile } from 'node:fs/promises';
 
-import type { Connection, PoolConnection, QueryValues } from 'mysql2/promise';
+import type { Connection, PoolConnection } from 'mysql2/promise';
+
+import { assertStatement, sql, type SqlStatement } from './sql.ts';
 
 type DbConnection = PoolConnection | Connection;
 
@@ -86,12 +88,10 @@ const MIGRATION_HANDLERS: Partial<Record<string, MigrationHandler>> = {
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
-async function queryRows<T>(
-  connection: DbConnection,
-  sql: string,
-  params?: QueryValues,
-): Promise<T[]> {
-  const [rows] = params ? await connection.query(sql, params) : await connection.query(sql);
+async function queryRows<T>(connection: DbConnection, statement: SqlStatement): Promise<T[]> {
+  assertStatement(statement);
+  // Runtime-verified metadata statement; no raw SQL arguments are accepted.
+  const [rows] = await connection.execute(statement.text, [...statement.values]); // nosemgrep: javascript.lang.security.audit.sqli.node-mysql-sqli.node-mysql-sqli
   return rows as unknown as T[];
 }
 
@@ -130,8 +130,7 @@ async function withMigrationLock(
 
   const rows: LockRow[] = await queryRows(
     connection,
-    `SELECT GET_LOCK(?, ${LOCK_TIMEOUT_SECONDS}) AS acquired`,
-    [lock],
+    sql`SELECT GET_LOCK(${lock}, ${LOCK_TIMEOUT_SECONDS}) AS acquired`,
   );
   if (rows[0]?.acquired !== 1) {
     throw new Error('Migration lock unavailable');
@@ -140,7 +139,7 @@ async function withMigrationLock(
   try {
     await work();
   } finally {
-    await connection.query('SELECT RELEASE_LOCK(?)', [lock]);
+    await connection.execute('SELECT RELEASE_LOCK(?)', [lock]);
   }
 }
 
@@ -161,14 +160,19 @@ async function loadMigrations(migrationDirectory: URL): Promise<Migration[]> {
 
   return Promise.all(
     files.map(async (file) => {
-      const sql = await readFile(new URL(file, migrationDirectory), 'utf8');
+      const path = new URL(file, migrationDirectory);
+      if (!(await lstat(path)).isFile()) throw new Error('Migration must be a regular file');
+      const sql = await readFile(path, 'utf8');
       return { version: file.slice(0, -'.sql'.length), sql, checksum: digest(sql) };
     }),
   );
 }
 
 function loadHistory(connection: DbConnection): Promise<MigrationHistoryRow[]> {
-  return queryRows(connection, 'SELECT version, checksum FROM schema_migrations ORDER BY version');
+  return queryRows(
+    connection,
+    sql`SELECT version, checksum FROM schema_migrations ORDER BY version`,
+  );
 }
 
 /**
@@ -185,12 +189,18 @@ function validateHistory(history: MigrationHistoryRow[], migrations: Migration[]
   }
 }
 
+/** Raw SQL is confined to trusted migration files loaded above. */
+async function executeMigrationSql(connection: DbConnection, sql: string) {
+  // SQL comes only from reviewed regular migration files in the deployment artifact.
+  await connection.query(sql); // nosemgrep: javascript.lang.security.audit.sqli.node-mysql-sqli.node-mysql-sqli
+}
+
 async function applyMigration(connection: DbConnection, { version, sql, checksum }: Migration) {
   const handler = MIGRATION_HANDLERS[version];
   if (handler) {
     await handler(connection, sql);
   } else {
-    await connection.query(sql);
+    await executeMigrationSql(connection, sql);
   }
 
   await connection.execute('INSERT INTO schema_migrations (version, checksum) VALUES (?, ?)', [
@@ -202,7 +212,7 @@ async function applyMigration(connection: DbConnection, { version, sql, checksum
 async function applyUsersBaseline(connection: DbConnection, sql: string) {
   let columns = await getUserColumns(connection);
   if (!columns.size) {
-    await connection.query(sql);
+    await executeMigrationSql(connection, sql);
     columns = await getUserColumns(connection);
   }
 
@@ -219,12 +229,12 @@ async function applyAuthVersionMigration(connection: DbConnection, sql: string) 
   // MySQL DDL can commit before its history entry; skip a completed column addition on retry.
   const columns = await getUserColumns(connection);
   if (!columns.has('auth_version')) {
-    await connection.query(sql);
+    await executeMigrationSql(connection, sql);
   }
 }
 
 function getRoleIndex(connection: DbConnection): Promise<IndexRow[]> {
-  return queryRows(connection, "SHOW INDEX FROM user WHERE Key_name = 'ix_user_role_id'");
+  return queryRows(connection, sql`SHOW INDEX FROM user WHERE Key_name = 'ix_user_role_id'`);
 }
 
 function matchesRoleIndex(rows: IndexRow[]): boolean {
@@ -249,7 +259,7 @@ async function applyRoleIndexMigration(connection: DbConnection, sql: string) {
   // DDL may already be committed if recording migration history was interrupted.
   const index = await getRoleIndex(connection);
   if (!index.length) {
-    await connection.query(sql);
+    await executeMigrationSql(connection, sql);
   } else if (!matchesRoleIndex(index)) {
     throw new Error('Unsupported user role index definition');
   }
@@ -258,7 +268,7 @@ async function applyRoleIndexMigration(connection: DbConnection, sql: string) {
 async function getRoleColumn(connection: DbConnection) {
   const [column] = await queryRows<RoleColumnRow>(
     connection,
-    `SELECT COLUMN_TYPE AS type, COLUMN_DEFAULT AS defaultValue, IS_NULLABLE AS nullable
+    sql`SELECT COLUMN_TYPE AS type, COLUMN_DEFAULT AS defaultValue, IS_NULLABLE AS nullable
      FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user' AND COLUMN_NAME = 'role'`,
   );
@@ -290,13 +300,13 @@ async function applyRoleColumnMigration(
     throw new Error('Unsupported user role column definition');
   }
   await validateBeforeAlter?.(connection);
-  await connection.query(sql);
+  await executeMigrationSql(connection, sql);
 }
 
 async function assertRoleContractionSafe(connection: DbConnection) {
   const [legacy] = await queryRows<{ present: number }>(
     connection,
-    "SELECT 1 AS present FROM user WHERE role = 'SuperUser' LIMIT 1",
+    sql`SELECT 1 AS present FROM user WHERE role = 'SuperUser' LIMIT 1`,
   );
   if (legacy) {
     throw new Error('Legacy user roles still present; stop database writers before migrating');
@@ -305,7 +315,7 @@ async function assertRoleContractionSafe(connection: DbConnection) {
   // Strict mode also makes ALTER fail if an old writer races past the preceding check.
   const [session] = await queryRows<{ sqlMode: string }>(
     connection,
-    'SELECT @@SESSION.sql_mode AS sqlMode',
+    sql`SELECT @@SESSION.sql_mode AS sqlMode`,
   );
   if (!/(?:^|,)STRICT_(?:ALL|TRANS)_TABLES(?:,|$)/.test(session?.sqlMode ?? '')) {
     throw new Error('Strict SQL mode required to narrow the user role column');
@@ -329,7 +339,7 @@ async function validateUserBaseline(connection: DbConnection, columns: Set<strin
  * Returns the columns covered by a full-length, single-column unique index.
  */
 async function getSingleUniqueColumns(connection: DbConnection): Promise<Set<string>> {
-  const rows: IndexRow[] = await queryRows(connection, 'SHOW INDEX FROM user');
+  const rows: IndexRow[] = await queryRows(connection, sql`SHOW INDEX FROM user`);
 
   const columnsPerIndex: Map<string, number> = new Map();
   for (const { Key_name: key } of rows) {
@@ -376,7 +386,7 @@ async function validateFinalSchema(connection: DbConnection, migrations: Migrati
 async function getUserColumns(connection: DbConnection): Promise<Set<string>> {
   const rows: ColumnRow[] = await queryRows(
     connection,
-    "SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user'",
+    sql`SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user'`,
   );
   return new Set(rows.map(({ name }) => name));
 }

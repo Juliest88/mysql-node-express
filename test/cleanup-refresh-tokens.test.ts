@@ -12,8 +12,8 @@ function fixture(...affectedRowCounts: number[]) {
   const calls: unknown[][] = [];
   let closed = 0;
   const openDatabase: Parameters<typeof runRefreshTokenCleanup>[1] = () => ({
-    async query(sql, params) {
-      calls.push([sql, params]);
+    async query(statement) {
+      calls.push([statement.text, [...statement.values]]);
       const affectedRows = affectedRowCounts.shift();
       assert.notEqual(affectedRows, undefined, 'Unexpected extra batch');
       return { affectedRows } as ResultSetHeader;

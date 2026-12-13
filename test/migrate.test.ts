@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
@@ -63,6 +63,11 @@ const ROLE_MIGRATIONS = [
 const ROLE_INDEX_MIGRATION = {
   version: '007-index-user-role',
   checksum: readMigrationChecksum('007-index-user-role.sql'),
+};
+
+const AUDIT_MIGRATION = {
+  version: '008-audit-events',
+  checksum: readMigrationChecksum('008-audit-events.sql'),
 };
 
 const LEGACY_ROLE = {
@@ -145,6 +150,7 @@ function createMigrationFixture(initialHistory: MigrationRecord[] = [], initialR
       return handleRoleStatement(sql);
     },
     async execute(sql: string, params?: [string, string]): Promise<unknown> {
+      if (!sql.startsWith('INSERT INTO schema_migrations')) return connection.query(sql, params);
       statements.push(sql);
       const [version, hash] = params ?? ['', ''];
       history.push({ version, checksum: hash });
@@ -174,6 +180,7 @@ test('legacy migration adds missing timestamps and is repeatable', async () => {
     REFRESH_MIGRATION,
     ...ROLE_MIGRATIONS,
     ROLE_INDEX_MIGRATION,
+    AUDIT_MIGRATION,
   ]);
   assert.equal(statements.filter((sql) => sql.startsWith('ALTER TABLE')).length, 6);
   assert.equal(statements.filter((sql) => sql.includes('RELEASE_LOCK')).length, 2);
@@ -310,6 +317,7 @@ test('migration records a credential version column left by an interrupted prior
     REFRESH_MIGRATION,
     ...ROLE_MIGRATIONS,
     ROLE_INDEX_MIGRATION,
+    AUDIT_MIGRATION,
   ]);
 });
 
@@ -366,7 +374,12 @@ test('migration resumes completed role DDL without replaying it', async () => {
 
     assert.equal(statements.filter((sql) => sql.includes('MODIFY COLUMN role')).length, rerunCount);
     assert.equal(statements.filter((sql) => sql.includes('@@SESSION.sql_mode')).length, rerunCount);
-    assert.deepEqual(history, [...BASELINE_HISTORY, ...ROLE_MIGRATIONS, ROLE_INDEX_MIGRATION]);
+    assert.deepEqual(history, [
+      ...BASELINE_HISTORY,
+      ...ROLE_MIGRATIONS,
+      ROLE_INDEX_MIGRATION,
+      AUDIT_MIGRATION,
+    ]);
   }
 });
 
@@ -429,7 +442,7 @@ test('role index migration resumes an already-applied DDL and preserves history'
   await migrate(connection, TEST_DB);
 
   assert.ok(!statements.some((sql) => sql.includes('ADD INDEX ix_user_role_id')));
-  assert.deepEqual(history, [...before, ROLE_INDEX_MIGRATION]);
+  assert.deepEqual(history, [...before, ROLE_INDEX_MIGRATION, AUDIT_MIGRATION]);
 });
 
 test('role index migration detects a conflicting index or missing recorded index', async () => {
@@ -463,9 +476,23 @@ test('role index migration detects a conflicting index or missing recorded index
     assert.deepEqual(history, before);
   }
 
-  const applied = [...before, ROLE_INDEX_MIGRATION];
+  const applied = [...before, ROLE_INDEX_MIGRATION, AUDIT_MIGRATION];
   const missing = createMigrationFixture(applied, FINAL_ROLE);
   missing.names.push('created_at', 'updated_at', 'auth_version');
   await assert.rejects(migrate(missing.connection, TEST_DB), /role index missing or invalid/);
   assert.deepEqual(missing.history, applied);
+});
+
+test('migration refuses a symlink in the migration directory before executing its SQL', async (t) => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'mysql-migrations-'));
+  t.after(() => rm(tempDir, { recursive: true, force: true }));
+  await writeFile(join(tempDir, 'untrusted.txt'), 'SELECT 123');
+  await symlink('untrusted.txt', join(tempDir, '001-symlink.sql'));
+  const { connection, statements, history } = createMigrationFixture();
+  await assert.rejects(
+    migrate(connection, TEST_DB, { migrationDirectory: pathToFileURL(`${tempDir}/`) }),
+    /Migration must be a regular file/,
+  );
+  assert.ok(!statements.includes('SELECT 123'));
+  assert.equal(history.length, 0);
 });

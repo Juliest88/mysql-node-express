@@ -6,6 +6,7 @@ import { loadConfig } from '../src/config/index.ts';
 import { USER_ROLE } from '../src/modules/users/constants/user-role.ts';
 import { createUserRepository } from '../src/modules/users/repositories/user.repository.ts';
 import { createDatabase } from '../src/shared/db/index.ts';
+import { sql } from '../src/shared/db/sql.ts';
 import { InfrastructureError } from '../src/shared/errors/infrastructure-error.ts';
 
 // Stand-ins for password hashes.
@@ -80,10 +81,10 @@ test('MySQL repository lifecycle', () =>
 test('MySQL command deadline discards the stalled connection and allows recovery', () =>
   withDatabase(
     async (db) => {
-      await assert.rejects(db.query('SELECT SLEEP(2)'), {
+      await assert.rejects(db.query(sql`SELECT SLEEP(2)`), {
         code: 'DB_COMMAND_TIMEOUT',
       });
-      assert.deepEqual(await db.query('SELECT 1 AS result'), [{ result: 1 }]);
+      assert.deepEqual(await db.query(sql`SELECT 1 AS result`), [{ result: 1 }]);
     },
     { timeoutMs: 500 },
   ));
@@ -91,15 +92,15 @@ test('MySQL command deadline discards the stalled connection and allows recovery
 test('concurrent admin deletion and demotion preserve one admin across pools', (t) =>
   withDatabase(async (db) => {
     const indexes = await db.query(
-      `SELECT COLUMN_NAME AS columnName FROM information_schema.STATISTICS
+      sql`SELECT COLUMN_NAME AS columnName FROM information_schema.STATISTICS
        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user' AND INDEX_NAME = 'ix_user_role_id'
        ORDER BY SEQ_IN_INDEX`,
     );
     assert.deepEqual(indexes, [{ columnName: 'role' }, { columnName: 'id' }]);
 
-    const existing = await db.query('SELECT id FROM user WHERE role = ? LIMIT 1', [
-      USER_ROLE.ADMIN,
-    ]);
+    const existing = await db.query(
+      sql`SELECT id FROM user WHERE role = ${USER_ROLE.ADMIN} LIMIT 1`,
+    );
     assert.ok(Array.isArray(existing));
     if (existing.length !== 0) {
       t.skip('Requires a disposable integration schema with no preexisting administrators');
@@ -138,14 +139,20 @@ test('concurrent admin deletion and demotion preserve one admin across pools', (
       assert.ok(blocked);
       assert.equal(winner.value, true);
       assert.equal((blocked.reason as { code?: unknown } | null)?.code, 'LAST_ADMIN');
-      const remaining = await db.query('SELECT id FROM user WHERE role = ?', [USER_ROLE.ADMIN]);
+      const remaining = await db.query(sql`SELECT id FROM user WHERE role = ${USER_ROLE.ADMIN}`);
       assert.ok(Array.isArray(remaining));
       assert.equal(remaining.length, 1);
+      const revoked = results[0]?.status === 'fulfilled' ? first : second;
+      const active = revoked === first ? second : first;
+      await assert.rejects(repository.update(active, { age: 42 }, revoked), {
+        code: 'ADMIN_REQUIRED',
+      });
+      await assert.rejects(repository.delete(active, revoked), { code: 'ADMIN_REQUIRED' });
     } finally {
       // Bypass the guard only to clean up the exact disposable rows created here.
       await Promise.all([
         competingDb.close(),
-        ...created.map((id) => db.query('DELETE FROM user WHERE id = ?', [id])),
+        ...created.map((id) => db.query(sql`DELETE FROM user WHERE id = ${id}`)),
       ]);
     }
   }));
@@ -177,14 +184,13 @@ test('a MySQL deadlock rolls back one transaction without replaying either callb
       });
       let started = 0;
       let locked = 0;
-      const updateRow = 'UPDATE user SET age = age + 1 WHERE id = ?';
       const updateBoth = (from: number, to: number) =>
         db.withTransaction(async ({ query }) => {
           started++;
-          await query(updateRow, [from]);
+          await query(sql`UPDATE user SET age = age + 1 WHERE id = ${from}`);
           if (++locked === 2) releaseBoth();
           await bothLocked;
-          await query(updateRow, [to]);
+          await query(sql`UPDATE user SET age = age + 1 WHERE id = ${to}`);
         });
 
       // A failed first statement must also release the peer and allow cleanup.
@@ -255,5 +261,115 @@ test('concurrent password changes from the same version commit only once in MySQ
       assert.deepEqual(await second.findPasswordById(userId), result);
     } finally {
       await Promise.all([secondDb.close(), id === undefined ? undefined : first.delete(id)]);
+    }
+  }));
+
+test('MySQL binds SQL-like input as literal data and protects other rows', () =>
+  withDatabase(async (db) => {
+    const repo = createUserRepository(db);
+    const username = `it_${randomUUID().slice(0, 16)}`;
+    const created: number[] = [];
+    try {
+      for (const suffix of ['a', 'b']) {
+        created.push(
+          await repo.create({
+            username: `${username}_${suffix}`,
+            email: `${username}_${suffix}@example.com`,
+            first_name: 'Original',
+            last_name: 'Test',
+            password: INITIAL_HASH,
+            age: 30,
+          }),
+        );
+      }
+      const [first, second] = created;
+      assert.ok(first !== undefined && second !== undefined);
+      for (const payload of [
+        "' OR 1=1 --",
+        "value'; SELECT 1; --",
+        String.raw`quote\'/*comment*/`,
+      ]) {
+        assert.equal(await repo.findByUsername(payload), null);
+        assert.equal(await repo.findCredentials(payload), null);
+        assert.ok(await repo.update(first, { first_name: payload }));
+        assert.equal((await repo.findById(first))?.first_name, payload);
+      }
+      assert.equal((await repo.findById(second))?.first_name, 'Original');
+      assert.equal((await repo.findById(second))?.age, 30);
+      await assert.rejects(
+        repo.update(first, { 'age = 99 WHERE 1': 99 } as never),
+        /Invalid or empty update fields/,
+      );
+      await assert.rejects(
+        repo.update(first, JSON.parse('{"__proto__":{"role":"Admin"}}')),
+        /Invalid or empty update fields/,
+      );
+      assert.equal((await repo.findById(first))?.role, USER_ROLE.MEMBER);
+      assert.equal((await repo.findById(first))?.age, 30);
+      assert.ok(
+        (await repo.list({ after: first - 1, limit: 2 })).some((user) => user.id === first),
+      );
+    } finally {
+      await Promise.all(created.map((id) => repo.delete(id)));
+    }
+  }));
+
+test('audit insert failure rolls back the password mutation; successful audit is durable', () =>
+  withDatabase(async (db) => {
+    const repo = createUserRepository(db);
+    const username = `it_${randomUUID().slice(0, 16)}`;
+    const requestId = randomUUID();
+    const id = await repo.create({
+      username,
+      email: `${username}@example.com`,
+      first_name: 'Audit',
+      last_name: 'Fixture',
+      password: INITIAL_HASH,
+    });
+    try {
+      const failureRepo = createUserRepository({
+        query: db.query,
+        withTransaction: (work) =>
+          db.withTransaction(({ query }) =>
+            work({
+              query: async (statement) => {
+                if (statement.text.startsWith('INSERT INTO audit_events'))
+                  throw new Error('simulated audit failure');
+                return query(statement);
+              },
+            }),
+          ),
+      });
+      const before = await repo.findPasswordById(id);
+      assert.ok(before);
+      await assert.rejects(
+        failureRepo.replacePassword(id, before.auth_version, CHANGED_HASH, requestId),
+        /simulated audit failure/,
+      );
+      assert.deepEqual(await repo.findPasswordById(id), before);
+      assert.deepEqual(
+        await db.query(sql`SELECT id FROM audit_events WHERE request_id = ${requestId}`),
+        [],
+      );
+      assert.equal(
+        await repo.replacePassword(id, before.auth_version, CHANGED_HASH, requestId),
+        true,
+      );
+      await repo.delete(id);
+      const rows = await db.query(
+        sql`SELECT actor_id, target_id, event_type, changed_fields, request_id FROM audit_events WHERE request_id = ${requestId}`,
+      );
+      assert.ok(Array.isArray(rows));
+      assert.equal(rows.length, 1);
+      assert.deepEqual(rows[0], {
+        actor_id: id,
+        target_id: id,
+        event_type: 'user.password.changed',
+        changed_fields: ['password'],
+        request_id: requestId,
+      });
+    } finally {
+      await repo.delete(id);
+      await db.query(sql`DELETE FROM audit_events WHERE request_id = ${requestId}`);
     }
   }));
