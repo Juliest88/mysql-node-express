@@ -12,6 +12,7 @@ type AppConfig = ReturnType<typeof loadConfig>;
 
 const BASE_ENV = {
   SECRET_JWT: 'a'.repeat(48),
+  LOGIN_RATE_LIMIT_HMAC_SECRET: 'b'.repeat(48),
   DB_HOST: '127.0.0.1',
   DB_USER: 'app_user',
   DB_DATABASE: 'test_db',
@@ -174,6 +175,18 @@ describe('Environment validation', () => {
     assert.equal(config.db.connectTimeout, 5000);
     assert.equal(config.requestLimit, 500);
     assert.equal(config.bcryptRounds, 10);
+  });
+});
+
+describe('Login account key configuration', () => {
+  test('requires a separate secret of at least 32 bytes', () => {
+    assert.equal(createConfig().loginAccountKeySecret, BASE_ENV.LOGIN_RATE_LIMIT_HMAC_SECRET);
+    for (const value of [undefined, '', 'short', BASE_ENV.SECRET_JWT]) {
+      assert.throws(
+        () => createConfig({ LOGIN_RATE_LIMIT_HMAC_SECRET: value }),
+        /LOGIN_RATE_LIMIT_HMAC_SECRET/,
+      );
+    }
   });
 });
 

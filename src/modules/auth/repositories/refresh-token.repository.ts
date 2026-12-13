@@ -1,4 +1,10 @@
 import type { createDatabase } from '../../../shared/db/index.ts';
+import {
+  isInteger,
+  isRecord,
+  readCount,
+  readRows,
+} from '../../../shared/utils/database-results.ts';
 import type { RefreshRepository } from '../services/refresh-token.ports.ts';
 import type { NewRefreshSession } from '../services/refresh-token.types.ts';
 
@@ -11,8 +17,34 @@ interface RefreshRow {
   used: number;
 }
 
-function first<T>(result: unknown): T | undefined {
-  return (result as T[])[0];
+function first<T>(result: unknown, guard: (row: unknown) => row is T): T | undefined {
+  return readRows(result, guard)[0];
+}
+
+function ownerRow(row: unknown): row is { user_id: number } {
+  return isRecord(row) && isInteger(row.user_id);
+}
+
+function userRow(row: unknown): row is { id: number } {
+  return isRecord(row) && isInteger(row.id);
+}
+
+function versionRow(row: unknown): row is { auth_version: number } {
+  return isRecord(row) && isInteger(row.auth_version);
+}
+
+function familyRow(row: unknown): row is { family_id: Buffer } {
+  return isRecord(row) && Buffer.isBuffer(row.family_id);
+}
+
+function refreshRow(row: unknown): row is RefreshRow {
+  return (
+    isRecord(row) &&
+    (row.used === 0 || row.used === 1) &&
+    ownerRow(row) &&
+    versionRow(row) &&
+    familyRow(row)
+  );
 }
 
 const REMOVE_FAMILY = 'DELETE FROM refresh_tokens WHERE family_id = ?';
@@ -40,45 +72,51 @@ export function createRefreshTokenRepository(
     },
 
     async revoke(hash: Buffer): Promise<void> {
-      const owner = first<{ user_id: number }>(
+      const owner = first(
         await database.query('SELECT user_id FROM refresh_tokens WHERE token_hash = ?', [hash]),
+        ownerRow,
       );
       if (!owner) return;
 
       // Serialize with rotation, so a racing refresh cannot resurrect the family.
       await database.withTransaction(async ({ query }) => {
-        const user = first<{ id: number }>(
+        const user = first(
           await query('SELECT id FROM user WHERE id = ? FOR UPDATE', [owner.user_id]),
+          userRow,
         );
         if (!user) return;
-        const session = first<{ family_id: Buffer }>(
+        const session = first(
           await query('SELECT family_id FROM refresh_tokens WHERE token_hash = ? FOR UPDATE', [
             hash,
           ]),
+          familyRow,
         );
         if (session) await query(REMOVE_FAMILY, [session.family_id]);
       });
     },
 
     async rotate(hash: Buffer, replacementHash: Buffer) {
-      const owner = first<{ user_id: number }>(
+      const owner = first(
         await database.query('SELECT user_id FROM refresh_tokens WHERE token_hash = ?', [hash]),
+        ownerRow,
       );
       if (!owner) return null;
 
       return database.withTransaction(async ({ query }) => {
         // Serialize rotations for this account and check the current credential version.
-        const user = first<{ auth_version: number }>(
+        const user = first(
           await query('SELECT auth_version FROM user WHERE id = ? FOR UPDATE', [owner.user_id]),
+          versionRow,
         );
         if (!user) return null;
 
-        const row = first<RefreshRow>(
+        const row = first(
           await query(
             `SELECT user_id, auth_version, family_id, used FROM refresh_tokens
              WHERE token_hash = ? AND expires_at > UTC_TIMESTAMP(6) FOR UPDATE`,
             [hash],
           ),
+          refreshRow,
         );
         if (!row) return null;
 
@@ -89,14 +127,14 @@ export function createRefreshTokenRepository(
         }
 
         // Rotation keeps the original family deadline; recheck it at insertion time.
-        const inserted = (await query(
+        const inserted = await query(
           `INSERT INTO refresh_tokens (token_hash, family_id, user_id, auth_version, expires_at)
            SELECT ?, family_id, user_id, auth_version, expires_at
            FROM refresh_tokens
            WHERE token_hash = ? AND expires_at > UTC_TIMESTAMP(6)`,
           [replacementHash, hash],
-        )) as { affectedRows: number };
-        if (inserted.affectedRows !== 1) return null;
+        );
+        if (readCount(inserted, 'affectedRows') !== 1) return null;
 
         await query('UPDATE refresh_tokens SET used = 1 WHERE token_hash = ?', [hash]);
         return { userId: row.user_id, authVersion: row.auth_version };
