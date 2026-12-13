@@ -6,8 +6,9 @@ import {
   InfrastructureError,
   type InfrastructureErrorCode,
 } from '../errors/infrastructure-error.ts';
+import { assertStatement, sql, type SqlStatement } from './sql.ts';
 
-type QueryFn = (sql: string, params?: unknown[]) => Promise<QueryResult>;
+type QueryFn = (statement: SqlStatement) => Promise<QueryResult>;
 
 type CreateDatabaseOptions = {
   createPool?: (options: PoolOptions) => Pool;
@@ -17,13 +18,13 @@ type CreateDatabaseOptions = {
 export const DB_SCHEMA_NOT_READY = 'DB_SCHEMA_NOT_READY';
 const DB_ACQUIRE_TIMEOUT = 'DB_ACQUIRE_TIMEOUT';
 const DB_COMMAND_TIMEOUT = 'DB_COMMAND_TIMEOUT';
-const SCHEMA_PROBE = `SELECT user.id, user.username, user.password, user.first_name, user.last_name,
+const SCHEMA_PROBE = sql`SELECT user.id, user.username, user.password, user.first_name, user.last_name,
     user.email, user.role, user.age, user.created_at, user.updated_at, user.auth_version,
     refresh_tokens.token_hash, refresh_tokens.family_id, refresh_tokens.user_id,
     refresh_tokens.auth_version, refresh_tokens.expires_at, refresh_tokens.used
    FROM user CROSS JOIN refresh_tokens LIMIT 0`;
 
-const ROLE_SCHEMA_PROBE = `
+const ROLE_SCHEMA_PROBE = sql`
   SELECT 1 AS ready
   FROM information_schema.COLUMNS
   WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user' AND COLUMN_NAME = 'role'
@@ -141,8 +142,13 @@ function createLease(connection: PoolConnection, timeoutMs: number) {
       if (!discarded) connection.release();
     },
 
-    async query(sql: string, params: unknown[] = []) {
-      const [rows] = await run(() => connection.execute(sql, params as ExecuteValues));
+    async query(statement: SqlStatement) {
+      assertStatement(statement);
+      const [rows] = await run(
+        () =>
+          // Registered immutable statement; values are bound by mysql2.
+          connection.execute(statement.text, [...statement.values] as ExecuteValues), // nosemgrep: javascript.lang.security.audit.sqli.node-mysql-sqli.node-mysql-sqli
+      );
       return rows;
     },
   };
@@ -173,7 +179,7 @@ export function createDatabase(
     timeoutMs = DEFAULT_DB_OPERATION_TIMEOUT_MS,
   }: CreateDatabaseOptions = {},
 ) {
-  const pool = createPool(config);
+  const pool = createPool({ ...config, multipleStatements: false });
 
   async function withConnection<T>(
     work: (connection: PoolConnection, lease: ReturnType<typeof createLease>) => Promise<T>,
@@ -207,9 +213,11 @@ export function createDatabase(
       }
     },
 
-    async query(sql: string, params?: unknown[]) {
+    async query(statement: SqlStatement) {
+      assertStatement(statement);
       try {
-        return await withConnection((_connection, lease) => lease.query(sql, params));
+        // Forward only the runtime-verified statement to the prepared executor.
+        return await withConnection((_connection, lease) => lease.query(statement)); // nosemgrep: javascript.lang.security.audit.sqli.node-mysql-sqli.node-mysql-sqli
       } catch (error) {
         throw mapDatabaseError(error);
       }

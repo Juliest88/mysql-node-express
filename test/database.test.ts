@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { createDatabase } from '../src/shared/db/index.ts';
+import { sql, type SqlStatement } from '../src/shared/db/sql.ts';
 
 type DatabaseOptions = NonNullable<Parameters<typeof createDatabase>[1]>;
 type PoolFactory = NonNullable<DatabaseOptions['createPool']>;
@@ -120,8 +121,15 @@ test('database readiness and query succeed with explicit bound parameters', asyn
 
   await db.ready();
   assert.deepEqual(calls, ['release']);
-  assert.deepEqual(await db.query('SELECT ?', [7]), [{ id: 7 }]);
-  assert.deepEqual(await db.withTransaction(({ query }) => query('SELECT ?', [7])), [{ id: 7 }]);
+  // @ts-expect-error plain SQL strings must not satisfy the database port
+  await assert.rejects(db.query('SELECT 7'), /Untrusted SQL statement/);
+  const forged = { text: 'SELECT 7', values: [] } as unknown as SqlStatement;
+  await assert.rejects(
+    db.withTransaction(({ query }) => query(forged)),
+    /Untrusted SQL statement/,
+  );
+  assert.deepEqual(await db.query(sql`SELECT ${7}`), [{ id: 7 }]);
+  assert.deepEqual(await db.withTransaction(({ query }) => query(sql`SELECT ${7}`)), [{ id: 7 }]);
 });
 
 // Transactions
@@ -129,7 +137,7 @@ test('database readiness and query succeed with explicit bound parameters', asyn
 test('database commits successful transactions', async () => {
   const { db, calls } = createDbFixture();
 
-  assert.deepEqual(await db.withTransaction(({ query }) => query('SELECT 1')), [{ id: 1 }]);
+  assert.deepEqual(await db.withTransaction(({ query }) => query(sql`SELECT 1`)), [{ id: 1 }]);
   assert.deepEqual(calls, ['begin', 'commit', 'release']);
 });
 
@@ -209,7 +217,7 @@ test('database maps driver failures to generic application codes', async () => {
     const { db } = createDbFixture({
       execute: failWith(createSqlError(code, message)) as FakeConnection['execute'],
     });
-    await assert.rejects(db.query('INSERT'), { code: domainCode, message: expected });
+    await assert.rejects(db.query(sql`INSERT`), { code: domainCode, message: expected });
   }
 });
 
@@ -219,9 +227,9 @@ test('database preserves unknown failures', async () => {
     execute: failWith(unknownError) as FakeConnection['execute'],
   });
 
-  await assert.rejects(db.query('SELECT'), sameError(unknownError));
+  await assert.rejects(db.query(sql`SELECT`), sameError(unknownError));
   await assert.rejects(
-    db.withTransaction(({ query }) => query('SELECT')),
+    db.withTransaction(({ query }) => query(sql`SELECT`)),
     sameError(unknownError),
   );
   assert.deepEqual(calls, ['release', 'begin', 'rollback', 'release']);
@@ -236,7 +244,7 @@ test('acquire errors before the deadline are preserved', async () => {
     { acquire: failWith(error) as unknown as FakePool['getConnection'] },
   );
 
-  await assert.rejects(db.query('SELECT 1'), sameError(error));
+  await assert.rejects(db.query(sql`SELECT 1`), sameError(error));
 });
 
 test('acquire deadline releases a connection that arrives after the deadline', async () => {
@@ -244,7 +252,7 @@ test('acquire deadline releases a connection that arrives after the deadline', a
   const pending = Promise.withResolvers<FakeConnection>();
   const { db } = createDbFixture({}, { timeoutMs: TIMEOUT_MS, acquire: () => pending.promise });
 
-  await assert.rejects(db.query('SELECT 1'), ACQUIRE_TIMEOUT_ERROR);
+  await assert.rejects(db.query(sql`SELECT 1`), ACQUIRE_TIMEOUT_ERROR);
   pending.resolve({
     release: (): number => events.push('late release'),
   } as unknown as FakeConnection);
@@ -256,7 +264,7 @@ test('a pool request that rejects after its deadline is handled', async () => {
   const pending = Promise.withResolvers<FakeConnection>();
   const { db } = createDbFixture({}, { timeoutMs: TIMEOUT_MS, acquire: () => pending.promise });
 
-  await assert.rejects(db.query('SELECT 1'), ACQUIRE_TIMEOUT_ERROR);
+  await assert.rejects(db.query(sql`SELECT 1`), ACQUIRE_TIMEOUT_ERROR);
   pending.reject(new Error('late pool failure'));
   await new Promise((resolve) => setImmediate(resolve));
 });
@@ -274,10 +282,10 @@ test('a stalled MySQL command discards its connection and the next query can suc
     { timeoutMs: TIMEOUT_MS },
   );
 
-  await assert.rejects(db.query('SELECT 1'), COMMAND_TIMEOUT_ERROR);
+  await assert.rejects(db.query(sql`SELECT 1`), COMMAND_TIMEOUT_ERROR);
   assert.deepEqual(calls, ['destroy']);
 
-  assert.deepEqual(await db.query('SELECT 1'), [{ id: 1 }]);
+  assert.deepEqual(await db.query(sql`SELECT 1`), [{ id: 1 }]);
   stalled.reject(new Error('closed'));
   assert.deepEqual(calls, ['destroy', 'release']);
 });
@@ -290,7 +298,7 @@ test('a command timeout in a transaction prevents reuse and further commands', a
   );
 
   await assert.rejects(
-    db.withTransaction(({ query }) => query('SELECT 1')),
+    db.withTransaction(({ query }) => query(sql`SELECT 1`)),
     COMMAND_TIMEOUT_ERROR,
   );
   assert.deepEqual(calls, ['begin', 'destroy']);
@@ -301,7 +309,7 @@ test('a transaction-wide deadline discards the connection even between commands'
   const { db, calls } = createDbFixture({}, { timeoutMs: TIMEOUT_MS });
   const transaction = db.withTransaction(async ({ query }) => {
     await stalled.promise;
-    return query('SELECT 1');
+    return query(sql`SELECT 1`);
   });
   await assert.rejects(transaction, COMMAND_TIMEOUT_ERROR);
   assert.deepEqual(calls, ['begin', 'destroy']);
@@ -316,7 +324,7 @@ test('a deadlocked transaction rolls back without replaying its callback', async
     execute: failWith(cause) as FakeConnection['execute'],
   });
   const run = t.mock.fn(({ query }: { query: typeof db.query }) =>
-    query('UPDATE user SET age = 30'),
+    query(sql`UPDATE user SET age = 30`),
   );
 
   await assert.rejects(db.withTransaction(run), {

@@ -7,7 +7,6 @@ import { InfrastructureError } from '../src/shared/errors/infrastructure-error.t
 
 type RepoDeps = Parameters<typeof createUserRepository>[0];
 type UserRepoQueryFn = RepoDeps['query'];
-type QueryArgs = Parameters<UserRepoQueryFn>;
 type QueryResult = Awaited<ReturnType<UserRepoQueryFn>>;
 type UserCreateInput = Parameters<ReturnType<typeof createUserRepository>['create']>[0];
 type UserUpdateInput = Parameters<ReturnType<typeof createUserRepository>['update']>[1];
@@ -35,12 +34,14 @@ function createHarness(options: HarnessOptions = {}) {
   const baseHandler = options.query ?? defaultHandler;
   const txHandler = options.txQuery ?? baseHandler;
 
-  const query: UserRepoQueryFn = async (...[sql, params]: QueryArgs) => {
+  const query: UserRepoQueryFn = async ({ text: sql, values }) => {
+    const params = [...values];
     calls.push({ sql, params });
     return (await baseHandler(sql, params)) as QueryResult;
   };
 
-  const txQuery: UserRepoQueryFn = async (...[sql, params]: QueryArgs) => {
+  const txQuery: UserRepoQueryFn = async ({ text: sql, values }) => {
+    const params = [...values];
     txCalls.push({ sql, params });
     return (await txHandler(sql, params)) as QueryResult;
   };

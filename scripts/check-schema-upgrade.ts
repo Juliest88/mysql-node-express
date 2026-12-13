@@ -9,6 +9,7 @@ import { loadConfig } from '../src/config/index.ts';
 import { main } from '../src/server.ts';
 import { createDatabase, DB_SCHEMA_NOT_READY } from '../src/shared/db/index.ts';
 import { migrate } from '../src/shared/db/migrate.ts';
+import { sql } from '../src/shared/db/sql.ts';
 import { runMigrations } from './migrate.ts';
 
 type MigrationConnection = Parameters<typeof migrate>[0];
@@ -53,9 +54,8 @@ async function verifyRoleUpgrade() {
   try {
     await db.ready();
     const rows = await db.query(
-      `SELECT username, role, DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at
-       FROM user WHERE username IN (?, ?) ORDER BY username`,
-      [adminFixture, memberFixture],
+      sql`SELECT username, role, DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at
+       FROM user WHERE username IN (${adminFixture}, ${memberFixture}) ORDER BY username`,
     );
     assert.deepEqual(rows, [
       { username: adminFixture, role: 'Admin', updated_at: fixtureTimestamp },
@@ -63,7 +63,7 @@ async function verifyRoleUpgrade() {
     ]);
   } finally {
     try {
-      await db.query('DELETE FROM user WHERE username IN (?, ?)', [adminFixture, memberFixture]);
+      await db.query(sql`DELETE FROM user WHERE username IN (${adminFixture}, ${memberFixture})`);
     } finally {
       await db.close();
     }

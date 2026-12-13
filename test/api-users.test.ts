@@ -42,7 +42,8 @@ test('authenticated quotas follow the account across different IP addresses', as
     status: 429,
     message: 'Too many requests',
   });
-  await request('192.0.2.3', 'admin').expect(200);
+  const admin = await request('192.0.2.3', 'admin').expect(200);
+  assert.deepEqual(admin.body, ADMIN_USER);
 });
 
 test('pagination uses sanitized integers and validates bounds', async () => {

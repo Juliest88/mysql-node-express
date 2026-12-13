@@ -13,3 +13,23 @@
 - The TypeScript-based architecture scanner and Dependency Cruiser both run in CI. Dependency Cruiser checks layers, forbidden packages, module resolution, and runtime cycles. The parity fixtures keep both tools honest about type imports and report gaps separately. The existing scanner remains required: Dependency Cruiser does not reliably distinguish inline type specifiers from declarations, flag computed imports or absolute specifiers, or flag every import-free file in an unknown layer.
 
 - TypeScript: application modules are checked with strict NodeNext settings and compile to ESM for deployment. Node 24 runs the TypeScript test suite directly so coverage measures the original source. Tooling scripts have a separate type-check config. The integration suite has strict types; the unit and API fixture suite is verified by execution. SQL migrations and OpenAPI JSON are copied unchanged into the build.
+
+### SQL construction boundary
+
+Application database ports accept only `SqlStatement` values produced by the internal
+`sql` tagged template and validated at runtime. Values are bound through MySQL
+prepared statements; trusted fragments are immutable and registered in a private
+WeakSet. Identifiers must satisfy the builder's lexical restriction and the
+repository's business allowlist. This is an internal guardrail, not a sandbox for
+malicious application code or a substitute for authorization.
+
+The migration runner is an operational entry point; server-side code may not
+import it. Migration metadata uses prepared statements, while reviewed SQL files
+use a private raw executor. File checksums detect changes to applied migrations;
+new files must still be reviewed and deployment artifacts must be protected.
+Production migration credentials must remain separate from the runtime account.
+Database grants must be provisioned and verified separately.
+
+Four rule-specific Semgrep annotations document the two validated application
+adapter calls, the prepared migration metadata executor, and the trusted migration
+file executor. No scanner rule or source file is excluded globally.

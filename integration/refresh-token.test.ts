@@ -10,6 +10,7 @@ import { createRefreshTokenRepository } from '../src/modules/auth/repositories/r
 import { createUserRepository } from '../src/modules/users/repositories/user.repository.ts';
 import { main } from '../src/server.ts';
 import { createDatabase } from '../src/shared/db/index.ts';
+import { sql } from '../src/shared/db/sql.ts';
 
 const PASSWORD = 'fixture-password-123!';
 
@@ -105,8 +106,7 @@ test('MySQL-backed refresh sessions', { timeout: 20_000 }, async (t) => {
     await t.test('rejects an expired session', async () => {
       const session = await login();
       await database.query(
-        'UPDATE refresh_tokens SET expires_at = UTC_TIMESTAMP(6) WHERE user_id = ?',
-        [userId],
+        sql`UPDATE refresh_tokens SET expires_at = UTC_TIMESTAMP(6) WHERE user_id = ${userId}`,
       );
       await refresh(session.refresh_token).expect(401);
     });
@@ -124,8 +124,7 @@ test('MySQL-backed refresh sessions', { timeout: 20_000 }, async (t) => {
         } finally {
           // Restore the exact disposable fixture, even when it is the only admin.
           await database.query(
-            "UPDATE user SET role = 'Member', auth_version = auth_version + 1 WHERE id = ?",
-            [userId],
+            sql`UPDATE user SET role = 'Member', auth_version = auth_version + 1 WHERE id = ${userId}`,
           );
         }
       },
@@ -161,14 +160,13 @@ test('rotation rejects a refresh token that expires between its locking read and
       withTransaction: (work) =>
         database.withTransaction(({ query }) =>
           work({
-            async query(sql, params) {
-              const rows = await query(sql, params);
-              if (sql.includes('expires_at > UTC_TIMESTAMP(6) FOR UPDATE')) {
+            async query(statement) {
+              const rows = await query(statement);
+              if (statement.text.includes('expires_at > UTC_TIMESTAMP(6) FOR UPDATE')) {
                 assert.ok(Array.isArray(rows) && rows.length === 1);
                 // Move the test fixture's deadline into the past between the two statements.
                 await query(
-                  'UPDATE refresh_tokens SET expires_at = UTC_TIMESTAMP(6) WHERE token_hash = ?',
-                  [original],
+                  sql`UPDATE refresh_tokens SET expires_at = UTC_TIMESTAMP(6) WHERE token_hash = ${original}`,
                 );
               }
               return rows;
@@ -179,11 +177,11 @@ test('rotation rejects a refresh token that expires between its locking read and
 
     assert.equal(await repository.rotate(original, replacement), null);
     assert.deepEqual(
-      await database.query('SELECT used FROM refresh_tokens WHERE token_hash = ?', [original]),
+      await database.query(sql`SELECT used FROM refresh_tokens WHERE token_hash = ${original}`),
       [{ used: 0 }],
     );
     assert.deepEqual(
-      await database.query('SELECT used FROM refresh_tokens WHERE token_hash = ?', [replacement]),
+      await database.query(sql`SELECT used FROM refresh_tokens WHERE token_hash = ${replacement}`),
       [],
     );
   }));

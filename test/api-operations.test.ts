@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { test } from 'node:test';
 
 import supertest from 'supertest';
@@ -31,13 +32,23 @@ test('concurrent readiness probes share an in-flight dependency check', async ()
       },
     },
   );
+  const arrived = Promise.withResolvers<void>();
+  let arrivals = 0;
+  const listener = (req: IncomingMessage, res: ServerResponse) => {
+    // Signal after dispatch through the synchronous middleware to the readiness handler.
+    app(req, res);
+    if (++arrivals === 2) arrived.resolve();
+  };
   const requests = [
-    supertest(app).get('/health').expect(200),
-    supertest(app).get('/health').expect(200),
+    supertest(listener).get('/health').timeout({ deadline: 5000 }).expect(200),
+    supertest(listener).get('/health').timeout({ deadline: 5000 }).expect(200),
   ];
   const responses = Promise.all(requests);
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  pending.resolve();
+  try {
+    await Promise.race([arrived.promise, responses]);
+  } finally {
+    pending.resolve();
+  }
   await responses;
   assert.equal(checks, 1);
   await supertest(app).get('/health').expect(200);

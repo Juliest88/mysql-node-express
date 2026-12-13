@@ -46,7 +46,8 @@ test(
 
       const cleanupOne = () =>
         runRefreshTokenCleanup(['--batch-size', '1', '--max-batches', '1'], () => ({
-          query: async (sql, params) => (await connection.execute(sql, params as string[]))[0],
+          query: async (statement) =>
+            (await connection.execute(statement.text, [...statement.values]))[0],
           close: async () => {}, // Keep this connection open to inspect its temporary table.
         }));
       assert.deepEqual(await cleanupOne(), { deleted: 1, batches: 1, limitReached: true });

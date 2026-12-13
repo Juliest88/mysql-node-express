@@ -47,7 +47,7 @@ function refreshRow(row: unknown): row is RefreshRow {
   );
 }
 
-const REMOVE_FAMILY = 'DELETE FROM refresh_tokens WHERE family_id = ?';
+import { sql } from '../../../shared/db/sql.ts';
 
 export function createRefreshTokenRepository(
   database: Pick<Database, 'query' | 'withTransaction'>,
@@ -61,19 +61,17 @@ export function createRefreshTokenRepository(
       lifetimeSeconds,
     }: NewRefreshSession): Promise<void> {
       await database.query(
-        'DELETE FROM refresh_tokens WHERE user_id = ? AND expires_at <= UTC_TIMESTAMP(6)',
-        [userId],
+        sql`DELETE FROM refresh_tokens WHERE user_id = ${userId} AND expires_at <= UTC_TIMESTAMP(6)`,
       );
       await database.query(
-        `INSERT INTO refresh_tokens (token_hash, family_id, user_id, auth_version, expires_at)
-         VALUES (?, ?, ?, ?, TIMESTAMPADD(SECOND, ?, UTC_TIMESTAMP(6)))`,
-        [hash, family, userId, authVersion, lifetimeSeconds],
+        sql`INSERT INTO refresh_tokens (token_hash, family_id, user_id, auth_version, expires_at)
+         VALUES (${hash}, ${family}, ${userId}, ${authVersion}, TIMESTAMPADD(SECOND, ${lifetimeSeconds}, UTC_TIMESTAMP(6)))`,
       );
     },
 
     async revoke(hash: Buffer): Promise<void> {
       const owner = first(
-        await database.query('SELECT user_id FROM refresh_tokens WHERE token_hash = ?', [hash]),
+        await database.query(sql`SELECT user_id FROM refresh_tokens WHERE token_hash = ${hash}`),
         ownerRow,
       );
       if (!owner) return;
@@ -81,23 +79,24 @@ export function createRefreshTokenRepository(
       // Serialize with rotation, so a racing refresh cannot resurrect the family.
       await database.withTransaction(async ({ query }) => {
         const user = first(
-          await query('SELECT id FROM user WHERE id = ? FOR UPDATE', [owner.user_id]),
+          await query(sql`SELECT id FROM user WHERE id = ${owner.user_id} FOR UPDATE`),
           userRow,
         );
         if (!user) return;
         const session = first(
-          await query('SELECT family_id FROM refresh_tokens WHERE token_hash = ? FOR UPDATE', [
-            hash,
-          ]),
+          await query(
+            sql`SELECT family_id FROM refresh_tokens WHERE token_hash = ${hash} FOR UPDATE`,
+          ),
           familyRow,
         );
-        if (session) await query(REMOVE_FAMILY, [session.family_id]);
+        if (session)
+          await query(sql`DELETE FROM refresh_tokens WHERE family_id = ${session.family_id}`);
       });
     },
 
     async rotate(hash: Buffer, replacementHash: Buffer) {
       const owner = first(
-        await database.query('SELECT user_id FROM refresh_tokens WHERE token_hash = ?', [hash]),
+        await database.query(sql`SELECT user_id FROM refresh_tokens WHERE token_hash = ${hash}`),
         ownerRow,
       );
       if (!owner) return null;
@@ -105,16 +104,15 @@ export function createRefreshTokenRepository(
       return database.withTransaction(async ({ query }) => {
         // Serialize rotations for this account and check the current credential version.
         const user = first(
-          await query('SELECT auth_version FROM user WHERE id = ? FOR UPDATE', [owner.user_id]),
+          await query(sql`SELECT auth_version FROM user WHERE id = ${owner.user_id} FOR UPDATE`),
           versionRow,
         );
         if (!user) return null;
 
         const row = first(
           await query(
-            `SELECT user_id, auth_version, family_id, used FROM refresh_tokens
-             WHERE token_hash = ? AND expires_at > UTC_TIMESTAMP(6) FOR UPDATE`,
-            [hash],
+            sql`SELECT user_id, auth_version, family_id, used FROM refresh_tokens
+             WHERE token_hash = ${hash} AND expires_at > UTC_TIMESTAMP(6) FOR UPDATE`,
           ),
           refreshRow,
         );
@@ -122,21 +120,20 @@ export function createRefreshTokenRepository(
 
         if (row.used || row.auth_version !== user.auth_version) {
           // Commit the deletion before reporting rejection. Throwing here rolls it back.
-          await query(REMOVE_FAMILY, [row.family_id]);
+          await query(sql`DELETE FROM refresh_tokens WHERE family_id = ${row.family_id}`);
           return null;
         }
 
         // Rotation keeps the original family deadline; recheck it at insertion time.
         const inserted = await query(
-          `INSERT INTO refresh_tokens (token_hash, family_id, user_id, auth_version, expires_at)
-           SELECT ?, family_id, user_id, auth_version, expires_at
+          sql`INSERT INTO refresh_tokens (token_hash, family_id, user_id, auth_version, expires_at)
+           SELECT ${replacementHash}, family_id, user_id, auth_version, expires_at
            FROM refresh_tokens
-           WHERE token_hash = ? AND expires_at > UTC_TIMESTAMP(6)`,
-          [replacementHash, hash],
+           WHERE token_hash = ${hash} AND expires_at > UTC_TIMESTAMP(6)`,
         );
         if (readCount(inserted, 'affectedRows') !== 1) return null;
 
-        await query('UPDATE refresh_tokens SET used = 1 WHERE token_hash = ?', [hash]);
+        await query(sql`UPDATE refresh_tokens SET used = 1 WHERE token_hash = ${hash}`);
         return { userId: row.user_id, authVersion: row.auth_version };
       });
     },

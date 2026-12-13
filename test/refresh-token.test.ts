@@ -20,6 +20,7 @@ type RefreshStore = RefreshServiceOptions['repository'];
 type IssuedSession = Parameters<RefreshStore['issue']>[0];
 type RepoOptions = Parameters<typeof createRefreshTokenRepository>[0];
 type QueryFn = RepoOptions['query'];
+type Statement = Parameters<QueryFn>[0];
 type TransactionCallback = Parameters<RepoOptions['withTransaction']>[0];
 
 interface StoredSession extends IssuedSession {
@@ -159,7 +160,8 @@ test('refresh repository binds digests, serializes rotation, and commits family 
   let result: FakeRepoResult = {};
   let affectedRows = 1;
   const events: Array<QueryEvent | string> = [];
-  const query = (async (sql: string, args?: unknown[]): Promise<unknown> => {
+  const query = (async ({ text: sql, values }: Statement): Promise<unknown> => {
+    const args = [...values];
     events.push({ sql, args });
     if (sql.startsWith('SELECT user_id FROM')) return result.owner ? [result.owner] : [];
     if (sql.startsWith('SELECT auth_version')) return result.user ? [result.user] : [];
@@ -241,7 +243,8 @@ test('refresh repository revokes a family under the same account lock used by ro
   let userExists = false;
   let familyExists = false;
   let transactions = 0;
-  const query = (async (sql: string, args?: unknown[]) => {
+  const query = (async ({ text: sql, values }: Statement) => {
+    const args = [...values];
     events.push({ sql, args });
     if (sql.startsWith('SELECT user_id')) return ownerExists ? [{ user_id: 42 }] : [];
     if (sql.startsWith('SELECT id FROM user')) return userExists ? [{ id: 42 }] : [];

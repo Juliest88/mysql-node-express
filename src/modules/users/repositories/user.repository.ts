@@ -1,3 +1,10 @@
+import {
+  sql,
+  sqlIdentifier,
+  sqlList,
+  type SqlStatement,
+  type SqlValue,
+} from '../../../shared/db/sql.ts';
 import { InfrastructureError } from '../../../shared/errors/infrastructure-error.ts';
 import { DomainError } from '../../../shared/models/domain-error.ts';
 import {
@@ -14,9 +21,9 @@ import type { CreateUserInput, PublicUser, UpdateUserInput } from '../models/use
 import type { UserRepository } from '../services/user.ports.ts';
 import type { PasswordSnapshot, UserId, UserPage } from '../services/user.types.ts';
 
-type QueryFn = (sql: string, params?: unknown[]) => Promise<unknown>;
+type QueryFn = (statement: SqlStatement) => Promise<unknown>;
 
-type UpdateEntry = [string, unknown];
+type UpdateEntry = [string, SqlValue];
 
 type UserDatabase = {
   query: QueryFn;
@@ -54,22 +61,15 @@ function credentialsRow(row: unknown): row is UserCredentialsRecord {
   return authRow(row) && passwordRow(row);
 }
 
-const LOCK_ADMINISTRATORS =
-  'SELECT id = ? AS is_target FROM user WHERE role = ? ORDER BY id LIMIT 2 FOR UPDATE';
 const UNIQUE_CONFLICTS = [
   ['uq_user_email', 'Email is already registered'],
   ['uq_user_username', 'Username is already taken'],
 ] as const;
 
-const PUBLIC_COLUMNS = USER_PUBLIC_FIELDS.join(', ');
-const PUBLIC_SELECT = `SELECT ${PUBLIC_COLUMNS} FROM user`;
+const PUBLIC_COLUMNS = sqlList(USER_PUBLIC_FIELDS.map(sqlIdentifier));
+const PUBLIC_SELECT = sql`SELECT ${PUBLIC_COLUMNS} FROM user`;
 
 // All lookup statements are fixed SQL; only values are supplied at runtime.
-const LIST_USERS = `${PUBLIC_SELECT} WHERE id > ? ORDER BY id ASC LIMIT ?`;
-const FIND_BY_ID = `${PUBLIC_SELECT} WHERE id = ? LIMIT 1`;
-const FIND_BY_USERNAME = `${PUBLIC_SELECT} WHERE username = ? LIMIT 1`;
-const FIND_AUTH_USER = `SELECT ${PUBLIC_COLUMNS}, auth_version FROM user WHERE id = ? LIMIT 1`;
-const FIND_CREDENTIALS = `SELECT ${PUBLIC_COLUMNS}, password, auth_version FROM user WHERE email = ? LIMIT 1`;
 
 const MUTABLE_COLUMNS: ReadonlySet<string> = new Set(USER_MUTABLE_FIELDS);
 
@@ -108,13 +108,15 @@ async function protectedMutation(
     // A locking read observes committed changes even with REPEATABLE READ. Taking
     // admin locks in ID order via the role index, before touching the target, serializes removals.
     const administrators = readRows(
-      await query(LOCK_ADMINISTRATORS, [id, USER_ROLE.ADMIN]),
+      await query(
+        sql`SELECT id = ${id} AS is_target FROM user WHERE role = ${USER_ROLE.ADMIN} ORDER BY id LIMIT 2 FOR UPDATE`,
+      ),
       (row): row is { is_target: number } =>
         isRecord(row) && (row.is_target === 0 || row.is_target === 1),
     );
     if (actorId !== undefined) {
       const [actor] = readRows(
-        await query('SELECT role FROM user WHERE id = ? FOR UPDATE', [actorId]),
+        await query(sql`SELECT role FROM user WHERE id = ${actorId} FOR UPDATE`),
         (row): row is { role: typeof USER_ROLE.ADMIN | typeof USER_ROLE.MEMBER } =>
           isRecord(row) && isUserRole(row.role),
       );
@@ -154,50 +156,56 @@ export function createUserRepository(
 ): UserRepository & AuthUserReader & CredentialReader {
   const { query } = database;
   async function findBy<T>(
-    sql: string,
-    value: unknown,
+    statement: SqlStatement,
     guard: (row: unknown) => row is T,
   ): Promise<T | null> {
-    const rows = readRows(await query(sql, [value]), guard);
+    const rows = readRows(await query(statement), guard);
 
     return rows[0] ?? null;
   }
 
   return {
     async list({ limit, after }: UserPage): Promise<PublicUser[]> {
-      return readRows(await query(LIST_USERS, [after, limit]), publicRow);
+      return readRows(
+        await query(sql`${PUBLIC_SELECT} WHERE id > ${after} ORDER BY id ASC LIMIT ${limit}`),
+        publicRow,
+      );
     },
 
     findById(id: UserId): Promise<PublicUser | null> {
-      return findBy(FIND_BY_ID, id, publicRow);
+      return findBy(sql`${PUBLIC_SELECT} WHERE id = ${id} LIMIT 1`, publicRow);
     },
 
     findAuthUser(id: UserId): Promise<AuthUserRecord | null> {
-      return findBy(FIND_AUTH_USER, id, authRow);
+      return findBy(
+        sql`SELECT ${PUBLIC_COLUMNS}, auth_version FROM user WHERE id = ${id} LIMIT 1`,
+        authRow,
+      );
     },
 
     findPasswordById(id: UserId): Promise<PasswordSnapshot | null> {
       return findBy(
-        'SELECT password, auth_version FROM user WHERE id = ? LIMIT 1',
-        id,
+        sql`SELECT password, auth_version FROM user WHERE id = ${id} LIMIT 1`,
         passwordRow,
       );
     },
 
     async replacePassword(id: UserId, version: number, hash: string): Promise<boolean> {
       const result = await query(
-        'UPDATE user SET password = ?, auth_version = auth_version + 1 WHERE id = ? AND auth_version = ?',
-        [hash, id, version],
+        sql`UPDATE user SET password = ${hash}, auth_version = auth_version + 1 WHERE id = ${id} AND auth_version = ${version}`,
       );
       return readCount(result, 'affectedRows') === 1;
     },
 
     findByUsername(username: string): Promise<PublicUser | null> {
-      return findBy(FIND_BY_USERNAME, username, publicRow);
+      return findBy(sql`${PUBLIC_SELECT} WHERE username = ${username} LIMIT 1`, publicRow);
     },
 
     findCredentials(email: string): Promise<UserCredentialsRecord | null> {
-      return findBy(FIND_CREDENTIALS, email, credentialsRow);
+      return findBy(
+        sql`SELECT ${PUBLIC_COLUMNS}, password, auth_version FROM user WHERE email = ${email} LIMIT 1`,
+        credentialsRow,
+      );
     },
 
     async create({
@@ -210,9 +218,8 @@ export function createUserRepository(
     }: CreateUserInput): Promise<number> {
       const result = await translateUserConflict(() =>
         query(
-          `INSERT INTO user (username, password, first_name, last_name, email, age, role)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [username, password, first_name, last_name, email, age, registrationRole()],
+          sql`INSERT INTO user (username, password, first_name, last_name, email, age, role)
+           VALUES (${username}, ${password}, ${first_name}, ${last_name}, ${email}, ${age}, ${registrationRole()})`,
         ),
       );
 
@@ -226,17 +233,13 @@ export function createUserRepository(
 
       validateUpdates(updates, entries);
 
-      const assignments = entries.map(([key]) => `${key} = ?`);
+      const assignments = entries.map(([key, value]) => sql`${sqlIdentifier(key)} = ${value}`);
       if (invalidatesExistingTokens(entries)) {
-        assignments.push('auth_version = auth_version + 1');
+        assignments.push(sql`auth_version = auth_version + 1`);
       }
-      const values = entries.map(([, value]) => value);
 
       const mutate = async (execute: QueryFn) => {
-        const result = await execute(`UPDATE user SET ${assignments.join(', ')} WHERE id = ?`, [
-          ...values,
-          id,
-        ]);
+        const result = await execute(sql`UPDATE user SET ${sqlList(assignments)} WHERE id = ${id}`);
         return readCount(result, 'affectedRows') > 0;
       };
 
@@ -253,7 +256,7 @@ export function createUserRepository(
         database,
         id,
         async (execute) => {
-          const result = await execute('DELETE FROM user WHERE id = ?', [id]);
+          const result = await execute(sql`DELETE FROM user WHERE id = ${id}`);
           return readCount(result, 'affectedRows') > 0;
         },
         actorId,

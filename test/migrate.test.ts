@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
@@ -145,6 +145,7 @@ function createMigrationFixture(initialHistory: MigrationRecord[] = [], initialR
       return handleRoleStatement(sql);
     },
     async execute(sql: string, params?: [string, string]): Promise<unknown> {
+      if (!sql.startsWith('INSERT INTO schema_migrations')) return connection.query(sql, params);
       statements.push(sql);
       const [version, hash] = params ?? ['', ''];
       history.push({ version, checksum: hash });
@@ -468,4 +469,18 @@ test('role index migration detects a conflicting index or missing recorded index
   missing.names.push('created_at', 'updated_at', 'auth_version');
   await assert.rejects(migrate(missing.connection, TEST_DB), /role index missing or invalid/);
   assert.deepEqual(missing.history, applied);
+});
+
+test('migration refuses a symlink in the migration directory before executing its SQL', async (t) => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'mysql-migrations-'));
+  t.after(() => rm(tempDir, { recursive: true, force: true }));
+  await writeFile(join(tempDir, 'untrusted.txt'), 'SELECT 123');
+  await symlink('untrusted.txt', join(tempDir, '001-symlink.sql'));
+  const { connection, statements, history } = createMigrationFixture();
+  await assert.rejects(
+    migrate(connection, TEST_DB, { migrationDirectory: pathToFileURL(`${tempDir}/`) }),
+    /Migration must be a regular file/,
+  );
+  assert.ok(!statements.includes('SELECT 123'));
+  assert.equal(history.length, 0);
 });
