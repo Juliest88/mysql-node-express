@@ -13,6 +13,8 @@ export const JWT_ALGORITHMS: ReadonlySet<JwtAlgorithm> = new Set(
 
 export const ENVIRONMENTS: ReadonlySet<NodeEnv> = new Set(['development', 'test', 'production']);
 export const REDIS_RATE_LIMIT_MODES = new Set(['redis', 'memory'] as const);
+export const MAX_PRODUCTION_JWT_TTL_SECONDS = 3600;
+export const MIN_LOGIN_ACCOUNT_KEY_SECRET_BYTES = 32;
 export const JWT_LEGACY_MAX_WINDOW_MS = 7 * 24 * 60 * 60 * 1_000;
 
 export const DEFAULT_JWT_ISSUER = 'mysql-node-express';

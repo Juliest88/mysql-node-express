@@ -2,6 +2,8 @@ export type JwtAlgorithm = 'HS256' | 'HS384' | 'HS512';
 
 export type NodeEnv = 'development' | 'test' | 'production';
 
+export type DatabasePurpose = 'runtime' | 'migration';
+
 export type ReadFileFn = (path: string, encoding: 'utf8') => string;
 
 export type LoadConfigOptions = {
