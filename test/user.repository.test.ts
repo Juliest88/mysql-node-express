@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { USER_ROLE } from '../src/modules/users/constants/user-role.ts';
+import { USER_ROLE } from '../src/modules/users/constants/user-role.constants.ts';
 import { createUserRepository } from '../src/modules/users/repositories/user.repository.ts';
 import { InfrastructureError } from '../src/shared/errors/infrastructure-error.ts';
 

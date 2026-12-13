@@ -4,7 +4,7 @@ import cors from 'cors';
 import express, { type Express, type RequestHandler } from 'express';
 import helmet from 'helmet';
 
-import type { CreateAppOptions } from './app.types.ts';
+import type { CreateAppOptions, ProbesOptions, UserApiOptions } from './app.types.ts';
 import { mountApiDocs } from './docs/api-docs.ts';
 import { createAuthController } from './modules/auth/controllers/auth.controller.ts';
 import { createAuth } from './modules/auth/middleware/auth.middleware.ts';
@@ -13,40 +13,22 @@ import { createLoginAccountLimiter } from './modules/auth/middleware/login-accou
 import { mountAuthRoutes } from './modules/auth/routes/auth.route.ts';
 import { createUserController } from './modules/users/controllers/user.controller.ts';
 import { createUserRouter } from './modules/users/routes/user.route.ts';
-import { rateLimitPrefix, type RateLimitScope } from './shared/constants/rate-limit.ts';
+import {
+  JSON_BODY_LIMIT,
+  READINESS_TTL_MS,
+  USERS_PATH,
+} from './shared/constants/http.constants.ts';
+import {
+  DEFAULT_REQUEST_LIMIT,
+  ENDPOINT_RATE_LIMITS,
+  rateLimitPrefix,
+  type RateLimitScope,
+} from './shared/constants/rate-limit.constants.ts';
 import { createErrorMiddleware } from './shared/middleware/error.middleware.ts';
 import { observeRouterMount } from './shared/middleware/observability.ts';
-import type { Observability } from './shared/middleware/observability.types.ts';
 import { createRateLimiter } from './shared/middleware/rate-limit.ts';
 import { safeErrorDiagnostics } from './shared/utils/error-diagnostics.utils.ts';
-import HttpException from './shared/utils/HttpException.utils.ts';
-
-interface ProbesOptions {
-  observability: Observability;
-  logger: NonNullable<CreateAppOptions['logger']>;
-  metricsToken?: string;
-  checkHealth?: () => Promise<unknown>;
-}
-
-interface UserApiOptions extends Pick<
-  CreateAppOptions,
-  'users' | 'authentication' | 'sessionAuth'
-> {
-  loginLimiter: RequestHandler;
-  loginAccountLimiter: RequestHandler;
-  registerLimiter: RequestHandler;
-  refreshLimiter: RequestHandler;
-  logoutLimiter: RequestHandler;
-  authenticatedLimiter: RequestHandler;
-  logger: NonNullable<CreateAppOptions['logger']>;
-}
-
-const JSON_BODY_LIMIT = '32kb';
-const LOGIN_RATE_LIMIT = 10;
-const REGISTER_RATE_LIMIT = 5;
-const REFRESH_RATE_LIMIT = 20;
-const LOGOUT_RATE_LIMIT = 20;
-const USERS_PATH = '/api/v1/users';
+import HttpException from './shared/utils/http-exception.utils.ts';
 
 const noStore: RequestHandler = (_req, res, next) => {
   res.set('Cache-Control', 'no-store');
@@ -90,10 +72,9 @@ function mountProbes(
   let pendingReadiness: Promise<unknown> | undefined;
   let lastReadiness: Promise<unknown> | undefined;
   let checkedAt = -Infinity;
-  const readinessTtlMs = 250;
   function checkReadiness() {
     if (pendingReadiness) return pendingReadiness;
-    if (lastReadiness && performance.now() - checkedAt < readinessTtlMs) return lastReadiness;
+    if (lastReadiness && performance.now() - checkedAt < READINESS_TTL_MS) return lastReadiness;
     pendingReadiness = Promise.resolve()
       .then(() => checkHealth?.())
       .finally(() => {
@@ -171,7 +152,7 @@ export function createApp({
   disableRateLimit = false,
   checkHealth,
   metricsToken,
-  requestLimit = 100,
+  requestLimit = DEFAULT_REQUEST_LIMIT,
   redis = undefined,
 }: CreateAppOptions): Express {
   const app = express();
@@ -220,15 +201,15 @@ export function createApp({
     authentication,
     sessionAuth,
     logger,
-    loginLimiter: createLimiter('login', LOGIN_RATE_LIMIT),
+    loginLimiter: createLimiter('login', ENDPOINT_RATE_LIMITS.login),
     loginAccountLimiter: createLoginAccountLimiter({
       secret: loginAccountKeySecret,
       redis,
       skip: () => disableRateLimit,
     }),
-    registerLimiter: createLimiter('register', REGISTER_RATE_LIMIT),
-    refreshLimiter: createLimiter('refresh', REFRESH_RATE_LIMIT),
-    logoutLimiter: createLimiter('logout', LOGOUT_RATE_LIMIT),
+    registerLimiter: createLimiter('register', ENDPOINT_RATE_LIMITS.register),
+    refreshLimiter: createLimiter('refresh', ENDPOINT_RATE_LIMITS.refresh),
+    logoutLimiter: createLimiter('logout', ENDPOINT_RATE_LIMITS.logout),
     authenticatedLimiter: createLimiter('authenticated', requestLimit, (req) => {
       // The router always runs authentication before this limiter.
       const { currentUser } = req as AuthenticatedRequest & {

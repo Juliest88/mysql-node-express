@@ -2,7 +2,11 @@ import { createHmac } from 'node:crypto';
 
 import { matchedData } from 'express-validator';
 
-import { rateLimitPrefix } from '../../../shared/constants/rate-limit.ts';
+import {
+  ENDPOINT_RATE_LIMITS,
+  LOGIN_ACCOUNT_WINDOW_MS,
+  rateLimitPrefix,
+} from '../../../shared/constants/rate-limit.constants.ts';
 import { createRateLimiter } from '../../../shared/middleware/rate-limit.ts';
 import type { LoginInput } from '../services/auth.types.ts';
 
@@ -16,8 +20,8 @@ type LoginAccountLimiterOptions = Pick<
 /** A short window limits credential guessing without persisting an account lockout. */
 export function createLoginAccountLimiter({ secret, redis, skip }: LoginAccountLimiterOptions) {
   return createRateLimiter({
-    limit: 5,
-    windowMs: 5 * 60_000,
+    limit: ENDPOINT_RATE_LIMITS.loginAccount,
+    windowMs: LOGIN_ACCOUNT_WINDOW_MS,
     prefix: rateLimitPrefix('login-account'),
     identifier: 'login-account',
     skip,

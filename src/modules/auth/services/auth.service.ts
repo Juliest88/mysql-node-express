@@ -1,18 +1,7 @@
 import { DomainError } from '../../../shared/models/domain-error.ts';
-import type { AuthMetrics } from '../../../shared/ports/auth-metrics.port.ts';
-import type { PasswordHasher } from '../../../shared/ports/password-hasher.port.ts';
 import { toUserSession } from '../dtos/auth.dto.ts';
-import type { AuthUseCases, CredentialReader, TokenSigner } from './auth.ports.ts';
-import type { LoginInput, LoginResult } from './auth.types.ts';
-import type { RefreshSessions } from './refresh-token.ports.ts';
-
-interface AuthServiceDependencies {
-  repository: CredentialReader;
-  passwords: PasswordHasher;
-  tokens: TokenSigner;
-  refreshSessions: RefreshSessions;
-  authMetrics?: Pick<AuthMetrics, 'loginSucceeded' | 'loginRejected'>;
-}
+import type { AuthUseCases } from './auth.ports.ts';
+import type { AuthServiceDependencies, LoginInput, LoginResult } from './auth.types.ts';
 
 export class AuthService implements AuthUseCases {
   readonly #deps: AuthServiceDependencies;

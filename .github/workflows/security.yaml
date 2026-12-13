@@ -28,7 +28,6 @@ jobs:
             git --redact=100 --no-banner /repo
 
   api-compatibility:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -37,12 +36,26 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Compare OpenAPI to PR base
+      - name: Compare OpenAPI to previous revision
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            BASE_SHA="$PR_BASE_SHA"
+          elif [ "$PUSH_BEFORE_SHA" = 0000000000000000000000000000000000000000 ]; then
+            # A newly created branch has no previous SHA; use the default branch.
+            BASE_SHA=$(git rev-parse "refs/remotes/origin/$DEFAULT_BRANCH")
+          else
+            BASE_SHA="$PUSH_BEFORE_SHA"
+          fi
+          # Missing history must fail rather than silently bypass the gate.
+          git cat-file -e "$BASE_SHA^{commit}"
+          echo "Comparing OpenAPI against $BASE_SHA"
           git show "$BASE_SHA:src/config/openapi.json" > "$RUNNER_TEMP/openapi-base.json"
-          # Waivers must be approved separately on the protected base branch.
+          # Read waivers from the comparison baseline, never the proposed revision.
           if git cat-file -e "$BASE_SHA:.github/oasdiff-approved-breaking-changes.txt" 2>/dev/null; then
             git show "$BASE_SHA:.github/oasdiff-approved-breaking-changes.txt" > "$RUNNER_TEMP/oasdiff-waivers.txt"
           else
