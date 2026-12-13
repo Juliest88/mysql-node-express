@@ -141,6 +141,12 @@ test('concurrent admin deletion and demotion preserve one admin across pools', (
       const remaining = await db.query('SELECT id FROM user WHERE role = ?', [USER_ROLE.ADMIN]);
       assert.ok(Array.isArray(remaining));
       assert.equal(remaining.length, 1);
+      const revoked = results[0]?.status === 'fulfilled' ? first : second;
+      const active = revoked === first ? second : first;
+      await assert.rejects(repository.update(active, { age: 42 }, revoked), {
+        code: 'ADMIN_REQUIRED',
+      });
+      await assert.rejects(repository.delete(active, revoked), { code: 'ADMIN_REQUIRED' });
     } finally {
       // Bypass the guard only to clean up the exact disposable rows created here.
       await Promise.all([

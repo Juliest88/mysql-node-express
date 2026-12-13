@@ -12,10 +12,10 @@ export interface UserRepository {
   findById: (id: UserId) => Promise<PublicUser | null>;
   findByUsername: (username: string) => Promise<PublicUser | null>;
   create: (user: CreateUserInput) => Promise<number>;
-  update: (id: UserId, updates: UpdateUserInput) => Promise<boolean>;
+  update: (id: UserId, updates: UpdateUserInput, actorId?: UserId) => Promise<boolean>;
   findPasswordById: (id: UserId) => Promise<PasswordSnapshot | null>;
   replacePassword: (id: UserId, version: number, hash: string) => Promise<boolean>;
-  delete: (id: UserId) => Promise<boolean>;
+  delete: (id: UserId, actorId?: UserId) => Promise<boolean>;
 }
 
 export interface UserUseCases {

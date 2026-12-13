@@ -14,8 +14,11 @@ interface FixtureOptions {
 }
 
 const TIMEOUT_MS = 15;
-const READINESS_SQL =
-  'SELECT user.auth_version, refresh_tokens.token_hash FROM user CROSS JOIN refresh_tokens LIMIT 0';
+const READINESS_SQL = `SELECT user.id, user.username, user.password, user.first_name, user.last_name,
+    user.email, user.role, user.age, user.created_at, user.updated_at, user.auth_version,
+    refresh_tokens.token_hash, refresh_tokens.family_id, refresh_tokens.user_id,
+    refresh_tokens.auth_version, refresh_tokens.expires_at, refresh_tokens.used
+   FROM user CROSS JOIN refresh_tokens LIMIT 0`;
 const COMMAND_TIMEOUT_ERROR = { code: 'DB_COMMAND_TIMEOUT' };
 const ACQUIRE_TIMEOUT_ERROR = { code: 'DB_ACQUIRE_TIMEOUT' };
 
@@ -184,6 +187,8 @@ test('database maps driver failures to generic application codes', async () => {
   const cases: Array<[string, string, string, string]> = [
     ['ER_DUP_ENTRY', 'uq_user_email private data', 'DATABASE_CONFLICT', 'Resource already exists'],
     ['ER_DUP_ENTRY', 'uq_user_username', 'DATABASE_CONFLICT', 'Resource already exists'],
+    ['ECONNREFUSED', 'private', 'DB_UNAVAILABLE', 'Database unavailable'],
+    ['PROTOCOL_CONNECTION_LOST', 'private', 'DB_UNAVAILABLE', 'Database unavailable'],
     ['ER_LOCK_DEADLOCK', 'private lock details', 'DB_DEADLOCK', 'Database deadlock'],
     ['ER_DUP_ENTRY', 'other index', 'DATABASE_CONFLICT', 'Resource already exists'],
     [
@@ -288,6 +293,20 @@ test('a command timeout in a transaction prevents reuse and further commands', a
     db.withTransaction(({ query }) => query('SELECT 1')),
     COMMAND_TIMEOUT_ERROR,
   );
+  assert.deepEqual(calls, ['begin', 'destroy']);
+});
+
+test('a transaction-wide deadline discards the connection even between commands', async () => {
+  const stalled = Promise.withResolvers<void>();
+  const { db, calls } = createDbFixture({}, { timeoutMs: TIMEOUT_MS });
+  const transaction = db.withTransaction(async ({ query }) => {
+    await stalled.promise;
+    return query('SELECT 1');
+  });
+  await assert.rejects(transaction, COMMAND_TIMEOUT_ERROR);
+  assert.deepEqual(calls, ['begin', 'destroy']);
+  stalled.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(calls, ['begin', 'destroy']);
 });
 

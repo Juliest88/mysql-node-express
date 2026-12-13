@@ -102,15 +102,19 @@ export class UserService implements UserUseCases {
       throw new DomainError('SELF_ADMIN_CHANGE', 'Administrators cannot demote themselves');
     }
 
-    return this.#persistUpdates(id, await this.#buildUpdates(changes));
+    return this.#persistUpdates(id, await this.#buildUpdates(changes), actorId);
   }
 
-  async #persistUpdates(id: UserId, updates: UpdateUserInput): Promise<PublicUser> {
+  async #persistUpdates(
+    id: UserId,
+    updates: UpdateUserInput,
+    actorId?: UserId,
+  ): Promise<PublicUser> {
     if (Object.keys(updates).length === 0) {
       throw new DomainError('INVALID_USER_UPDATE', 'No update fields provided');
     }
 
-    assertFound(await this.#deps.repository.update(id, updates));
+    assertFound(await this.#deps.repository.update(id, updates, actorId));
     return this.byId(id);
   }
 
@@ -146,6 +150,6 @@ export class UserService implements UserUseCases {
       throw new DomainError('SELF_ADMIN_CHANGE', 'Administrators cannot delete themselves');
     }
 
-    assertFound(await this.#deps.repository.delete(id));
+    assertFound(await this.#deps.repository.delete(id, actorId));
   }
 }

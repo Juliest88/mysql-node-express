@@ -8,6 +8,7 @@ import type { CreateAppOptions } from './app.types.ts';
 import { mountApiDocs } from './docs/api-docs.ts';
 import { createAuthController } from './modules/auth/controllers/auth.controller.ts';
 import { createAuth } from './modules/auth/middleware/auth.middleware.ts';
+import type { AuthenticatedRequest } from './modules/auth/middleware/auth.middleware.types.ts';
 import { createLoginAccountLimiter } from './modules/auth/middleware/login-account-limit.ts';
 import { mountAuthRoutes } from './modules/auth/routes/auth.route.ts';
 import { createUserController } from './modules/users/controllers/user.controller.ts';
@@ -35,6 +36,8 @@ interface UserApiOptions extends Pick<
   registerLimiter: RequestHandler;
   refreshLimiter: RequestHandler;
   logoutLimiter: RequestHandler;
+  authenticatedLimiter: RequestHandler;
+  logger: NonNullable<CreateAppOptions['logger']>;
 }
 
 const JSON_BODY_LIMIT = '32kb';
@@ -43,7 +46,7 @@ const REGISTER_RATE_LIMIT = 5;
 const REFRESH_RATE_LIMIT = 20;
 const LOGOUT_RATE_LIMIT = 20;
 const USERS_PATH = '/api/v1/users';
-type RateLimitScope = 'global' | 'login' | 'register' | 'refresh' | 'logout';
+type RateLimitScope = 'global' | 'login' | 'register' | 'refresh' | 'logout' | 'authenticated';
 
 const noStore: RequestHandler = (_req, res, next) => {
   res.set('Cache-Control', 'no-store');
@@ -84,9 +87,19 @@ function mountProbes(
     res.json({ status: 'ok' });
   });
 
+  let pendingReadiness: Promise<unknown> | undefined;
+  function checkReadiness() {
+    pendingReadiness ??= Promise.resolve()
+      .then(() => checkHealth?.())
+      .finally(() => {
+        pendingReadiness = undefined;
+      });
+    return pendingReadiness;
+  }
+
   app.get('/health', noStore, async (_req, res, next) => {
     try {
-      await checkHealth?.();
+      await checkReadiness();
       res.json({ status: 'ok' });
     } catch (error) {
       logger.error('Dependency readiness check failed', safeErrorDiagnostics(error));
@@ -109,6 +122,8 @@ function mountUserApi(
     registerLimiter,
     refreshLimiter,
     logoutLimiter,
+    authenticatedLimiter,
+    logger,
   }: UserApiOptions,
 ): void {
   mountAuthRoutes(app, USERS_PATH, {
@@ -125,9 +140,10 @@ function mountUserApi(
     observeRouterMount(USERS_PATH),
     noStore,
     createUserRouter({
-      controller: createUserController(users),
+      controller: createUserController(users, logger),
       auth: createAuth(sessionAuth),
       registerLimiter,
+      authenticatedLimiter,
     }),
   );
 }
@@ -161,16 +177,27 @@ export function createApp({
   // Order matters from here on.
   app.use(observability.middleware);
   app.use(helmet());
-  app.use(cors({ origin: corsOrigins.length > 0 ? [...corsOrigins] : false }));
+  app.use(
+    cors({
+      origin: corsOrigins.length > 0 ? [...corsOrigins] : false,
+      exposedHeaders: ['Link', 'Retry-After', 'RateLimit', 'RateLimit-Policy', 'X-Request-ID'],
+    }),
+  );
 
   // Probes come before the limiter so they never consume the public API quota.
   mountProbes(app, { observability, logger, metricsToken, checkHealth });
 
-  const createLimiter = (name: RateLimitScope, limit: number): RequestHandler =>
+  const createLimiter = (
+    name: RateLimitScope,
+    limit: number,
+    keyGenerator?: Parameters<typeof createRateLimiter>[0]['keyGenerator'],
+  ): RequestHandler =>
     createRateLimiter({
       limit,
       skip: () => disableRateLimit,
       prefix: `ratelimit:${name}:`,
+      identifier: name,
+      keyGenerator,
       redis,
     });
 
@@ -185,6 +212,7 @@ export function createApp({
     users,
     authentication,
     sessionAuth,
+    logger,
     loginLimiter: createLimiter('login', LOGIN_RATE_LIMIT),
     loginAccountLimiter: createLoginAccountLimiter({
       secret: loginAccountKeySecret,
@@ -194,6 +222,13 @@ export function createApp({
     registerLimiter: createLimiter('register', REGISTER_RATE_LIMIT),
     refreshLimiter: createLimiter('refresh', REFRESH_RATE_LIMIT),
     logoutLimiter: createLimiter('logout', LOGOUT_RATE_LIMIT),
+    authenticatedLimiter: createLimiter('authenticated', requestLimit, (req) => {
+      // The router always runs authentication before this limiter.
+      const { currentUser } = req as AuthenticatedRequest & {
+        currentUser: NonNullable<AuthenticatedRequest['currentUser']>;
+      };
+      return String(currentUser.id);
+    }),
   });
 
   app.use((_req, _res, next) => next(new HttpException(404, 'Endpoint Not Found')));

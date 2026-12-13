@@ -33,7 +33,10 @@ function currentAccount(req: AuthenticatedRequest) {
 /**
  * Creates HTTP handlers for user endpoints.
  */
-export function createUserController(service: UserUseCases): UserController {
+export function createUserController(
+  service: UserUseCases,
+  logger: Pick<Console, 'info'> = console,
+): UserController {
   return {
     async list(req: AuthenticatedRequest, res: Response): Promise<void> {
       const { limit = PAGINATION.defaultLimit, after = PAGINATION.minAfter } = matchedData<
@@ -41,8 +44,13 @@ export function createUserController(service: UserUseCases): UserController {
       >(req, {
         locations: ['query'],
       });
-      const users = await service.list({ limit, after });
-      res.json(users);
+      // Read one extra row so the next-page link is exact without a COUNT query.
+      const users = await service.list({ limit: limit + 1, after });
+      const page = users.slice(0, limit);
+      if (users.length > limit) {
+        res.links({ next: `?limit=${limit}&after=${page[limit - 1]!.id}` });
+      }
+      res.json(page);
     },
 
     async byId(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -71,6 +79,13 @@ export function createUserController(service: UserUseCases): UserController {
       const { id: actorId } = currentAccount(req);
       const changes = matchedUserBody<UpdateUserInput>(req);
       const user = await service.adminUpdate(actorId, id, changes);
+      logger.info('Security audit', {
+        event: 'admin.user.updated',
+        actorId,
+        targetId: id,
+        fields: Object.keys(changes),
+        requestId: res.getHeader('X-Request-ID'),
+      });
       res.json(user);
     },
 
@@ -84,6 +99,12 @@ export function createUserController(service: UserUseCases): UserController {
       const { id, auth_version } = currentAccount(req);
       const input = matchedUserBody<ChangePasswordInput>(req);
       await service.changePassword(id, auth_version, input);
+      logger.info('Security audit', {
+        event: 'user.password.changed',
+        actorId: id,
+        targetId: id,
+        requestId: res.getHeader('X-Request-ID'),
+      });
       res.status(204).end();
     },
 
@@ -91,6 +112,12 @@ export function createUserController(service: UserUseCases): UserController {
       const { id } = matchedData<{ id: number }>(req, { locations: ['params'] });
       const { id: actorId } = currentAccount(req);
       await service.adminRemove(actorId, id);
+      logger.info('Security audit', {
+        event: 'admin.user.deleted',
+        actorId,
+        targetId: id,
+        requestId: res.getHeader('X-Request-ID'),
+      });
       res.status(204).end();
     },
   };

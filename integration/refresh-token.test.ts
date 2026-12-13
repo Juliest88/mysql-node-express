@@ -111,6 +111,26 @@ test('MySQL-backed refresh sessions', { timeout: 20_000 }, async (t) => {
       await refresh(session.refresh_token).expect(401);
     });
 
+    await t.test(
+      'promotion revokes access and refresh tokens issued under the old role',
+      async () => {
+        const session = await login();
+        await repo.update(userId, { role: 'Admin' });
+        try {
+          await whoami(session.token).expect(401);
+          await refresh(session.refresh_token).expect(401);
+          const promoted = await login();
+          await whoami(promoted.token).expect(200);
+        } finally {
+          // Restore the exact disposable fixture, even when it is the only admin.
+          await database.query(
+            "UPDATE user SET role = 'Member', auth_version = auth_version + 1 WHERE id = ?",
+            [userId],
+          );
+        }
+      },
+    );
+
     // Runs last because it changes the email that login() uses.
     await t.test('revokes tokens when the email changes', async () => {
       const session = await login();

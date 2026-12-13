@@ -17,8 +17,11 @@ type CreateDatabaseOptions = {
 export const DB_SCHEMA_NOT_READY = 'DB_SCHEMA_NOT_READY';
 const DB_ACQUIRE_TIMEOUT = 'DB_ACQUIRE_TIMEOUT';
 const DB_COMMAND_TIMEOUT = 'DB_COMMAND_TIMEOUT';
-const SCHEMA_PROBE =
-  'SELECT user.auth_version, refresh_tokens.token_hash FROM user CROSS JOIN refresh_tokens LIMIT 0';
+const SCHEMA_PROBE = `SELECT user.id, user.username, user.password, user.first_name, user.last_name,
+    user.email, user.role, user.age, user.created_at, user.updated_at, user.auth_version,
+    refresh_tokens.token_hash, refresh_tokens.family_id, refresh_tokens.user_id,
+    refresh_tokens.auth_version, refresh_tokens.expires_at, refresh_tokens.used
+   FROM user CROSS JOIN refresh_tokens LIMIT 0`;
 
 const ROLE_SCHEMA_PROBE = `
   SELECT 1 AS ready
@@ -35,6 +38,11 @@ const SCHEMA_ERROR_CODES: ReadonlySet<unknown> = new Set([
 ]);
 
 const MYSQL_ERROR_MAPPERS: Readonly<Partial<Record<string, [InfrastructureErrorCode, string]>>> = {
+  ECONNREFUSED: ['DB_UNAVAILABLE', 'Database unavailable'],
+  ECONNRESET: ['DB_UNAVAILABLE', 'Database unavailable'],
+  ETIMEDOUT: ['DB_UNAVAILABLE', 'Database unavailable'],
+  PROTOCOL_CONNECTION_LOST: ['DB_UNAVAILABLE', 'Database unavailable'],
+  ER_CON_COUNT_ERROR: ['DB_UNAVAILABLE', 'Database unavailable'],
   ER_LOCK_DEADLOCK: ['DB_DEADLOCK', 'Database deadlock'],
   ER_DUP_ENTRY: ['DATABASE_CONFLICT', 'Resource already exists'],
   ER_TRUNCATED_WRONG_VALUE_FOR_FIELD: ['DATABASE_INVALID_VALUE', 'Invalid field value'],
@@ -170,7 +178,9 @@ export function createDatabase(
   async function withConnection<T>(
     work: (connection: PoolConnection, lease: ReturnType<typeof createLease>) => Promise<T>,
   ) {
-    const connection = await acquireConnection(pool, timeoutMs);
+    const connection = await acquireConnection(pool, timeoutMs).catch((error: unknown) => {
+      throw mapDatabaseError(error);
+    });
     const lease = createLease(connection, timeoutMs);
     try {
       return await work(connection, lease);
@@ -206,7 +216,18 @@ export function createDatabase(
     },
 
     withTransaction<T>(callback: (tx: { query: QueryFn }) => Promise<T>): Promise<T> {
-      return withConnection((connection, lease) => runTransaction(connection, lease, callback));
+      return withConnection(async (connection, lease) => {
+        try {
+          return await withDeadline(
+            runTransaction(connection, lease, callback),
+            timeoutMs,
+            DB_COMMAND_TIMEOUT,
+          );
+        } catch (error) {
+          if (getErrorCode(error) === DB_COMMAND_TIMEOUT) lease.discard();
+          throw error;
+        }
+      });
     },
 
     close() {

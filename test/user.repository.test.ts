@@ -161,7 +161,10 @@ describe('userRepository', () => {
 
       assert.deepEqual(calls, [
         { sql: 'UPDATE user SET first_name = ? WHERE id = ?', params: ['Ana', 1] },
-        { sql: 'UPDATE user SET role = ? WHERE id = ?', params: ['Admin', 999] },
+        {
+          sql: 'UPDATE user SET role = ?, auth_version = auth_version + 1 WHERE id = ?',
+          params: ['Admin', 999],
+        },
         {
           sql: 'UPDATE user SET password = ?, email = ?, auth_version = auth_version + 1 WHERE id = ?',
           params: ['hash', 'next@example.com', 1],
@@ -214,6 +217,44 @@ describe('userRepository', () => {
           params: ['different-hash', 2, 6],
         },
       ]);
+    });
+  });
+
+  describe('atomic administrator authorization', () => {
+    test('rejects a revoked administrator before writing within the transaction', async () => {
+      const { repository, calls, txCalls } = createHarness({
+        txQuery: (sql) => {
+          if (sql.includes('AS is_target')) return [{ is_target: 0 }];
+          assert.match(sql, /SELECT role FROM user WHERE id = \? FOR UPDATE/);
+          return [{ role: USER_ROLE.MEMBER }];
+        },
+      });
+      await assert.rejects(repository.update(2, { age: 40 }, 1), { code: 'ADMIN_REQUIRED' });
+      await assert.rejects(repository.delete(2, 1), { code: 'ADMIN_REQUIRED' });
+      assert.equal(calls.length, 0);
+      assert.equal(txCalls.length, 4);
+    });
+
+    test('permits an authorized actor and checks the last administrator only for removal', async () => {
+      const { repository, calls } = createHarness({
+        txQuery: (sql) => {
+          if (sql.includes('AS is_target')) return [{ is_target: 1 }];
+          if (sql.startsWith('SELECT role')) return [{ role: USER_ROLE.ADMIN }];
+          return { affectedRows: 1 };
+        },
+      });
+      assert.equal(await repository.update(2, { age: 40 }, 1), true);
+      await assert.rejects(repository.delete(2, 1), { code: 'LAST_ADMIN' });
+      assert.equal(calls.length, 0);
+    });
+
+    test('rejects a deleted actor and malformed role rows', async () => {
+      for (const rows of [[], [{ role: 'unexpected' }]]) {
+        const { repository } = createHarness({
+          txQuery: (sql) => (sql.includes('AS is_target') ? [] : rows),
+        });
+        await assert.rejects(repository.update(2, { age: 40 }, 1));
+      }
     });
   });
 

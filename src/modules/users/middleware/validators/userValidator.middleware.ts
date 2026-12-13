@@ -21,7 +21,7 @@ type FieldRulesOptions = {
 
 const CONSTRAINTS = {
   username: { min: 3, max: 25 },
-  password: { min: 8 },
+  password: { min: 15 },
   id: { min: 1, max: 4_294_967_295 }, // MySQL INT UNSIGNED
   pagination: PAGINATION,
   roles: USER_ROLES,

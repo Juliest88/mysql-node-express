@@ -210,6 +210,22 @@
       }
     },
     "responses": {
+      "TooManyRequests": {
+        "description": "Rate limit exceeded",
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds until the rate limit resets",
+            "schema": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "ServiceUnavailable": {
         "description": "A required service is temporarily unavailable",
         "content": {
@@ -233,6 +249,12 @@
         "responses": {
           "200": {
             "description": "Success",
+            "headers": {
+              "Link": {
+                "description": "Relative link to the next page when more users exist",
+                "schema": { "type": "string" }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -296,7 +318,7 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
@@ -390,7 +412,7 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
@@ -423,12 +445,14 @@
                   "password": {
                     "type": "string",
                     "format": "password",
-                    "writeOnly": true
+                    "writeOnly": true,
+                    "minLength": 15
                   },
                   "confirm_password": {
                     "type": "string",
                     "format": "password",
-                    "writeOnly": true
+                    "writeOnly": true,
+                    "minLength": 15
                   },
                   "age": {
                     "type": "integer",
@@ -523,7 +547,7 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
@@ -612,7 +636,7 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
@@ -655,12 +679,14 @@
                   "password": {
                     "type": "string",
                     "format": "password",
-                    "writeOnly": true
+                    "writeOnly": true,
+                    "minLength": 15
                   },
                   "confirm_password": {
                     "type": "string",
                     "format": "password",
-                    "writeOnly": true
+                    "writeOnly": true,
+                    "minLength": 15
                   },
                   "age": {
                     "type": "integer",
@@ -743,7 +769,7 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
@@ -834,7 +860,7 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
@@ -925,7 +951,7 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
@@ -1018,7 +1044,7 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
@@ -1033,7 +1059,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "Requires the current password. The new password must be at least 8 characters and at most 72 UTF-8 bytes. Success invalidates existing access and refresh tokens; sign in again.",
+        "description": "Requires the current password. The new password must be at least 15 characters and at most 72 UTF-8 bytes. Success invalidates existing access and refresh tokens; sign in again.",
         "operationId": "changeCurrentUserPassword",
         "summary": "Change current user password",
         "tags": ["Authentication"],
@@ -1054,12 +1080,12 @@
                   "password": {
                     "type": "string",
                     "format": "password",
-                    "minLength": 8
+                    "minLength": 15
                   },
                   "confirm_password": {
                     "type": "string",
                     "format": "password",
-                    "minLength": 8
+                    "minLength": 15
                   }
                 }
               }
@@ -1091,7 +1117,7 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
@@ -1330,7 +1356,7 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"

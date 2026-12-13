@@ -94,13 +94,15 @@ function validateUpdates(
  * Determines whether updating the given entries requires invalidating existing user tokens.
  */
 function invalidatesExistingTokens(entries: UpdateEntry[]): boolean {
-  return entries.some(([key]) => key === 'password' || key === 'email');
+  return entries.some(([key]) => key === 'password' || key === 'email' || key === 'role');
 }
 
 async function protectedMutation(
   database: UserDatabase,
   id: UserId,
   mutate: (query: QueryFn) => Promise<boolean>,
+  actorId?: UserId,
+  protectLastAdmin = true,
 ): Promise<boolean> {
   return database.withTransaction(async ({ query }) => {
     // A locking read observes committed changes even with REPEATABLE READ. Taking
@@ -110,7 +112,17 @@ async function protectedMutation(
       (row): row is { is_target: number } =>
         isRecord(row) && (row.is_target === 0 || row.is_target === 1),
     );
-    if (administrators.length === 1 && administrators[0]?.is_target === 1) {
+    if (actorId !== undefined) {
+      const [actor] = readRows(
+        await query('SELECT role FROM user WHERE id = ? FOR UPDATE', [actorId]),
+        (row): row is { role: typeof USER_ROLE.ADMIN | typeof USER_ROLE.MEMBER } =>
+          isRecord(row) && isUserRole(row.role),
+      );
+      if (actor?.role !== USER_ROLE.ADMIN) {
+        throw new DomainError('ADMIN_REQUIRED', 'Forbidden');
+      }
+    }
+    if (protectLastAdmin && administrators.length === 1 && administrators[0]?.is_target === 1) {
       throw new DomainError('LAST_ADMIN', 'Cannot remove the last administrator');
     }
     return mutate(query);
@@ -207,7 +219,7 @@ export function createUserRepository(
       return readCount(result, 'insertId');
     },
 
-    async update(id: UserId, updates: UpdateUserInput): Promise<boolean> {
+    async update(id: UserId, updates: UpdateUserInput, actorId?: UserId): Promise<boolean> {
       const entries: UpdateEntry[] = Object.entries(updates ?? {}).filter(
         ([, value]) => value !== undefined,
       );
@@ -228,18 +240,24 @@ export function createUserRepository(
         return readCount(result, 'affectedRows') > 0;
       };
 
+      const protectsAdmin = updates.role !== undefined && updates.role !== USER_ROLE.ADMIN;
       return translateUserConflict(() =>
-        updates.role !== undefined && updates.role !== USER_ROLE.ADMIN
-          ? protectedMutation(database, id, mutate)
+        actorId !== undefined || protectsAdmin
+          ? protectedMutation(database, id, mutate, actorId, protectsAdmin)
           : mutate(query),
       );
     },
 
-    delete(id: UserId): Promise<boolean> {
-      return protectedMutation(database, id, async (execute) => {
-        const result = await execute('DELETE FROM user WHERE id = ?', [id]);
-        return readCount(result, 'affectedRows') > 0;
-      });
+    delete(id: UserId, actorId?: UserId): Promise<boolean> {
+      return protectedMutation(
+        database,
+        id,
+        async (execute) => {
+          const result = await execute('DELETE FROM user WHERE id = ?', [id]);
+          return readCount(result, 'affectedRows') > 0;
+        },
+        actorId,
+      );
     },
   };
 }

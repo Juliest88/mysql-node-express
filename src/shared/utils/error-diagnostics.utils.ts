@@ -32,6 +32,7 @@ const INFRASTRUCTURE_DIAGNOSTICS = {
   DB_DEADLOCK: 'Database deadlock',
   DB_ACQUIRE_TIMEOUT: 'Database connection acquisition timed out',
   DB_COMMAND_TIMEOUT: 'Database operation timed out',
+  DB_UNAVAILABLE: 'Database unavailable',
   DB_SCHEMA_NOT_READY: 'Database schema is not ready',
   [REDIS_RATE_LIMIT_UNAVAILABLE]: 'Redis-backed rate limiter is unavailable',
 } satisfies Record<InfrastructureErrorCode | typeof REDIS_RATE_LIMIT_UNAVAILABLE, string>;

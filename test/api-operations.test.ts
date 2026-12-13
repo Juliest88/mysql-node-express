@@ -19,6 +19,31 @@ test('health checks readiness, hides errors and returns 503', async () => {
   await supertest(failing).get('/health').expect(503);
 });
 
+test('concurrent readiness probes share an in-flight dependency check', async () => {
+  const pending = Promise.withResolvers<void>();
+  let checks = 0;
+  const app = createTestApp(
+    {},
+    {
+      checkHealth: async () => {
+        checks++;
+        await pending.promise;
+      },
+    },
+  );
+  const requests = [
+    supertest(app).get('/health').expect(200),
+    supertest(app).get('/health').expect(200),
+  ];
+  const responses = Promise.all(requests);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  pending.resolve();
+  await responses;
+  assert.equal(checks, 1);
+  await supertest(app).get('/health').expect(200);
+  assert.equal(checks, 2);
+});
+
 test('liveness stays available when readiness fails', async () => {
   let checks = 0;
   const app = createTestApp(
@@ -52,6 +77,8 @@ test('metrics require an explicit token and request IDs are returned', async () 
     200,
   );
   assert.match(metrics.text, /http_request_duration_seconds_count/);
+  assert.match(metrics.text, /^process_resident_memory_bytes \d+$/m);
+  assert.match(metrics.text, /^nodejs_eventloop_utilization \d+(?:\.\d+)?$/m);
 
   await supertest(createTestApp()).get('/metrics').expect(404);
 });

@@ -154,7 +154,14 @@ function createMiddleware(logger: Logger, requestMetrics: RequestMetrics): Obser
 
 function renderMetrics(requestMetrics: RequestMetrics, authMetrics: AuthMetrics): string {
   const auth = authMetrics.snapshot();
+  const memory = process.memoryUsage();
   const lines = [
+    '# TYPE process_resident_memory_bytes gauge',
+    `process_resident_memory_bytes ${memory.rss}`,
+    '# TYPE nodejs_heap_size_used_bytes gauge',
+    `nodejs_heap_size_used_bytes ${memory.heapUsed}`,
+    '# TYPE nodejs_eventloop_utilization gauge',
+    `nodejs_eventloop_utilization ${performance.eventLoopUtilization().utilization}`,
     '# TYPE users_registered_total counter',
     `users_registered_total ${auth.registrations}`,
     '# TYPE login_success_total counter',

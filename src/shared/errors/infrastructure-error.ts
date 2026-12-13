@@ -7,7 +7,8 @@ export type InfrastructureErrorCode =
   | 'DB_SCHEMA_NOT_READY'
   | 'DB_DEADLOCK'
   | 'DB_ACQUIRE_TIMEOUT'
-  | 'DB_COMMAND_TIMEOUT';
+  | 'DB_COMMAND_TIMEOUT'
+  | 'DB_UNAVAILABLE';
 
 /** Dependency failures are translated at the HTTP boundary, not by domain services. */
 export class InfrastructureError extends Error {
