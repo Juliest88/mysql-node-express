@@ -34,3 +34,12 @@ Never promise a perfect score or approve solely because automated checks pass.
 Verify each finding against current code. Fix only still-valid issues; explain
 dismissals briefly. Preserve public contracts and security guarantees. Re-run
 the relevant gates and distinguish observed results from hypotheses.
+
+## Security-sensitive tooling
+
+Trace the complete path from trusted event metadata and revision selection to
+the files consumed by a required check. Moving logic into a helper changes the
+review surface: inspect the helper's CODEOWNERS coverage and the applicable
+base-branch protection. Distinguish a recorded ownership rule from verified
+enforcement and independent approval. Do not treat a successful scanner result
+as evidence that its input provenance is correct.

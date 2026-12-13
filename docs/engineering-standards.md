@@ -40,3 +40,11 @@ variation, external boundary or lifecycle justifies them. Do not add generic
 repositories, service locators, class hierarchies or layers for hypothetical
 future needs. Preserve the modular monolith unless an independently justified
 architecture decision changes it.
+
+## Operational boundaries
+
+Scripts and CI are part of the engineering surface. Validate external event
+metadata and references before use, give failures a nonzero exit status, and
+avoid silently falling back to untrusted input. Preserve the ownership boundary
+when extracting security-sensitive logic. Keep the implementation shared by
+the workflow and its behavioral tests.

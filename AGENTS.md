@@ -11,6 +11,7 @@ Use the following version-controlled standards as the shared source of truth:
 - [Security standards](docs/security-standards.md)
 - [Performance standards](docs/performance-standards.md)
 - [API design standards](docs/api-design-standards.md)
+- [Verification records and scope](docs/verification.md)
 
 Mandatory rules protect correctness, security, compatibility and established
 architecture. Recommended practices require a concrete benefit. Context-dependent
@@ -44,3 +45,9 @@ over generic advice; resolve contradictory requirements explicitly.
 - Run integration tests against disposable MySQL and Redis for persistence or infrastructure changes. Never use production credentials or data.
 - Keep coverage gates, security checks and dependency policies intact; never silence a finding merely to obtain a green build.
 - Measure performance before claiming improvements. Keep commits focused and do not force-push shared history.
+
+- When extracting CI or security logic, preserve the trust boundary of the caller;
+  review helper ownership, required approvals, trusted revision selection and
+  failure behavior. A CODEOWNERS entry is not proof of independent enforcement.
+- Keep documentation changes scoped to verified behavior and preserve historical
+  release and verification records.

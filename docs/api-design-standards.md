@@ -17,3 +17,13 @@ request sizes, and retain the intended cache-control and rate-limit behavior.
 
 Test public contracts with API tests, including invalid input, authorization,
 response field exposure and dependency failures.
+
+## Compatibility gate
+
+Separate the comparison baseline from the waiver-policy authority. The CI helper
+reads the PR base or previous push revision for comparison (default-branch tip
+for a new branch), and reads waiver policy only from the appropriate trusted
+default-branch revision. Invalid metadata or missing history must stop the check.
+A missing waiver file at an existing policy commit means no approved waivers.
+See [compatibility policy approvals](../README.md#compatibility-policy-approvals)
+for the independent review requirement and policy-first workflow.

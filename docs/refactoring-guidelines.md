@@ -17,3 +17,9 @@ For persistence and concurrency changes, preserve lock ordering, atomic audit
 writes, token rotation and unknown-commit reconciliation. Test before and after.
 For performance refactors, measure representative workloads and verify that
 security and correctness are unchanged.
+
+For CI and security refactors, map input provenance, output consumers, workflow
+permissions and code ownership before extracting a helper. Use behavioral
+regression tests against the same implementation used by the workflow. Preserve
+fail-closed behavior and independently approved policy; document any operational
+prerequisite that cannot be verified from the source tree.

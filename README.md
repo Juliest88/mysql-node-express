@@ -1,10 +1,10 @@
 # MySQL Node Express API
 
-A production-oriented REST API starter built with TypeScript, Node.js 24, Express 5 and MySQL 8.4. It demonstrates pragmatic layered architecture, explicit dependency injection, secure authentication, database migrations, automated testing and observability — without an ORM or a dependency injection framework.
+A production-oriented REST API starter built with TypeScript, Node.js 24, Express 5, MySQL 8.4 and Redis. It demonstrates pragmatic layered architecture, explicit dependency injection, secure authentication, database migrations, automated testing and observability — without an ORM or a dependency injection framework.
 
 [![CI](https://github.com/Juliest88/mysql-node-express/actions/workflows/ci.yaml/badge.svg)](https://github.com/Juliest88/mysql-node-express/actions/workflows/ci.yaml)
 [![Release](https://img.shields.io/github/v/release/Juliest88/mysql-node-express?display_name=tag)](https://github.com/Juliest88/mysql-node-express/releases)
-[![Source coverage at v2.0.0](https://img.shields.io/badge/src%20coverage%20v2.0.0-100%25-brightgreen)](docs/verification.md)
+[![Source coverage gate](https://img.shields.io/badge/source%20coverage%20gate-100%25-brightgreen)](docs/verification.md)
 ![Node.js](https://img.shields.io/badge/Node.js-24%20LTS-339933?logo=nodedotjs&logoColor=white)
 ![Express](https://img.shields.io/badge/Express-5-000000?logo=express)
 ![MySQL](https://img.shields.io/badge/MySQL-8.4-4479A1?logo=mysql&logoColor=white)
@@ -24,6 +24,8 @@ A production-oriented REST API starter built with TypeScript, Node.js 24, Expres
 - [Security](#security)
 - [Performance and observability](#performance-and-observability)
 - [Container and CI](#container-and-ci)
+- [Engineering review standards](#engineering-review-standards)
+- [License](#license)
 
 ## Quick start
 
@@ -66,33 +68,37 @@ The following diagram shows runtime collaborators, not direct JavaScript imports
 ```mermaid
 flowchart TD
     Client[HTTP client] --> App[Express application]
-    Server[server.ts / Composition root] -. creates .-> App
-    Server -. creates .-> Repo
-    Server -. creates .-> DB
+    Server[server.ts] -. creates .-> App
+    Server -. creates adapters .-> Repo[User repository]
+    Server -. creates .-> DB[Database adapter / pool]
     Server -. creates .-> Passwords[Password adapter]
     Server -. creates .-> Tokens[JWT adapter]
     Server -. creates .-> Sessions[Refresh token service]
+    Server -. wires .-> Compose[composition.ts]
+    Compose -. injects .-> UserService[UserService]
+    Compose -. injects .-> AuthService[AuthService]
     App --> Middleware[Security / validation / observability]
-    Middleware --> Routes[User router]
-    Routes --> Auth[Authentication / authorization]
+    Middleware --> UserRoutes[User routes]
+    Middleware --> AuthRoutes[Auth routes]
+    UserRoutes --> Auth[Authentication / authorization]
     Auth --> Tokens
     Auth --> Repo
-    Routes --> Controller[User controller]
-    Controller --> Service[User service]
-    Controller --> DTO[Public DTO]
-    Service --> DTO
-    Service --> Passwords
-    Service --> Tokens
-    Service --> Sessions
-    App --> RefreshController[Refresh controller]
-    RefreshController --> Sessions
+    Middleware --> RateLimit[Rate-limit store]
+    RateLimit --> Redis[(Redis in Redis mode)]
+    UserRoutes --> UserController[User controller]
+    UserController --> UserService
+    UserService --> Repo
+    UserService --> Passwords
+    AuthRoutes --> AuthController[Auth controller]
+    AuthController --> AuthService
+    AuthService --> Repo
+    AuthService --> Passwords
+    AuthService --> Tokens
+    AuthService --> Sessions
     Sessions --> Tokens
     Sessions --> RefreshRepo[Refresh token repository]
     RefreshRepo --> DB
-    Service --> Repo[User repository]
-    DTO --> Model[Domain model / role policy]
-    Auth --> Model
-    Repo --> DB[Database adapter / pool]
+    Repo --> DB
     DB --> MySQL[(MySQL)]
 ```
 
@@ -111,15 +117,15 @@ flowchart TD
 sequenceDiagram
     actor Client
     participant HTTP as Router / validation
-    participant C as Controller
-    participant S as User service
+    participant C as Auth controller
+    participant S as AuthService
     participant R as Repository
     participant DB as MySQL
     participant P as Password adapter
     participant T as JWT adapter
     participant F as Refresh token service
     Client->>HTTP: POST /api/v1/users/login
-    HTTP->>HTTP: Rate limit and validate input
+    HTTP->>HTTP: No-store, IP limit, validation, account limit
     HTTP->>C: Validated credentials
     C->>S: login(credentials)
     S->>R: findCredentials(email)
@@ -129,7 +135,7 @@ sequenceDiagram
     S->>P: compare(password, hash or dummy hash)
     P-->>S: Match result
     alt Invalid credentials
-        S-->>C: HTTP exception 401
+        S-->>C: INVALID_CREDENTIALS domain error
         C-->>Client: 401 via error middleware
     else Valid credentials
         S->>T: Sign user ID and credential version
@@ -164,6 +170,9 @@ src/
     infrastructure/ Redis adapter
     middleware/  Common HTTP middleware and validation rules
     models/      Shared domain errors
+    ports/       Cross-feature contracts
+    errors/      Infrastructure errors
+    constants/   Shared protocol and rate-limit constants
     utils/       Logging and HTTP error utilities
   config/        Environment settings and OpenAPI
   docs/          API documentation mounting
@@ -171,13 +180,14 @@ src/
   composition.ts Use-case wiring
   server.ts      Startup and lifecycle
 test/            Unit, API and lifecycle tests
-integration/     Real MySQL tests
+integration/     Real MySQL and Redis tests
 scripts/         Operational and quality tools
 tools/           Locked analysis-tool dependencies
 monitoring/      Prometheus and Grafana configuration
 bruno/           Example API requests
-docs/            Architecture and historical verification
-.github/         CI and Dependabot
+docs/            Architecture, engineering standards and verification
+.github/         CI, security, Dependabot and CODEOWNERS
+.greptile/       Repository-aware review configuration
 ```
 
 ## API reference
@@ -224,6 +234,8 @@ Use [.env.example](.env.example) as the local configuration reference. `make set
 | `SECRET_JWT`, `JWT_ALGORITHM`, `JWT_EXPIRES_IN`               | Signing configuration                                                  |
 | `JWT_ISSUER`, `JWT_AUDIENCE`                                  | Expected JWT scope; set the same values on all replicas                |
 | `JWT_LEGACY_ACCEPT_UNTIL`                                     | Optional UTC cutoff for old unscoped tokens (at most seven days ahead) |
+| `LOGIN_RATE_LIMIT_HMAC_SECRET`                                | Independent login-account quota secret (at least 32 bytes)             |
+| `TRUST_PROXY_CIDRS`                                           | Explicit trusted reverse-proxy IP addresses or CIDRs                   |
 | `REDIS_URL`, `REDIS_RATE_LIMIT_MODE`                          | Production TLS Redis; memory mode for development and test only        |
 | `BCRYPT_ROUNDS`, `REQUEST_LIMIT`, `CORS_ORIGINS`              | Password and HTTP security controls                                    |
 | `METRICS_TOKEN`                                               | Optional metrics credential; empty disables endpoint                   |
@@ -246,7 +258,7 @@ Migration 007 adds the non-unique `ix_user_role_id (role, id)` index so the last
 
 ### Entity-relationship diagram
 
-`refresh_tokens` references `user` and is cleaned up automatically when a user is deleted. `schema_migrations` independently records which SQL files were applied.
+`refresh_tokens` references `user` and is cleaned up automatically when a user is deleted. `schema_migrations` independently records which SQL files were applied. `audit_events` stores durable security audit records without foreign keys that would remove history on user deletion.
 
 ```mermaid
 erDiagram
@@ -271,6 +283,15 @@ erDiagram
         int auth_version
         datetime expires_at
         tinyint used
+    }
+    AUDIT_EVENTS {
+        bigint id PK
+        int actor_id
+        int target_id
+        varchar event_type
+        json changed_fields
+        varchar request_id
+        datetime created_at
     }
     SCHEMA_MIGRATIONS {
         varchar version PK
@@ -298,6 +319,7 @@ GRANT SELECT, INSERT, UPDATE, CREATE, ALTER, INDEX, REFERENCES ON test_db.* TO '
 -- After migrations.
 GRANT SELECT, INSERT, UPDATE, DELETE ON test_db.user TO 'app_user'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON test_db.refresh_tokens TO 'app_user'@'%';
+GRANT SELECT, INSERT ON test_db.audit_events TO 'app_user'@'%';
 ```
 
 ## Testing and quality
@@ -356,11 +378,23 @@ npx eslint src scripts test integration \
 
 These stricter limits are an additional diagnostic, not the current default lint policy.
 
-For historical verification results and their scope, see [docs/verification.md](docs/verification.md). For the current result, check the CI run for the relevant commit.
+See [verification records](docs/verification.md) for dated results and their scope. Check the CI run for the exact commit before relying on a result. Coverage of application TypeScript does not measure shell scripts or prove security.
 
 ## Security
 
 The application uses Helmet, configurable CORS, request body limits, rate limits, parameterized SQL, bcrypt, JWT algorithm restrictions, role-based authorization, safe DTOs and centralized error handling. Login compares against a runtime-generated dummy hash when the account is absent. Public registration cannot assign an administrative role. New passwords (registration, admin reset, and self-service changes) must have at least 15 characters and at most 72 UTF-8 bytes. Existing shorter passwords can still authenticate until changed.
+
+### Durable security audit
+
+Migration 008 creates the `audit_events` table. Admin updates, admin deletions
+and successful self-service password changes persist actor ID, target ID, event
+name, changed field names, the server request ID and database timestamp in the
+same transaction as the mutation. No credentials or field values are recorded.
+A failed audit insert rolls back the mutation. The runtime account needs
+SELECT and INSERT on this table, not UPDATE or DELETE; the separate migration
+account provisions the table. Protect retention and export to a separately
+controlled audit sink as required. Controller log messages are operational
+signals, not the authoritative audit record.
 
 ### Session invalidation
 
@@ -435,7 +469,7 @@ credentials in the job's environment.
 
 ### Distributed rate limiting
 
-Local setup starts Redis alongside MySQL. Set `REDIS_URL=redis://127.0.0.1:6379` for local development; an empty URL uses process-local counters in development and test. Production requires `REDIS_URL` using `rediss://` with a trusted TLS endpoint. Production rejects memory mode, including single-instance deployments. Production also requires Redis authentication in the URL; use a dedicated, least-privilege ACL user and restrict network access. All replicas of this API must use the same Redis database; dedicate it to one deployment so rate-limit keys do not collide with other deployments.
+Local setup starts Redis alongside MySQL. Set `REDIS_URL=redis://127.0.0.1:6379` for local development; for process-local counters in development or test, unset `REDIS_URL` (optionally set `REDIS_RATE_LIMIT_MODE=memory` explicitly). Production requires `REDIS_URL` using `rediss://` with a trusted TLS endpoint. Production rejects memory mode, including single-instance deployments. Production also requires Redis authentication in the URL; use a dedicated, least-privilege ACL user and restrict network access. All replicas of this API must use the same Redis database; dedicate it to one deployment so rate-limit keys do not collide with other deployments.
 
 Global IP, authenticated user, login IP, login account, registration, refresh and logout counters have separate key prefixes. Login allows 10 requests per IP per 15 minutes and five validated attempts per normalized email per five minutes, including unknown accounts. The account key is a keyed digest, not an email address. All replicas must use the same independent `LOGIN_RATE_LIMIT_HMAC_SECRET` (at least 32 bytes). Provision it before deployment; switching from the old JWT-derived counters starts new account counters. Subsequent JWT key changes do not reset these counters. The short account window is a rate limit, not a persistent lockout. If configured Redis cannot connect at startup, startup fails after bounded retries. After startup, the client keeps reconnecting with capped backoff. Readiness checks exercise the actual Redis limiter scripts in all seven counter
 namespaces (including `ratelimit:authenticated:*`), with short-lived reserved
@@ -443,7 +477,7 @@ probe keys. ACLs must permit script loading/execution and the script's PTTL,
 SET and INCR commands on those namespaces. Readiness and rate-limited requests
 return `503` when Redis cannot respond or lacks the necessary quota permissions; commands have a one-second client-side timeout, including the wait for replies. Requests fail closed rather than silently using independent local counters, and an exceeded limit still returns `429`. Redis is used only for rate limiting in this phase, not as a user-data cache or session store.
 
-Run `make redis-up`, `make redis-status` or `make redis-down` to manage the local service. `make integration` includes a real Redis shared-counter test; start both databases first. The existing v2.0.0 verification figures are historical and must be remeasured for this development branch.
+Run `make redis-up`, `make redis-status` or `make redis-down` to manage the local service. `make integration` includes a real Redis shared-counter test; start both databases first. See [verification records](docs/verification.md) for the distinction between local unit/API checks and real-service integration results.
 
 Never commit `.env`, certificates or generated monitoring credentials. Production should use restricted database grants, HTTPS at a trusted ingress, secret management, an appropriate shared rate-limit store and explicitly configured proxy trust. Metrics and probes sit outside the general API rate limiter. Restrict access at the network boundary where appropriate.
 
@@ -513,25 +547,9 @@ The optional Compose stack uses Docker Desktop's `host.docker.internal`; Linux m
 make image
 ```
 
-The Dockerfile shares a Node base between the dependency and runtime stages, compiles TypeScript in a build stage, and runs the compiled app as a non-root user with production dependencies only. The application validates production database TLS settings. Mount trusted CA files read-only, inject secrets at runtime, and run migrations separately before starting the API.
+The Dockerfile shares a digest-pinned Node 24 build base between dependency installation and compilation. A separate digest-pinned distroless Node 24 runtime on Debian 13 runs the compiled application as UID/GID 65532 with production dependencies only. The application validates production database TLS settings. Mount trusted CA files read-only, inject secrets at runtime, and run migrations separately before starting the API.
 
-GitHub Actions installs both locked dependency trees, runs validation and coverage, exports coverage artifacts, runs integration tests with MySQL and Redis, audits production dependencies, exports an SBOM and builds the image. A smoke check then runs that same image against the disposable CI services and verifies readiness, registration, login, token refresh, authenticated profile lookup and logout. It uses `NODE_ENV=test` for the CI services' local transport; it does not validate production TLS. Run `make image-smoke` only against a disposable Compose stack: the smoke registers a uniquely named test account. Dependabot checks root and tools npm dependencies, GitHub Actions and Docker images weekly, with a seven-day cooldown for version updates. Docker Node major upgrades require explicit review. Node type declarations are kept on major version 24, and the tooling TypeScript compiler is kept below version 7 until compatibility is verified. The quality run also produces the LCOV and HTML artifacts, avoiding a separate coverage test run. CI runs both architecture scanners. The API compatibility gate compares pull requests with their base commit, pushes with the previous commit, and newly created branches with the default branch. Waivers are read independently from the default branch policy: its PR base SHA, its previous tip on default-branch pushes, or its current remote tip for other branches. OpenAPI lint starts with a local preflight, then runs Redocly once. CI also runs Knip dead-code detection and jscpd duplication checks. Other optional deep quality checks are available locally.
-
-## License
-
-ISC. See the [LICENSE](LICENSE) file and the declaration in [package.json](package.json).
-
-### Durable security audit
-
-Migration 008 creates the `audit_events` table. Admin updates, admin deletions
-and successful self-service password changes persist actor ID, target ID, event
-name, changed field names, the server request ID and database timestamp in the
-same transaction as the mutation. No credentials or field values are recorded.
-A failed audit insert rolls back the mutation. The runtime account needs
-SELECT and INSERT on this table, not UPDATE or DELETE; the separate migration
-account provisions the table. Protect retention and export to a separately
-controlled audit sink as required. Controller log messages are operational
-signals, not the authoritative audit record.
+GitHub Actions installs both locked dependency trees, runs validation and coverage, exports coverage artifacts, runs integration tests with MySQL and Redis, audits production dependencies, exports an SBOM and builds the image. A smoke check then runs that same image against the disposable CI services and verifies readiness, registration, login, token refresh, authenticated profile lookup and logout. It uses `NODE_ENV=test` for the CI services' local transport; it does not validate production TLS. Run `make image-smoke` only against a disposable Compose stack: the smoke registers a uniquely named test account. Dependabot checks root and tools npm dependencies, GitHub Actions and Docker images weekly, with a seven-day cooldown for version updates. Docker Node major upgrades require explicit review. Node type declarations are kept on major version 24, and the tooling TypeScript compiler is kept below version 7 until compatibility is verified. The quality run also produces the LCOV and HTML artifacts, avoiding a separate coverage test run. CI runs both architecture scanners. The API compatibility gate compares pull requests with their base commit, pushes with the previous commit, and newly created branches with the default branch. Waivers are read independently from the default branch policy: its PR base SHA, its previous tip on default-branch pushes, or its current remote tip for other branches. OpenAPI lint starts with a local preflight, then runs Redocly once. CI also runs Knip dead-code detection, jscpd duplication checks, API lint parity tests, schema-upgrade checks and a Trivy scan of the built image. The separate Security workflow runs Semgrep, Gitleaks and the event-aware compatibility check. Other optional deep quality checks are available locally.
 
 ### Compatibility policy approvals
 
@@ -541,9 +559,7 @@ base SHA; for pushes to the default branch it uses the previous tip. For
 other branches it uses the remote default-branch tip. The baseline script rejects
 unsupported events, malformed event inputs, and missing commit history rather than
 falling back to an untrusted policy. Independent approval
-requires enforced default-branch protection and independent code owners. Merge a policy-only PR containing narrowly scoped waivers before
-submitting the API change; remove obsolete waivers in a later policy-only PR.
-For PR #84, the existing password-policy waiver needs this bootstrap step.
+requires enforced default-branch protection and independent code owners. Merge a policy-only PR containing narrowly scoped waivers before submitting the API change; remove obsolete waivers in a later policy-only PR.
 Enable required reviews from code owners, stale-approval dismissal, required
 status checks, and no bypass on the main branch. CODEOWNERS is not sufficient
 without enforced settings and an independent reviewer with write access; add
@@ -565,4 +581,12 @@ and runtime base digests updated.
 
 [AGENTS.md](AGENTS.md) indexes the shared engineering and review standards.
 The version-controlled [.greptile configuration](.greptile/config.json) uses
-the same documents for PR reviews; no automatic approval is enabled.
+the same documents for PR reviews; Greptile automatic approval is disabled.
+
+Review findings against the current commit and repository context. A passing CI run,
+coverage threshold, or automated review score is not a substitute for checking
+security invariants, trusted inputs and actual branch-protection enforcement.
+
+## License
+
+ISC. See the [LICENSE](LICENSE) file and the declaration in [package.json](package.json).

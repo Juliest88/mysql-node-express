@@ -1,4 +1,4 @@
-# Optional tooling (free local CLI / community editions)
+# Quality tooling (locked local CLI dependencies)
 
 Run `make tools-install` to install the exact dependencies recorded in `tools/package-lock.json` via `npm ci --prefix tools`. The validation gate requires the compiler and Redocly from this package. Review `npm audit --prefix tools` separately. Dependency updates are intentional changes to the manifest and lockfile, not part of routine installation.
 
@@ -16,4 +16,10 @@ Run `make tools-install` to install the exact dependencies recorded in `tools/pa
 - `make image-scan`: Trivy image scan after building the image.
 - `make sbom`: npm built-in CycloneDX report.
 
-Mutation testing (Stryker), Schemathesis, OWASP ZAP, OpenTelemetry and SonarQube are deliberately not configured in the default build: they need additional test-runner/target/collector infrastructure. See the main README for adoption guidance. No paid account is required for the default project.
+The local quality toolchain does not require a paid account. Mutation testing (Stryker), Schemathesis, OWASP ZAP and OpenTelemetry are not installed by default. Hosted PR review and analysis services (including Greptile, CodeRabbit and SonarQube Cloud) are separate from the locked local tooling and may depend on repository settings. See [engineering review standards](../README.md#engineering-review-standards).
+
+The local `make api-breaking` command compares against the explicitly selected
+baseline without CI waivers. The Security workflow instead runs
+`scripts/api-compatibility-baseline.sh` and supplies separately selected trusted
+policy to oasdiff. Its regression tests run as part of `make test`.
+See [verification records](../docs/verification.md) for dated results.
