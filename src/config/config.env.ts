@@ -6,6 +6,10 @@ import type { EnvReader } from './config.types.ts';
  * Environment reader: centralizes parsing and validation of single variables.
  */
 export function createEnvReader(env: Record<string, string | undefined>): EnvReader {
+  function hasNonEmptyRawValue(key: string) {
+    return (env[key] ?? '').length > 0;
+  }
+
   function optional(key: string) {
     return env[key]?.trim() || undefined;
   }
@@ -69,7 +73,7 @@ export function createEnvReader(env: Record<string, string | undefined>): EnvRea
     return [...new Set(values)];
   }
 
-  return Object.freeze({ optional, string, secret, integer, enumValue, list });
+  return Object.freeze({ hasNonEmptyRawValue, optional, string, secret, integer, enumValue, list });
 }
 
 export function readNodeEnv(value: string | undefined) {

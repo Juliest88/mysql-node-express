@@ -107,6 +107,53 @@ test('development accepts a complete migration pair and rejects partial override
   );
 });
 
+test('non-production migrations reject nonempty password overrides without a username', async (t) => {
+  const connect = t.mock.fn(async (): Promise<never> => {
+    throw new Error('unexpected connection');
+  });
+  for (const NODE_ENV of ['development', 'test']) {
+    for (const DB_MIGRATION_USER of [undefined, '', ' ']) {
+      for (const DB_MIGRATION_PASSWORD of ['   ', 'separate']) {
+        await assert.rejects(
+          runMigrations({
+            env: { ...database, NODE_ENV, DB_MIGRATION_USER, DB_MIGRATION_PASSWORD },
+            connect,
+          }),
+          /DB_MIGRATION_USER/,
+        );
+      }
+    }
+  }
+  assert.equal(connect.mock.callCount(), 0);
+});
+
+test('non-production migration fallback accepts unset and empty placeholders', () => {
+  for (const NODE_ENV of ['development', 'test']) {
+    for (const value of [undefined, '']) {
+      const { db: config } = loadDatabaseConfig(
+        {
+          ...database,
+          NODE_ENV,
+          DB_PASSWORD: ' runtime password ',
+          DB_MIGRATION_USER: value,
+          DB_MIGRATION_PASSWORD: value,
+        },
+        { purpose: 'migration' },
+      );
+      assert.equal(config.user, 'runtime');
+      assert.equal(config.password, ' runtime password ');
+    }
+    assert.throws(
+      () =>
+        loadDatabaseConfig(
+          { ...database, NODE_ENV, DB_MIGRATION_USER: 'migrator', DB_MIGRATION_PASSWORD: '   ' },
+          { purpose: 'migration' },
+        ),
+      /DB_MIGRATION_PASSWORD/,
+    );
+  }
+});
+
 test('migration CLI reports safe configuration diagnostics without connecting', () => {
   const cases: [NodeJS.ProcessEnv, string][] = [
     [{ DB_MIGRATION_PASSWORD: '' }, 'Missing or empty environment variable: DB_MIGRATION_PASSWORD'],

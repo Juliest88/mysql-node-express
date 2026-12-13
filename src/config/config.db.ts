@@ -61,7 +61,7 @@ function migrationCredentials(read: EnvReader, production: boolean, runtimeUser:
     }
     return { user: migrationUser, password: read.secret('DB_MIGRATION_PASSWORD') };
   }
-  if (production || read.optional('DB_MIGRATION_PASSWORD')) {
+  if (production || read.hasNonEmptyRawValue('DB_MIGRATION_PASSWORD')) {
     throw new ConfigError('A separate DB_MIGRATION_USER is required');
   }
   return runtimeCredentials(read, production, runtimeUser);

@@ -11,6 +11,7 @@ export type LoadConfigOptions = {
 };
 
 export interface EnvReader {
+  hasNonEmptyRawValue: (key: string) => boolean;
   optional: (key: string) => string | undefined;
   string: (key: string, fallback?: string) => string;
   secret: (key: string, fallback?: string) => string;
