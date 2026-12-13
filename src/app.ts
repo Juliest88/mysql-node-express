@@ -88,12 +88,19 @@ function mountProbes(
   });
 
   let pendingReadiness: Promise<unknown> | undefined;
+  let lastReadiness: Promise<unknown> | undefined;
+  let checkedAt = -Infinity;
+  const readinessTtlMs = 250;
   function checkReadiness() {
-    pendingReadiness ??= Promise.resolve()
+    if (pendingReadiness) return pendingReadiness;
+    if (lastReadiness && performance.now() - checkedAt < readinessTtlMs) return lastReadiness;
+    pendingReadiness = Promise.resolve()
       .then(() => checkHealth?.())
       .finally(() => {
+        checkedAt = performance.now();
         pendingReadiness = undefined;
       });
+    lastReadiness = pendingReadiness;
     return pendingReadiness;
   }
 

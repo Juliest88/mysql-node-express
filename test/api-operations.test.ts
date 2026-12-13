@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import supertest from 'supertest';
 
@@ -51,6 +52,9 @@ test('concurrent readiness probes share an in-flight dependency check', async ()
   }
   await responses;
   assert.equal(checks, 1);
+  await supertest(app).get('/health').expect(200);
+  assert.equal(checks, 1);
+  await delay(300);
   await supertest(app).get('/health').expect(200);
   assert.equal(checks, 2);
 });

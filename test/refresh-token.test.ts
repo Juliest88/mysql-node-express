@@ -397,3 +397,29 @@ test('reuse revocation retries only the observed family after a transaction time
   assert.match(statements.at(-1)?.text ?? '', /DELETE FROM refresh_tokens/);
   assert.ok(!statements.some((statement) => statement.text.startsWith('INSERT')));
 });
+
+test('logout retries an idempotent revocation once on transient transaction failure', async () => {
+  for (const failure of [
+    new InfrastructureError('DB_COMMAND_TIMEOUT', 'timeout'),
+    new InfrastructureError('DB_UNAVAILABLE', 'offline'),
+    new InfrastructureError('DB_DEADLOCK', 'deadlock'),
+    new InfrastructureError('DB_ACQUIRE_TIMEOUT', 'pool busy'),
+    new Error('unexpected'),
+    new InfrastructureError('DATABASE_CONFLICT', 'unexpected conflict'),
+  ]) {
+    let attempts = 0;
+    const transient =
+      failure instanceof InfrastructureError && failure.code !== 'DATABASE_CONFLICT';
+    const repository = createRefreshTokenRepository({
+      query: (async () => [{ user_id: 42 }]) as QueryFn,
+      async withTransaction() {
+        if (++attempts === 1) throw failure;
+        return undefined as never;
+      },
+    });
+    const operation = repository.revoke(Buffer.alloc(32, 1));
+    if (transient) await operation;
+    else await assert.rejects(operation, (error) => error === failure);
+    assert.equal(attempts, transient ? 2 : 1);
+  }
+});

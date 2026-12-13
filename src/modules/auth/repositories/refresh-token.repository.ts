@@ -78,21 +78,35 @@ export function createRefreshTokenRepository(
       if (!owner) return;
 
       // Serialize with rotation, so a racing refresh cannot resurrect the family.
-      await database.withTransaction(async ({ query }) => {
-        const user = first(
-          await query(sql`SELECT id FROM user WHERE id = ${owner.user_id} FOR UPDATE`),
-          userRow,
-        );
-        if (!user) return;
-        const session = first(
-          await query(
-            sql`SELECT family_id FROM refresh_tokens WHERE token_hash = ${hash} FOR UPDATE`,
-          ),
-          familyRow,
-        );
-        if (session)
-          await query(sql`DELETE FROM refresh_tokens WHERE family_id = ${session.family_id}`);
-      });
+      const revokeFamily = () =>
+        database.withTransaction(async ({ query }) => {
+          const user = first(
+            await query(sql`SELECT id FROM user WHERE id = ${owner.user_id} FOR UPDATE`),
+            userRow,
+          );
+          if (!user) return;
+          const session = first(
+            await query(
+              sql`SELECT family_id FROM refresh_tokens WHERE token_hash = ${hash} FOR UPDATE`,
+            ),
+            familyRow,
+          );
+          if (session)
+            await query(sql`DELETE FROM refresh_tokens WHERE family_id = ${session.family_id}`);
+        });
+      try {
+        await revokeFamily();
+      } catch (error) {
+        // Logout is idempotent; replay only revocation, never token issuance.
+        if (
+          !(error instanceof InfrastructureError) ||
+          !['DB_COMMAND_TIMEOUT', 'DB_UNAVAILABLE', 'DB_DEADLOCK', 'DB_ACQUIRE_TIMEOUT'].includes(
+            error.code,
+          )
+        )
+          throw error;
+        await revokeFamily();
+      }
     },
 
     async rotate(hash: Buffer, replacementHash: Buffer) {

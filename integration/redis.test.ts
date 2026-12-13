@@ -224,6 +224,7 @@ test(
       // TCP stays open, but the client receives no Redis replies.
       proxy.holdReplies();
       await getWithDeadline(api, '/openapi.json').expect(503);
+      await delay(300);
       await getWithDeadline(api, '/health').expect(503);
 
       proxy.goOffline();
