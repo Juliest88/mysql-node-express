@@ -3,65 +3,25 @@ import { isIP } from 'node:net';
 
 import type { SignOptions } from 'jsonwebtoken';
 
-type JwtAlgorithm = 'HS256' | 'HS384' | 'HS512';
-
-type NodeEnv = 'development' | 'test' | 'production';
-
-type ReadFileFn = (path: string, encoding: 'utf8') => string;
-
-type LoadConfigOptions = {
-  readFile?: ReadFileFn;
-};
-
-interface EnvReader {
-  optional: (key: string) => string | undefined;
-  string: (key: string, fallback?: string) => string;
-  secret: (key: string, fallback?: string) => string;
-  integer: (key: string, fallback: number, min: number, max: number) => number;
-  enumValue: <T extends string>(key: string, fallback: T, allowed: ReadonlySet<T>) => T;
-  list: (key: string) => string[];
-}
-
-const JWT_SECRET_BYTES = {
-  HS256: 32,
-  HS384: 48,
-  HS512: 64,
-} as const;
-
-const JWT_ALGORITHMS: ReadonlySet<JwtAlgorithm> = new Set(
-  Object.keys(JWT_SECRET_BYTES) as JwtAlgorithm[],
-);
-
-const ENVIRONMENTS: ReadonlySet<NodeEnv> = new Set(['development', 'test', 'production']);
-const REDIS_RATE_LIMIT_MODES = new Set(['redis', 'memory'] as const);
-const JWT_LEGACY_MAX_WINDOW_MS = 7 * 24 * 60 * 60 * 1_000;
-
-export const DEFAULT_JWT_ISSUER = 'mysql-node-express';
-export const DEFAULT_JWT_AUDIENCE = 'mysql-node-express-api';
-
-const DURATION_SECONDS = {
-  s: 1,
-  m: 60,
-  h: 3600,
-  d: 86400,
-} as const;
-
-const METRICS_TOKEN_PATTERN = /^[A-Za-z0-9._~-]{32,}$/;
-
-export const DEFAULT_DB_OPERATION_TIMEOUT_MS = 5_000;
-
-const DEFAULTS = {
-  port: 3331,
-  environment: 'development' as NodeEnv,
-  dbPort: 3306,
-  dbConnectionLimit: 10,
-  dbQueueLimit: 100,
-  dbConnectTimeoutMs: 10_000,
-  jwtAlgorithm: 'HS256' as JwtAlgorithm,
-  jwtExpiresIn: '15m',
-  requestLimit: 100,
-  bcryptRounds: 12,
-} as const;
+import {
+  DEFAULT_DB_OPERATION_TIMEOUT_MS,
+  DEFAULT_JWT_AUDIENCE,
+  DEFAULT_JWT_ISSUER,
+  DEFAULTS,
+  DURATION_SECONDS,
+  ENVIRONMENTS,
+  JWT_ALGORITHMS,
+  JWT_LEGACY_MAX_WINDOW_MS,
+  JWT_SECRET_BYTES,
+  METRICS_TOKEN_PATTERN,
+  REDIS_RATE_LIMIT_MODES,
+} from './config.constants.ts';
+import type { EnvReader, JwtAlgorithm, LoadConfigOptions, ReadFileFn } from './config.types.ts';
+export {
+  DEFAULT_DB_OPERATION_TIMEOUT_MS,
+  DEFAULT_JWT_AUDIENCE,
+  DEFAULT_JWT_ISSUER,
+} from './config.constants.ts';
 
 export class ConfigError extends Error {
   constructor(message: string, options?: ErrorOptions) {

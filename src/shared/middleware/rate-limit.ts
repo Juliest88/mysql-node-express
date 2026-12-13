@@ -1,29 +1,12 @@
-import type {
-  Options,
-  RateLimitRequestHandler,
-  ValueDeterminingMiddleware,
-} from 'express-rate-limit';
+import type { RateLimitRequestHandler } from 'express-rate-limit';
 import { rateLimit } from 'express-rate-limit';
 import type { RedisReply } from 'rate-limit-redis';
 import { RedisStore } from 'rate-limit-redis';
 
+import { RATE_LIMIT_WINDOW_MS } from '../constants/rate-limit.ts';
 import { REDIS_RATE_LIMIT_UNAVAILABLE } from '../errors/infrastructure-error.ts';
 import HttpException from '../utils/HttpException.utils.ts';
-import type { RedisClient } from './rate-limit.types.ts';
-
-interface RateLimiterOptions {
-  limit: number | ValueDeterminingMiddleware<number>;
-  keyGenerator?: Options['keyGenerator'];
-  identifier?: Options['identifier'];
-  skip?: Options['skip'];
-  prefix?: string;
-  redis?: RedisClient | null;
-  windowMs?: number;
-}
-
-type StoreOptions = Pick<RateLimiterOptions, 'prefix' | 'redis'>;
-
-const RATE_LIMIT_WINDOW_MS = 15 * 60_000;
+import type { RateLimiterOptions, StoreOptions } from './rate-limit.types.ts';
 
 /**
  * Wraps a final Redis store failure in a 503 HttpException for centralized error handling.

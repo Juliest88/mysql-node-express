@@ -1,3 +1,5 @@
+import type { RequestHandler } from 'express';
+
 import type { AuthDependencies } from './modules/auth/middleware/auth.middleware.types.ts';
 import type {
   AuthUseCases,
@@ -34,4 +36,24 @@ export interface CreateAppOptions {
   metricsToken?: string;
   requestLimit?: number;
   redis?: RedisClient | null;
+}
+
+export interface ProbesOptions {
+  observability: Observability;
+  logger: NonNullable<CreateAppOptions['logger']>;
+  metricsToken?: string;
+  checkHealth?: () => Promise<unknown>;
+}
+
+export interface UserApiOptions extends Pick<
+  CreateAppOptions,
+  'users' | 'authentication' | 'sessionAuth'
+> {
+  loginLimiter: RequestHandler;
+  loginAccountLimiter: RequestHandler;
+  registerLimiter: RequestHandler;
+  refreshLimiter: RequestHandler;
+  logoutLimiter: RequestHandler;
+  authenticatedLimiter: RequestHandler;
+  logger: NonNullable<CreateAppOptions['logger']>;
 }

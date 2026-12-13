@@ -4,52 +4,13 @@ import { type RedisReply, RedisStore } from 'rate-limit-redis';
 import { createClient } from 'redis';
 
 import { RATE_LIMIT_PREFIX, RATE_LIMIT_SCOPES } from '../constants/rate-limit.ts';
+import type { CreateRedisOptions, RedisAdapter, RedisClientFactory } from './redis.types.ts';
 
 const INITIAL_RECONNECT_LIMIT = 5;
 const BASE_RECONNECT_DELAY_MS = 100;
 const MAX_RECONNECT_DELAY_MS = 5_000;
 const CONNECT_TIMEOUT_MS = 5_000;
 const DEFAULT_COMMAND_TIMEOUT_MS = 1_000;
-
-interface RedisLogger {
-  error: (message: string, meta?: Record<string, unknown>) => void;
-}
-
-interface RedisCommandClient {
-  ping: () => Promise<string>;
-  sendCommand: (args: string[]) => Promise<unknown>;
-}
-
-interface RedisClient {
-  isOpen: boolean;
-  connect: () => Promise<unknown>;
-  destroy: () => void | Promise<void>;
-  on: (event: 'error', listener: (error: Error) => void) => unknown;
-  withCommandOptions: (options: { timeout: number; rejectInFlight: boolean }) => RedisCommandClient;
-}
-
-type RedisClientFactory = (options: {
-  url: string;
-  disableOfflineQueue: boolean;
-  socket: {
-    connectTimeout: number;
-    reconnectStrategy: (retries: number) => number | false;
-  };
-}) => RedisClient;
-
-interface RedisAdapter {
-  connect: () => Promise<void>;
-  ready: () => Promise<string>;
-  sendCommand: (args: string[]) => Promise<unknown>;
-  close: () => Promise<void>;
-}
-
-interface CreateRedisOptions {
-  url: string;
-  logger: RedisLogger;
-  clientFactory?: RedisClientFactory;
-  commandTimeoutMs?: number;
-}
 
 /**
  * Exponential backoff, capped at the maximum delay.
