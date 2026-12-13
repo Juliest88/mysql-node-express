@@ -1,3 +1,5 @@
+import type { AuthMetrics } from '../../../shared/ports/auth-metrics.port.ts';
+import type { PasswordHasher } from '../../../shared/ports/password-hasher.port.ts';
 import type {
   AuthUserRecord,
   LoginInput,
@@ -5,6 +7,7 @@ import type {
   TokenClaims,
   UserCredentialsRecord,
 } from './auth.types.ts';
+import type { RefreshSessions } from './refresh-token.ports.ts';
 import type { RefreshResponse } from './refresh-token.types.ts';
 
 export interface AuthUserReader {
@@ -27,4 +30,12 @@ export interface AuthUseCases {
   login(input: LoginInput): Promise<LoginResult>;
   refresh(token: string): Promise<RefreshResponse>;
   logout(token: string): Promise<void>;
+}
+
+export interface AuthServiceDependencies {
+  repository: CredentialReader;
+  passwords: PasswordHasher;
+  tokens: TokenSigner;
+  refreshSessions: RefreshSessions;
+  authMetrics?: Pick<AuthMetrics, 'loginSucceeded' | 'loginRejected'>;
 }
