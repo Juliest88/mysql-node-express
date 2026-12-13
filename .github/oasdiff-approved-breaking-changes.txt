@@ -1,0 +1,8 @@
+# Intentional security hardening: minimum password length of 15.
+
+POST /api/v1/users the `confirm_password` request property's minLength was set to `15`
+POST /api/v1/users the `password` request property's minLength was set to `15`
+PATCH /api/v1/users/id/{id} the `confirm_password` request property's minLength was set to `15`
+PATCH /api/v1/users/id/{id} the `password` request property's minLength was set to `15`
+PATCH /api/v1/users/me/password the `confirm_password` request property's minLength was increased from `8` to `15`
+PATCH /api/v1/users/me/password the `password` request property's minLength was increased from `8` to `15`
