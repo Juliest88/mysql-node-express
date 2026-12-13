@@ -1,16 +1,35 @@
 # Changelog
 
-## Unreleased
+## [3.0.0]
+
+### Breaking changes
+
+- **Registration:** `POST /api/v1/users` now returns `202 Accepted` with the same acknowledgement for a new account or a duplicate email or username. It no longer provides a user object with `201` or a duplicate response with `409`. Sign in separately to obtain session tokens.
+- **User roles:** the ordinary role is now returned as `Member` instead of `SuperUser`. Update client-side role checks. The legacy `SuperUser` input alias remains accepted on admin updates.
 
 ### Added
 
-- Authenticated self-service profile and password updates, with existing tokens revoked after a password change.
-- Per-account login throttling in addition to the IP limit.
-- A bounded refresh-token cleanup command for an external production scheduler.
+- Added logout and authenticated self-service profile and password updates. Password changes invalidate earlier access and refresh tokens.
+- Added login limits per normalized account alongside IP limits, and a bounded command to remove expired refresh tokens.
+- Added HTTP method and route-template labels to logs and metrics, plus a per-endpoint p95 panel in Grafana.
 
-### Changed
+### Fixed
 
-- **API compatibility:** `POST /api/v1/users` returns `202 Accepted` with a fixed acknowledgement for both new and duplicate registrations. Clients must not depend on the previous `201` user body or `409` duplicate response; log in separately to receive a session.
+- A refresh token expiring during rotation is rejected without issuing a replacement. A successful rotation keeps the original session deadline.
+- MySQL deadlocks return a safe `503`, without replaying a transaction. Admin updates serialize last-admin checks using a role index.
+
+### Internal and tooling
+
+- Migrated the application to TypeScript and organized auth and users by feature with explicit repository and service interfaces.
+- Moved OpenAPI rule checks to Redocly while retaining local reference preflight. Aligned profile validation limits with the API specification.
+- Preserved MySQL/Redis integration checks and Docker image smoke tests. Added real-MySQL coverage for concurrent password changes.
+
+### Upgrade checklist
+
+1. Back up the database. Stop old application writers before applying the role migrations, then run `make migrate` with the migration account.
+2. Update registration clients and ordinary-role checks before switching traffic to the new version.
+3. For production, configure a TLS Redis endpoint, or explicitly opt into in-memory rate limiting for a single instance. Access tokens now validate issuer and audience; use the bounded legacy window only if old tokens need a transition.
+4. Schedule the expired-token cleanup once daily in production with a dedicated database account. See [deployment and cleanup instructions](README.md#refreshing-an-authenticated-session).
 
 ## [2.1.0]
 
@@ -34,3 +53,4 @@
 3. Keep any existing `JWT_EXPIRES_IN` override intentionally. Clients that use refresh must serialize refresh requests and replace both tokens after each successful exchange.
 
 [2.1.0]: https://github.com/Juliest88/mysql-node-express/compare/v2.0.0...v2.1.0
+[3.0.0]: https://github.com/Juliest88/mysql-node-express/compare/v2.1.0...v3.0.0
