@@ -213,3 +213,31 @@ test('committed refresh rotation is reconciled after a lost acknowledgement with
     assert.equal(await ordinary.rotate(original, randomBytes(32)), null);
     assert.equal(await ordinary.rotate(replacement, randomBytes(32)), null);
   }));
+
+test('reuse revocation survives a rolled-back transaction deadline', async () =>
+  withRegisteredUser(async ({ api, database, email }) => {
+    const { body } = await api
+      .post('/api/v1/users/login')
+      .send({ email, password: PASSWORD })
+      .expect(200);
+    const original = createHash('sha256')
+      .update(body.refresh_token as string)
+      .digest();
+    const replacement = randomBytes(32);
+    const ordinary = createRefreshTokenRepository(database);
+    assert.ok(await ordinary.rotate(original, replacement));
+    let attempts = 0;
+    const repository = createRefreshTokenRepository({
+      query: database.query,
+      withTransaction: (work) =>
+        database.withTransaction(async (tx) => {
+          const result = await work(tx);
+          if (++attempts === 1)
+            throw new InfrastructureError('DB_COMMAND_TIMEOUT', 'simulated deadline before commit');
+          return result;
+        }),
+    });
+    assert.equal(await repository.rotate(original, randomBytes(32)), null);
+    assert.equal(attempts, 2);
+    assert.equal(await ordinary.rotate(replacement, randomBytes(32)), null);
+  }));

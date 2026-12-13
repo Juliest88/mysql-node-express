@@ -102,6 +102,7 @@ export function createRefreshTokenRepository(
       );
       if (!owner) return null;
 
+      let rejectedFamily: Buffer | undefined;
       try {
         return await database.withTransaction(async ({ query }) => {
           // Serialize rotations for this account and check the current credential version.
@@ -121,6 +122,8 @@ export function createRefreshTokenRepository(
           if (!row) return null;
 
           if (row.used || row.auth_version !== user.auth_version) {
+            // Keep the observed family identity for bounded revocation recovery.
+            rejectedFamily = row.family_id;
             // Commit the deletion before reporting rejection. Throwing here rolls it back.
             await query(sql`DELETE FROM refresh_tokens WHERE family_id = ${row.family_id}`);
             return null;
@@ -147,6 +150,19 @@ export function createRefreshTokenRepository(
           (error.code !== 'DB_COMMAND_TIMEOUT' && error.code !== 'DB_UNAVAILABLE')
         )
           throw error;
+        if (rejectedFamily) {
+          // A timed-out deletion or COMMIT may have rolled back. Retry only the
+          // idempotent family deletion, under the same account lock as rotation.
+          // Never replay rotation or issue a token after observed reuse.
+          const family = rejectedFamily;
+          await database.withTransaction(async ({ query }) => {
+            await query(sql`SELECT id FROM user WHERE id = ${owner.user_id} FOR UPDATE`);
+            await query(
+              sql`DELETE FROM refresh_tokens WHERE family_id = ${family} AND user_id = ${owner.user_id}`,
+            );
+          });
+          return null;
+        }
         const recovered = await database
           .query(
             sql`

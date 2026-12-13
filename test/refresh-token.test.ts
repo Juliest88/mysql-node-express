@@ -369,3 +369,31 @@ test('ambiguous rotation only reconciles the exact replacement and never retries
     );
   }
 });
+
+test('reuse revocation retries only the observed family after a transaction timeout', async () => {
+  const family = Buffer.alloc(16, 3);
+  const timeout = new InfrastructureError('DB_COMMAND_TIMEOUT', 'timeout');
+  let transactions = 0;
+  const statements: Statement[] = [];
+  const query = (async (statement: Statement) => {
+    statements.push(statement);
+    if (statement.text.startsWith('SELECT user_id FROM')) return [{ user_id: 42 }];
+    if (statement.text.startsWith('SELECT auth_version')) return [{ auth_version: 2 }];
+    if (statement.text.startsWith('SELECT user_id, auth_version'))
+      return [{ user_id: 42, auth_version: 2, family_id: family, used: 1 }];
+    return [];
+  }) as QueryFn;
+  const repository = createRefreshTokenRepository({
+    query,
+    async withTransaction<T>(work: TransactionCallback): Promise<T> {
+      const result = await work({ query });
+      if (++transactions === 1) throw timeout;
+      return result as T;
+    },
+  });
+  assert.equal(await repository.rotate(Buffer.alloc(32, 1), Buffer.alloc(32, 2)), null);
+  assert.equal(transactions, 2);
+  assert.deepEqual(statements.at(-1)?.values, [family, 42]);
+  assert.match(statements.at(-1)?.text ?? '', /DELETE FROM refresh_tokens/);
+  assert.ok(!statements.some((statement) => statement.text.startsWith('INSERT')));
+});
