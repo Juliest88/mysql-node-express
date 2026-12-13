@@ -10,27 +10,27 @@
 
 The two revisions diverge from `a41c13c`. GitHub comparison and local Git show only policy and documentation changes on each side. No executable change retires an earlier finding. This pass corrects the scope of F-09, expands F-05 and F-08, separates decisions from defects and adds F-17 through F-21. The findings describe the audited revision. The F-01 status below records an attempted remediation and its subsequent rollback. F-03, F-04, F-07, F-08 and F-17 through F-21 record subsequent local fixes with verification scope below. Other fixes remain proposals.
 
-| Order | ID   | Severity            | Effort       | Evidence and action                                                     |
-| ----- | ---- | ------------------- | ------------ | ----------------------------------------------------------------------- |
-| P0    | F-01 | High                | M            | Open. Reassess a minimal integration target guard                       |
-| P0    | F-03 | High                | S            | Verified locally. Enforce separate production migration credentials     |
-| P0    | F-02 | High if unprotected | S to verify  | Verify policy ownership and effective enforcement separately            |
-| P1    | F-08 | Medium              | M            | Verified locally. Load migration settings from one database environment |
-| P1    | F-04 | Medium              | S            | Verified locally. Reject invalid roles before admin updates             |
-| P1    | F-09 | Medium              | M            | Documented and verified; formal schema constraints deferred             |
-| P1    | F-06 | Medium              | M            | Verified locally. Validate metadata before schema decisions             |
-| P1    | F-05 | Medium              | L            | Verified locally. Schema postconditions and integration checks passed   |
-| P1    | F-07 | Medium              | S            | Fixed locally. Pool saturation tested with fakes                        |
-| P1    | F-17 | Medium              | S            | Verified locally. Suppress external 4xx messages and details            |
-| P2    | F-21 | Low                 | S            | Verified locally. Sign with validated seconds                           |
-| P2    | F-18 | Low                 | S            | Verified locally. Adapter and HTTP checks passed                        |
-| P2    | F-19 | Low                 | S            | Verified locally. Reject invalid cleanup counts                         |
-| P2    | F-20 | Low                 | S            | Verified locally. Preserve migration errors on release                  |
-| P2    | F-10 | Decision            | S to decide  | Define the update response under concurrent writes                      |
-| P2    | F-11 | Unmeasured          | M to measure | Quantify login cleanup cost before changing it                          |
-| P3    | F-12 | Low                 | S            | Verified locally. Align shared port names and checker                   |
-| P3    | F-13 | Low                 | M            | Partially fixed. Production casts removed; typed test fixtures improved |
-| P3    | F-14 | Low                 | M            | Review supporting image pinning and updates                             |
+| Order | ID   | Severity            | Effort       | Evidence and action                                                       |
+| ----- | ---- | ------------------- | ------------ | ------------------------------------------------------------------------- |
+| P0    | F-01 | High                | M            | Open. Reassess a minimal integration target guard                         |
+| P0    | F-03 | High                | S            | Verified locally. Enforce separate production migration credentials       |
+| P0    | F-02 | High if unprotected | S to verify  | GitHub reports main unprotected; independent enforcement pending          |
+| P1    | F-08 | Medium              | M            | Verified locally. Load migration settings from one database environment   |
+| P1    | F-04 | Medium              | S            | Verified locally. Reject invalid roles before admin updates               |
+| P1    | F-09 | Medium              | M            | Documented and verified; formal schema constraints deferred               |
+| P1    | F-06 | Medium              | M            | Verified locally. Validate metadata before schema decisions               |
+| P1    | F-05 | Medium              | L            | Verified locally. Schema postconditions and integration checks passed     |
+| P1    | F-07 | Medium              | S            | Fixed locally. Pool saturation tested with fakes                          |
+| P1    | F-17 | Medium              | S            | Verified locally. Suppress external 4xx messages and details              |
+| P2    | F-21 | Low                 | S            | Verified locally. Sign with validated seconds                             |
+| P2    | F-18 | Low                 | S            | Verified locally. Adapter and HTTP checks passed                          |
+| P2    | F-19 | Low                 | S            | Verified locally. Reject invalid cleanup counts                           |
+| P2    | F-20 | Low                 | S            | Verified locally. Preserve migration errors on release                    |
+| P2    | F-10 | Decision            | S to decide  | Define the update response under concurrent writes                        |
+| P2    | F-11 | Unmeasured          | M to measure | Quantify login cleanup cost before changing it                            |
+| P3    | F-12 | Low                 | S            | Verified locally. Align shared port names and checker                     |
+| P3    | F-13 | Low                 | M            | Partially fixed. Production casts removed; typed test fixtures improved   |
+| P3    | F-14 | Low                 | M            | Pinned local image digests; monitoring smoke and update discovery pending |
 
 **Local follow-up for F-07, F-21, F-19, F-20 and F-18.** On Node 24.23.0, 115 selected tests passed across database, error middleware, configuration, auth adapters, cleanup, migration, migration configuration and Redis. The sandbox denied HTTP listeners (listen EPERM) in 13 Redis and API operations tests, including health recovery, liveness and coalescing. The passing selection excludes those tests. A subsequent unrestricted local make verify passed all 271 tests, including HTTP tests, with 100% application line, branch and function coverage. No live MySQL or Redis integration was run.
 
@@ -81,6 +81,8 @@ Reviewed AGENTS.md, all nine companion documents under docs/, the original repor
 | Local image build and opted-in image smoke                                          | Passed readiness, auth, self-service and cleanup against a separate project. Compose reported removal of the disposable services, volumes and networks.                                                                     |
 
 ### F-02. Compatibility checks depend on independently protected candidate code
+
+**GitHub verification (2026-12-13).** The public repository branch endpoint reports main protected=false, protection.enabled=false and no required check contexts. The repository rulesets listing returned an empty array. Detailed branch protection access was denied (403) by the connected integration, and the effective rules endpoint was unavailable. CODEOWNERS still names only the repository owner. GitHub Free supports protection for public repositories. Administrative configuration and independent reviewer eligibility remain open; no protection settings were modified.
 
 **P0 · High · Mandatory governance verification · Enforcement unknown**
 
@@ -315,6 +317,8 @@ A separate instance of the same rule appears in `src/shared/middleware/rate-limi
 **Acceptance criteria.** The targeted production and operational adapters compile without double assertions. Updated fixtures preserve negative cases and fail compilation when required members drift. No type suppression or coverage exclusion is added.
 
 ### F-14. Supporting container images use mutable references
+
+**Local fix.** The four existing local images are pinned by repository digest; monitoring retains its explicit image overrides. Dependabot has Docker entries for both Compose directories. Compose rendering verified all defaults and both monitoring overrides. All 280 local tests, the 100% application coverage gate and architecture, naming, duplication and dead-code checks passed. This change does not upgrade the installed images or change provisioning. Monitoring startup, remote digest portability and actual Dependabot update discovery remain to be verified; no full acceptance claim is made.
 
 **P3 · Low · Recommended · Confirmed reproducibility risk**
 
