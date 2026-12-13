@@ -107,6 +107,38 @@ test('development accepts a complete migration pair and rejects partial override
   );
 });
 
+test('migration CLI reports safe configuration diagnostics without connecting', () => {
+  const cases: [NodeJS.ProcessEnv, string][] = [
+    [{ DB_MIGRATION_PASSWORD: '' }, 'Missing or empty environment variable: DB_MIGRATION_PASSWORD'],
+    [
+      { DB_MIGRATION_USER: production.DB_USER },
+      'DB_MIGRATION_USER must differ from the runtime DB user in production',
+    ],
+    [{ DB_TLS_CA: 'private-fixture-ca-path.pem' }, 'Unable to read DB_TLS_CA'],
+    [
+      { DB_MIGRATION_LOCK_TIMEOUT_SECONDS: '0' },
+      'DB_MIGRATION_LOCK_TIMEOUT_SECONDS must be an integer between 1 and 3600',
+    ],
+  ];
+
+  // An attempted connection must fail the test rather than reach a real database.
+  const guard = `data:text/javascript,${encodeURIComponent(
+    "import { Socket } from 'node:net'; Socket.prototype.connect = () => process.exit(91);",
+  )}`;
+
+  for (const [override, message] of cases) {
+    const result = spawnSync(process.execPath, ['--import', guard, 'scripts/migrate.ts'], {
+      encoding: 'utf8',
+      timeout: 5000,
+      env: { ...production, ...override },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr.trim(), `Schema migration failed: ${message}`);
+  }
+});
+
 test('schema upgrade refuses both production spellings before startup', () => {
   for (const NODE_ENV of ['production', ' production ']) {
     const result = spawnSync(

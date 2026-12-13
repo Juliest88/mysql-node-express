@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import type { Connection, ConnectionOptions, PoolOptions } from 'mysql2/promise';
 import mysql from 'mysql2/promise';
 
-import { loadDatabaseConfig } from '../src/config/index.ts';
+import { ConfigError, loadDatabaseConfig } from '../src/config/index.ts';
 import { migrate } from '../src/shared/db/migrate.ts';
 
 const DEFAULTS = Object.freeze({
@@ -193,7 +193,7 @@ export async function runMigrations({
  * connection options or raw database errors.
  */
 function formatMigrationError(error: unknown): string {
-  if (error instanceof MigrationConfigError) {
+  if (error instanceof MigrationConfigError || error instanceof ConfigError) {
     return error.message;
   }
 
