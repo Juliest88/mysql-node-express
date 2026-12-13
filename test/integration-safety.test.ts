@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import { test } from 'node:test';
 
-import { integrationEnvironment, loadIntegrationConfig } from '../scripts/integration-config.ts';
+import {
+  dockerExecutable,
+  integrationEnvironment,
+  loadIntegrationConfig,
+} from '../scripts/integration-config.ts';
 import { runIntegration } from '../scripts/run-integration.ts';
 
 const entries = [
@@ -52,6 +57,53 @@ for (const entry of entries) {
 }
 
 const optIn = { INTEGRATION_DISPOSABLE: 'true' };
+
+test('Docker executable locations are fixed by platform with no PATH fallback', () => {
+  assert.equal(dockerExecutable('linux'), '/usr/bin/docker');
+  assert.equal(
+    dockerExecutable('darwin'),
+    '/Applications/Docker.app/Contents/Resources/bin/docker',
+  );
+  assert.throws(() => dockerExecutable('win32'), /Integration requires Docker/);
+});
+
+test('disposable Docker commands ignore caller-controlled PATH', () => {
+  const hostilePath = '/tmp/untrusted-docker:.:';
+  const env = integrationEnvironment({ ...optIn, PATH: hostilePath }, '/tmp/fixture.pem');
+  assert.notEqual(env.PATH, hostilePath);
+  assert.ok(env.PATH?.split(':').every((directory) => isAbsolute(directory)));
+  const commands: string[] = [];
+  assert.throws(
+    () =>
+      runIntegration('test', { ...optIn, PATH: hostilePath }, (command, args, childEnv) => {
+        commands.push(command);
+        assert.equal(childEnv.PATH, env.PATH);
+        if (args.includes('inspect')) return 'unix:///fixture.sock';
+        if (args.includes('up')) throw new Error('fixture failure');
+        return '';
+      }),
+    /fixture failure/,
+  );
+  assert.equal(commands.length, 3);
+  assert.ok(commands.every((command) => command === dockerExecutable()));
+});
+
+test('direct integration configuration ignores caller-controlled PATH during inspection', () => {
+  const env = integrationEnvironment(optIn, '');
+  const trustedPath = env.PATH;
+  const config = loadIntegrationConfig(
+    { ...env, PATH: '/tmp/untrusted-docker' },
+    (args, childEnv) => {
+      assert.equal(childEnv.PATH, trustedPath);
+      return args.includes('inspect')
+        ? 'unix:///fixture.sock'
+        : args.includes('mysql')
+          ? '127.0.0.1:45001'
+          : '127.0.0.1:45002';
+    },
+  );
+  assert.equal(config.db.port, 45001);
+});
 
 test('unsafe targets never reach provisioning, port discovery or the suite', (t) => {
   const inspect = t.mock.fn(() => '');
@@ -148,7 +200,7 @@ test('coverage, CI upgrade, migration and smoke use only their provisioned targe
       assert.notEqual(env.DB_PASSWORD, caller.DB_PASSWORD);
       assert.notEqual(env.SECRET_JWT, caller.SECRET_JWT);
       assert.notEqual(env.COMPOSE_PROJECT_NAME, caller.COMPOSE_PROJECT_NAME);
-      if (command === 'docker') {
+      if (command === dockerExecutable()) {
         if (args.includes('inspect')) return 'unix:///fixture.sock';
         assert.ok(args.includes(env.COMPOSE_PROJECT_NAME ?? ''));
         if (args.includes('cp')) {

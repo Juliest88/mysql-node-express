@@ -335,7 +335,7 @@ INTEGRATION_DISPOSABLE=true make integration
 
 ### Disposable integration runs
 
-Use Node 24 and a local Docker Compose v2 installation with a Unix socket. Run from the repository root in a clean shell. Set `INTEGRATION_DISPOSABLE=true` only on the intended command. CI sets it only on the integration and smoke steps. The runner never loads the application `.env` or reuses the development stack.
+Use Node 24 and a local Docker Compose v2 installation with a Unix socket. Run from the repository root in a clean shell. Set `INTEGRATION_DISPOSABLE=true` only on the intended command. CI sets it only on the integration and smoke steps. The runner never loads the application `.env` or reuses the development stack. Docker commands use the fixed Docker Desktop executable in `/Applications/Docker.app/Contents/Resources/bin/docker` on macOS or `/usr/bin/docker` on Linux, with a fixed system/helper search path rather than the caller’s `PATH`. These installation locations and Docker configuration must be trusted; other installation layouts are not supported by the disposable runner.
 
 - `INTEGRATION_DISPOSABLE=true make integration` runs the four integration files. The npm equivalent is `npm run test:integration` with the same opt-in.
 - `INTEGRATION_DISPOSABLE=true make coverage-integration` includes unit and integration tests in native coverage. The npm equivalent is `npm run test:coverage:integration`.

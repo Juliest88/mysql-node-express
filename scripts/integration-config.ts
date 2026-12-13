@@ -22,6 +22,26 @@ type Service = 'mysql' | 'redis';
 
 const optIn = 'true';
 
+const systemPath = '/usr/bin:/bin:/usr/sbin:/sbin';
+
+// Trust the installed Docker CLI, not a caller-selected executable or search directory.
+function dockerInstallation(platform: NodeJS.Platform = process.platform) {
+  if (platform === 'darwin') {
+    const directory = '/Applications/Docker.app/Contents/Resources/bin';
+    return { executable: `${directory}/docker`, path: `${directory}:${systemPath}` };
+  }
+  if (platform === 'linux') return { executable: '/usr/bin/docker', path: systemPath };
+  throw new Error('Integration requires Docker Desktop on macOS or system Docker on Linux');
+}
+
+export function dockerExecutable(platform: NodeJS.Platform = process.platform): string {
+  return dockerInstallation(platform).executable;
+}
+
+export function dockerEnvironment(env: Environment): NodeJS.ProcessEnv {
+  return { ...env, PATH: dockerInstallation().path };
+}
+
 function requireOptIn(env: Environment) {
   if (env.INTEGRATION_DISPOSABLE !== optIn) {
     throw new Error('Integration requires INTEGRATION_DISPOSABLE=true');
@@ -45,7 +65,7 @@ function requireOptIn(env: Environment) {
 export function integrationEnvironment(env: Environment, keyPath: string) {
   requireOptIn(env);
   return {
-    PATH: env.PATH,
+    PATH: dockerInstallation().path,
     HOME: env.HOME,
     TMPDIR: env.TMPDIR,
     CI: env.CI,
@@ -70,11 +90,18 @@ export function composeArgs(project: string | undefined) {
 type Inspect = (args: string[], env: Environment) => string;
 
 function inspectDocker(args: string[], env: Environment): string {
-  return execFileSync('docker', args, { env, encoding: 'utf8', timeout: 15000 }).trim();
+  return execFileSync(dockerExecutable(), args, {
+    env: dockerEnvironment(env),
+    encoding: 'utf8',
+    timeout: 15000,
+  }).trim();
 }
 
 export function requireLocalDocker(env: Environment, inspect: Inspect = inspectDocker) {
-  const endpoint = inspect(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'], env);
+  const endpoint = inspect(
+    ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'],
+    dockerEnvironment(env),
+  );
   if (!endpoint.startsWith('unix://'))
     throw new Error('Integration requires a local Docker socket');
 }
@@ -100,7 +127,7 @@ export function loadIntegrationConfig(
   if (!env.DB_PASSWORD) throw new Error('Integration requires a database password');
   requireLocalDocker(env, inspect);
   const port = (service: Service, internal: string) =>
-    assignedPort(inspect([...args, 'port', service, internal], env));
+    assignedPort(inspect([...args, 'port', service, internal], dockerEnvironment(env)));
   const mysql = port('mysql', '3306');
   const redis = port('redis', '6379');
   if (mysql === redis) throw new Error('Integration requires distinct service ports');

@@ -7,7 +7,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { composeArgs, loadIntegrationConfig } from './integration-config.ts';
+import {
+  composeArgs,
+  dockerEnvironment,
+  dockerExecutable,
+  loadIntegrationConfig,
+} from './integration-config.ts';
 
 const IMAGE = process.env.SMOKE_IMAGE ?? 'mysql-node-express:local';
 const PORT = 3331;
@@ -40,11 +45,12 @@ interface WhoAmIResponse {
 }
 
 function docker(args: string[], options: Pick<ExecFileSyncOptions, 'stdio' | 'env'> = {}): string {
-  return execFileSync('docker', args, {
+  return execFileSync(dockerExecutable(), args, {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 20_000,
     ...options,
+    env: dockerEnvironment(options.env ?? process.env),
   }).trim();
 }
 

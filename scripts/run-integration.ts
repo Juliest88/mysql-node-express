@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 
 import {
   composeArgs,
+  dockerExecutable,
   integrationEnvironment,
   loadIntegrationConfig,
   requireLocalDocker,
@@ -30,9 +31,10 @@ export function runIntegration(mode: string | undefined, caller: NodeJS.ProcessE
     const key = join(directory, 'mysql-public-key.pem');
     const env = integrationEnvironment(caller, key);
     const compose = composeArgs(env.COMPOSE_PROJECT_NAME);
-    const inspect = (args: string[]) => run('docker', args, env);
+    const executable = dockerExecutable();
+    const inspect = (args: string[]) => run(executable, args, env);
     requireLocalDocker(env, inspect);
-    const docker = (...args: string[]) => run('docker', [...compose, ...args], env);
+    const docker = (...args: string[]) => run(executable, [...compose, ...args], env);
     const node = (...args: string[]) => run(process.execPath, args, env);
     console.log('Disposable Compose project:', env.COMPOSE_PROJECT_NAME);
     try {
