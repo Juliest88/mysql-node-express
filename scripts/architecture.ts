@@ -103,16 +103,8 @@ const LAYER_POLICIES: Rules = freezePolicies({
 
   'app.types.ts': [],
   'composition.ts': ['services', 'middleware'],
-  'app.ts': [
-    'config',
-    'controllers',
-    'services',
-    'routes',
-    'middleware',
-    'docs',
-    'constants',
-    'utils',
-  ],
+  'app.ts': ['http', 'docs', 'middleware', 'constants', 'utils'],
+  http: ['controllers', 'routes', 'middleware', 'constants', 'utils'],
 
   models: ['constants'],
   errors: [],
@@ -135,6 +127,7 @@ const LAYER_POLICIES: Rules = freezePolicies({
 const CROSS_LAYER_TYPES: Readonly<Record<string, readonly string[]>> = {
   bootstrap: ['shared/db/index.ts'],
   'app.ts': ['app.types.ts'],
+  http: ['app.types.ts'],
   'app.types.ts': [
     'modules/auth/middleware/auth.middleware.types.ts',
     'shared/middleware/observability.types.ts',

@@ -49,6 +49,41 @@ const port = 'src/modules/users/services/user.ports.ts';
 
 const cases = [
   {
+    name: 'app may assemble HTTP modules and HTTP may mount routes',
+    files: {
+      'src/app.ts': "import './http/user-api.ts';",
+      'src/http/user-api.ts': "import '../modules/users/routes/user.route.ts';",
+      'src/modules/users/routes/user.route.ts': 'export {};',
+    },
+  },
+  {
+    name: 'HTTP assembly cannot import database adapters',
+    files: {
+      'src/http/user-api.ts': "import '../shared/db/index.ts';",
+      'src/shared/db/index.ts': 'export {};',
+    },
+    diagnostic: /Forbidden dependency/,
+    rule: 'layer-http',
+  },
+  {
+    name: 'HTTP assembly may use application contracts as types',
+    files: {
+      'src/http/probes.ts':
+        "import type { Options } from '../app.types.ts'; export type Probe = Options;",
+      'src/app.types.ts': 'export type Options = string;',
+    },
+  },
+  {
+    name: 'feature controllers cannot import HTTP assembly',
+    files: {
+      [controller]: "import '../../../http/user-api.ts';",
+      'src/http/user-api.ts': 'export {};',
+    },
+    diagnostic: /Forbidden dependency/,
+    rule: 'layer-controllers',
+  },
+
+  {
     name: 'server can use bootstrap and bootstrap can compose application',
     files: {
       'src/server.ts': "import './bootstrap/build-app.ts';",

@@ -1,140 +1,16 @@
-import { timingSafeEqual } from 'node:crypto';
-
 import cors from 'cors';
-import express, { type Express, type RequestHandler } from 'express';
+import express, { type Express } from 'express';
 import helmet from 'helmet';
 
-import type { CreateAppOptions, ProbesOptions, UserApiOptions } from './app.types.ts';
+import type { CreateAppOptions } from './app.types.ts';
 import { mountApiDocs } from './docs/api-docs.ts';
-import { createAuthController } from './modules/auth/controllers/auth.controller.ts';
-import { createAuth } from './modules/auth/middleware/auth.middleware.ts';
-import type { AuthenticatedRequest } from './modules/auth/middleware/auth.middleware.types.ts';
-import { createLoginAccountLimiter } from './modules/auth/middleware/login-account-limit.ts';
-import { mountAuthRoutes } from './modules/auth/routes/auth.route.ts';
-import { createUserController } from './modules/users/controllers/user.controller.ts';
-import { createUserRouter } from './modules/users/routes/user.route.ts';
-import {
-  JSON_BODY_LIMIT,
-  READINESS_TTL_MS,
-  USERS_PATH,
-} from './shared/constants/http.constants.ts';
-import {
-  DEFAULT_REQUEST_LIMIT,
-  ENDPOINT_RATE_LIMITS,
-  rateLimitPrefix,
-  type RateLimitScope,
-} from './shared/constants/rate-limit.constants.ts';
+import { mountProbes } from './http/probes.ts';
+import { createRateLimiters } from './http/rate-limiters.ts';
+import { mountUserApi } from './http/user-api.ts';
+import { JSON_BODY_LIMIT } from './shared/constants/http.constants.ts';
+import { DEFAULT_REQUEST_LIMIT } from './shared/constants/rate-limit.constants.ts';
 import { createErrorMiddleware } from './shared/middleware/error.middleware.ts';
-import { observeRouterMount } from './shared/middleware/observability.ts';
-import { createRateLimiter } from './shared/middleware/rate-limit.ts';
-import { safeErrorDiagnostics } from './shared/utils/error-diagnostics.utils.ts';
 import HttpException from './shared/utils/http-exception.utils.ts';
-
-const noStore: RequestHandler = (_req, res, next) => {
-  res.set('Cache-Control', 'no-store');
-  next();
-};
-
-/**
- * Requires the expected Bearer token, compared in constant time.
- */
-function requireMetricsToken(metricsToken: string): RequestHandler {
-  const expected = Buffer.from(`Bearer ${metricsToken}`);
-
-  return (req, res, next) => {
-    const provided = Buffer.from(req.get('authorization') ?? '');
-
-    if (expected.length !== provided.length || !timingSafeEqual(expected, provided)) {
-      return res.sendStatus(401);
-    }
-    next();
-  };
-}
-
-/**
- * Mounts the metrics, liveness, and readiness endpoints.
- */
-function mountProbes(
-  app: Express,
-  { observability, logger, metricsToken, checkHealth }: ProbesOptions,
-): void {
-  if (metricsToken) {
-    app.get('/metrics', requireMetricsToken(metricsToken), noStore, (_req, res) => {
-      res.type('text/plain').send(observability.metrics());
-    });
-  }
-
-  // Liveness checks only the process; dependency readiness remains on /health.
-  app.get('/live', noStore, (_req, res) => {
-    res.json({ status: 'ok' });
-  });
-
-  let pendingReadiness: Promise<unknown> | undefined;
-  let lastReadiness: Promise<unknown> | undefined;
-  let checkedAt = -Infinity;
-  function checkReadiness() {
-    if (pendingReadiness) return pendingReadiness;
-    if (lastReadiness && performance.now() - checkedAt < READINESS_TTL_MS) return lastReadiness;
-    pendingReadiness = Promise.resolve()
-      .then(() => checkHealth?.())
-      .finally(() => {
-        checkedAt = performance.now();
-        pendingReadiness = undefined;
-      });
-    lastReadiness = pendingReadiness;
-    return pendingReadiness;
-  }
-
-  app.get('/health', noStore, async (_req, res, next) => {
-    try {
-      await checkReadiness();
-      res.json({ status: 'ok' });
-    } catch (error) {
-      logger.error('Dependency readiness check failed', safeErrorDiagnostics(error));
-      next(new HttpException(503, 'Service unavailable'));
-    }
-  });
-}
-
-/**
- * Wires up the user service, controller, and routes.
- */
-function mountUserApi(
-  app: Express,
-  {
-    users,
-    authentication,
-    sessionAuth,
-    loginLimiter,
-    loginAccountLimiter,
-    registerLimiter,
-    refreshLimiter,
-    logoutLimiter,
-    authenticatedLimiter,
-    logger,
-  }: UserApiOptions,
-): void {
-  mountAuthRoutes(app, USERS_PATH, {
-    controller: createAuthController(authentication),
-    noStore,
-    loginLimiter,
-    loginAccountLimiter,
-    refreshLimiter,
-    logoutLimiter,
-  });
-
-  app.use(
-    USERS_PATH,
-    observeRouterMount(USERS_PATH),
-    noStore,
-    createUserRouter({
-      controller: createUserController(users, logger),
-      auth: createAuth(sessionAuth),
-      registerLimiter,
-      authenticatedLimiter,
-    }),
-  );
-}
 
 /**
  * Builds and configures the Express application instance.
@@ -175,21 +51,14 @@ export function createApp({
   // Probes come before the limiter so they never consume the public API quota.
   mountProbes(app, { observability, logger, metricsToken, checkHealth });
 
-  const createLimiter = (
-    name: RateLimitScope,
-    limit: number,
-    keyGenerator?: Parameters<typeof createRateLimiter>[0]['keyGenerator'],
-  ): RequestHandler =>
-    createRateLimiter({
-      limit,
-      skip: () => disableRateLimit,
-      prefix: rateLimitPrefix(name),
-      identifier: name,
-      keyGenerator,
-      redis,
-    });
+  const { globalLimiter, createUserApiLimiters } = createRateLimiters({
+    loginAccountKeySecret,
+    redis,
+    disableRateLimit,
+    requestLimit,
+  });
 
-  app.use(createLimiter('global', requestLimit));
+  app.use(globalLimiter);
   app.use(express.json({ limit: JSON_BODY_LIMIT }));
 
   if (enableDocs) {
@@ -201,22 +70,7 @@ export function createApp({
     authentication,
     sessionAuth,
     logger,
-    loginLimiter: createLimiter('login', ENDPOINT_RATE_LIMITS.login),
-    loginAccountLimiter: createLoginAccountLimiter({
-      secret: loginAccountKeySecret,
-      redis,
-      skip: () => disableRateLimit,
-    }),
-    registerLimiter: createLimiter('register', ENDPOINT_RATE_LIMITS.register),
-    refreshLimiter: createLimiter('refresh', ENDPOINT_RATE_LIMITS.refresh),
-    logoutLimiter: createLimiter('logout', ENDPOINT_RATE_LIMITS.logout),
-    authenticatedLimiter: createLimiter('authenticated', requestLimit, (req) => {
-      // The router always runs authentication before this limiter.
-      const { currentUser } = req as AuthenticatedRequest & {
-        currentUser: NonNullable<AuthenticatedRequest['currentUser']>;
-      };
-      return String(currentUser.id);
-    }),
+    ...createUserApiLimiters(),
   });
 
   app.use((_req, _res, next) => next(new HttpException(404, 'Endpoint Not Found')));
