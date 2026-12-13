@@ -4,7 +4,7 @@ import { type RedisReply, RedisStore } from 'rate-limit-redis';
 import { createClient } from 'redis';
 
 import { RATE_LIMIT_PREFIX, RATE_LIMIT_SCOPES } from '../constants/rate-limit.constants.ts';
-import type { CreateRedisOptions, RedisAdapter, RedisClientFactory } from './redis.types.ts';
+import type { CreateRedisOptions, RedisAdapter } from './redis.types.ts';
 
 const PROBE_WINDOW_MS = 5_000;
 
@@ -40,7 +40,7 @@ const reconnectDelay = (retries: number): number =>
 export function createRedis({
   url,
   logger,
-  clientFactory = createClient as unknown as RedisClientFactory,
+  clientFactory = createClient,
   commandTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS,
 }: CreateRedisOptions): RedisAdapter {
   let connectedOnce = false;

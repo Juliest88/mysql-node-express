@@ -13,8 +13,6 @@ import { sql } from '../src/shared/db/sql.ts';
 import { runMigrations } from './migrate.ts';
 
 type MigrationConnection = Parameters<typeof migrate>[0];
-type MainOptions = NonNullable<Parameters<typeof main>[0]>;
-type MainConfig = NonNullable<MainOptions['config']>;
 
 // Keep both migration passes bound to the same settings as the guarded startup check.
 const env = { ...process.env };
@@ -75,7 +73,7 @@ async function assertStartupRejects(schema: string): Promise<void> {
   await assert.rejects(
     async () => {
       const server = await main({
-        config: { ...config, port: 0 } as unknown as MainConfig,
+        config: { ...config, port: 0 },
         registerShutdown: () => () => {},
       });
       await promisify(server.close.bind(server))();

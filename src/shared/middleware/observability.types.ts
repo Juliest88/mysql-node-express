@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 
-import type { AuthMetrics as AuthMetricSink } from '../ports/auth-metrics.port.ts';
+import type { AuthMetrics as AuthMetricSink } from '../ports/auth-metrics.ports.ts';
 
 export interface AuthEvents {
   registrations: number;

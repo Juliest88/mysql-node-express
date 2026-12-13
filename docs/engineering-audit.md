@@ -28,8 +28,8 @@ The two revisions diverge from `a41c13c`. GitHub comparison and local Git show o
 | P2    | F-20 | Low                 | S            | Verified locally. Preserve migration errors on release                  |
 | P2    | F-10 | Decision            | S to decide  | Define the update response under concurrent writes                      |
 | P2    | F-11 | Unmeasured          | M to measure | Quantify login cleanup cost before changing it                          |
-| P3    | F-12 | Low                 | S            | Align shared port names and checker                                     |
-| P3    | F-13 | Low                 | M            | Restore compile-time checks at adapter boundaries                       |
+| P3    | F-12 | Low                 | S            | Verified locally. Align shared port names and checker                   |
+| P3    | F-13 | Low                 | M            | Partially fixed. Redis factory and startup config typed                 |
 | P3    | F-14 | Low                 | M            | Review supporting image pinning and updates                             |
 
 **Local follow-up for F-07, F-21, F-19, F-20 and F-18.** On Node 24.23.0, 115 selected tests passed across database, error middleware, configuration, auth adapters, cleanup, migration, migration configuration and Redis. The sandbox denied HTTP listeners (listen EPERM) in 13 Redis and API operations tests, including health recovery, liveness and coalescing. The passing selection excludes those tests. A subsequent unrestricted local make verify passed all 271 tests, including HTTP tests, with 100% application line, branch and function coverage. No live MySQL or Redis integration was run.
@@ -266,6 +266,8 @@ The self-profile schema already has `minProperties: 1` at `src/config/openapi.js
 
 ### F-12. Shared port filenames diverge from the required convention
 
+**Local fix.** Shared auth metrics and password hasher ports now use the plural suffix. The limiter command port is separate from its options. Both architecture tools use the new paths. A naming regression failed before implementation and passed afterward. The local verification suite passed 272 tests, 100% application line, branch and function coverage, all 26 architecture parity fixtures, conventions, Knip and duplication checks.
+
 **P3 · Low · Mandatory · Confirmed naming violation**
 
 **References.** `AGENTS.md:23–26`, `docs/engineering-standards.md:8–10`, `src/shared/ports/auth-metrics.port.ts:1–6`, `src/shared/ports/password-hasher.port.ts:1–5`, `scripts/conventions.ts:5–16`.
@@ -285,6 +287,8 @@ A separate instance of the same rule appears in `src/shared/middleware/rate-limi
 **Acceptance criteria.** The shared contracts and limiter port follow the documented convention. A command-only fake still satisfies the limiter without connection or shutdown methods. The checker catches a reintroduced mismatch. TypeScript, naming and both architecture checks pass.
 
 ### F-13. Double casts bypass adapter and fixture checks
+
+**Partial local fix.** The Redis factory and schema-upgrade startup configuration no longer need double assertions; their existing contracts compile directly. All four TypeScript configurations and the 272 local tests passed. Remaining fixture and adapter assertions are not closed by this change. No live dependency integration was run.
 
 **P3 · Low · Mandatory type standard · Confirmed type-safety debt**
 

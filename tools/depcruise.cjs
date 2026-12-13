@@ -37,14 +37,14 @@ const typeExceptions = {
   'app.types.ts': [
     'modules/auth/middleware/auth.middleware.types.ts',
     'shared/middleware/observability.types.ts',
-    'shared/middleware/rate-limit.types.ts',
-    'shared/ports/password-hasher.port.ts',
+    'shared/middleware/rate-limit.ports.ts',
+    'shared/ports/password-hasher.ports.ts',
     'modules/auth/services/auth.ports.ts',
     'modules/users/services/user.ports.ts',
   ],
   'composition.ts': ['app.types.ts'],
   dtos: ['modules/auth/services/auth.types.ts'],
-  services: ['shared/ports/auth-metrics.port.ts', 'shared/ports/password-hasher.port.ts'],
+  services: ['shared/ports/auth-metrics.ports.ts', 'shared/ports/password-hasher.ports.ts'],
   controllers: [
     'modules/auth/middleware/auth.middleware.types.ts',
     'modules/users/models/user.types.ts',
@@ -60,12 +60,12 @@ const typeExceptions = {
   middleware: [
     'modules/auth/services/auth.ports.ts',
     'modules/auth/services/auth.types.ts',
-    'shared/ports/auth-metrics.port.ts',
+    'shared/ports/auth-metrics.ports.ts',
   ],
   infrastructure: [
     'modules/auth/services/auth.ports.ts',
     'modules/auth/services/auth.types.ts',
-    'shared/ports/password-hasher.port.ts',
+    'shared/ports/password-hasher.ports.ts',
   ],
   repositories: [
     'shared/db/index.ts',

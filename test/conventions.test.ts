@@ -15,3 +15,20 @@ test('source conventions accept consistent role suffixes and reject inconsistent
   );
   assert.equal(checkSourceNames(['users/constants/role.ts', 'users/UserService.ts']).length, 2);
 });
+
+test('dependency port filenames use the plural suffix', () => {
+  assert.deepEqual(
+    checkSourceNames([
+      'shared/ports/auth-metrics.ports.ts',
+      'shared/middleware/rate-limit.ports.ts',
+      'shared/middleware/rate-limit.types.ts',
+      'shared/db/sql.ts',
+    ]),
+    [],
+  );
+  assert.equal(
+    checkSourceNames(['shared/ports/auth-metrics.port.ts', 'shared/middleware/rate-limit.port.ts'])
+      .length,
+    2,
+  );
+});
