@@ -18,7 +18,7 @@ The two revisions diverge from `a41c13c`. GitHub comparison and local Git show o
 | P1    | F-08 | Medium              | M            | Verified locally. Load migration settings from one database environment |
 | P1    | F-04 | Medium              | S            | Verified locally. Reject invalid roles before admin updates             |
 | P1    | F-09 | Medium              | M            | Documented and verified; formal schema constraints deferred             |
-| P1    | F-06 | Medium              | M            | Validate metadata before schema decisions                               |
+| P1    | F-06 | Medium              | M            | Verified locally. Validate metadata before schema decisions             |
 | P1    | F-05 | Medium              | L            | Verify schema postconditions after F-06                                 |
 | P1    | F-07 | Medium              | S            | Fixed locally. Pool saturation tested with fakes                        |
 | P1    | F-17 | Medium              | S            | Verified locally. Suppress external 4xx messages and details            |
@@ -139,6 +139,8 @@ The same gap extends to migration 002. `src/shared/db/migrate.ts:228–234,368�
 **Acceptance criteria.** Drift blocks successful migration completion with a safe actionable diagnostic. Valid upgrades and restarts succeed without rewriting applied migrations or increasing routine probe cost.
 
 ### F-06. Migration metadata is trusted through a double cast
+
+**Local fix.** Migration metadata queries now use the existing readRows utility with explicit guards for advisory lock results, migration history, column and index metadata, and role-contraction checks. Four new regression tests cover malformed results and legitimate index representations, including integer strings and unrelated functional indexes. The local verification suite passed all 278 tests with 100% application line, branch and function coverage, architecture parity, naming, dead-code and duplication checks. Live MySQL integration remains unverified. F-05 schema postconditions remain open.
 
 **P1 · Medium · Mandatory · Confirmed standards violation**
 

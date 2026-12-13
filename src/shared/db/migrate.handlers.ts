@@ -1,3 +1,4 @@
+import { isRecord } from '../utils/database-results.ts';
 import { type DbConnection, executeMigrationSql, queryRows } from './migrate.execute.ts';
 import {
   FINAL_ROLE_COLUMN,
@@ -100,20 +101,25 @@ async function applyRoleColumnMigration(
 }
 
 async function assertRoleContractionSafe(connection: DbConnection) {
-  const [legacy] = await queryRows<{ present: number }>(
+  const [legacy] = await queryRows(
     connection,
     sql`SELECT 1 AS present FROM user WHERE role = 'SuperUser' LIMIT 1`,
+    (row): row is { present: 1 } => isRecord(row) && row.present === 1,
   );
   if (legacy) {
     throw new Error('Legacy user roles still present; stop database writers before migrating');
   }
 
   // Strict mode also makes ALTER fail if an old writer races past the preceding check.
-  const [session] = await queryRows<{ sqlMode: string }>(
+  const sessions = await queryRows(
     connection,
     sql`SELECT @@SESSION.sql_mode AS sqlMode`,
+    (row): row is { sqlMode: string } => isRecord(row) && typeof row.sqlMode === 'string',
   );
-  if (!/(?:^|,)STRICT_(?:ALL|TRANS)_TABLES(?:,|$)/.test(session?.sqlMode ?? '')) {
+  if (
+    sessions.length > 1 ||
+    !/(?:^|,)STRICT_(?:ALL|TRANS)_TABLES(?:,|$)/.test(sessions[0]?.sqlMode ?? '')
+  ) {
     throw new Error('Strict SQL mode required to narrow the user role column');
   }
 }

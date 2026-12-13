@@ -1,3 +1,4 @@
+import { isRecord } from '../utils/database-results.ts';
 import { type DbConnection, executeMigrationSql, queryRows } from './migrate.execute.ts';
 import {
   AUTH_VERSION_MIGRATION,
@@ -25,7 +26,11 @@ import {
 } from './migrate.schema.ts';
 import { sql } from './sql.ts';
 
-type LockRow = { acquired: number };
+type LockRow = { acquired: 0 | 1 | null };
+
+function isLockRow(row: unknown): row is LockRow {
+  return isRecord(row) && (row.acquired === 0 || row.acquired === 1 || row.acquired === null);
+}
 
 type MigrateOptions = {
   migrationDirectory?: URL;
@@ -71,8 +76,9 @@ async function withMigrationLock(
   const rows: LockRow[] = await queryRows(
     connection,
     sql`SELECT GET_LOCK(${lock}, ${LOCK_TIMEOUT_SECONDS}) AS acquired`,
+    isLockRow,
   );
-  if (rows[0]?.acquired !== 1) {
+  if (rows.length !== 1 || rows[0]?.acquired !== 1) {
     throw new Error('Migration lock unavailable');
   }
 

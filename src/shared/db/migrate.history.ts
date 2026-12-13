@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 
+import { isRecord } from '../utils/database-results.ts';
 import { type DbConnection, queryRows } from './migrate.execute.ts';
 import { sql } from './sql.ts';
 
@@ -13,6 +14,16 @@ export interface Migration {
 }
 
 const MIGRATION_FILE_PATTERN = /^\d{3}-[a-z0-9-]+\.sql$/;
+
+function isHistoryRow(row: unknown): row is MigrationHistoryRow {
+  return (
+    isRecord(row) &&
+    typeof row.version === 'string' &&
+    MIGRATION_FILE_PATTERN.test(`${row.version}.sql`) &&
+    typeof row.checksum === 'string' &&
+    /^[a-f0-9]{64}$/.test(row.checksum)
+  );
+}
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -45,6 +56,7 @@ export function loadHistory(connection: DbConnection): Promise<MigrationHistoryR
   return queryRows(
     connection,
     sql`SELECT version, checksum FROM schema_migrations ORDER BY version`,
+    isHistoryRow,
   );
 }
 
