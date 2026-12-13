@@ -462,9 +462,13 @@
                     "description": "Must exactly match password."
                   },
                   "age": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 150,
+                    "anyOf": [
+                      { "type": "integer", "minimum": 0, "maximum": 150 },
+                      {
+                        "type": "string",
+                        "pattern": "^(?:\\+?0*(?:[0-9]|[1-9][0-9]|1[0-4][0-9]|150)|-0+)$"
+                      }
+                    ],
                     "description": "Integer from 0 to 150. Integer strings in this range are also accepted and converted to integers."
                   }
                 },
@@ -705,9 +709,13 @@
                     "description": "Required when password is supplied; must exactly match password. Do not supply it without password."
                   },
                   "age": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 150,
+                    "anyOf": [
+                      { "type": "integer", "minimum": 0, "maximum": 150 },
+                      {
+                        "type": "string",
+                        "pattern": "^(?:\\+?0*(?:[0-9]|[1-9][0-9]|1[0-4][0-9]|150)|-0+)$"
+                      }
+                    ],
                     "description": "Integer from 0 to 150. Integer strings in this range are also accepted and converted to integers."
                   },
                   "role": {
@@ -1015,9 +1023,13 @@
                     "description": "Length is checked after trimming surrounding whitespace."
                   },
                   "age": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 150,
+                    "anyOf": [
+                      { "type": "integer", "minimum": 0, "maximum": 150 },
+                      {
+                        "type": "string",
+                        "pattern": "^(?:\\+?0*(?:[0-9]|[1-9][0-9]|1[0-4][0-9]|150)|-0+)$"
+                      }
+                    ],
                     "description": "Integer from 0 to 150. Integer strings in this range are also accepted and converted to integers."
                   }
                 }
