@@ -105,7 +105,7 @@ export function createRedis({
       });
       await store.init({ windowMs: 5_000 } as Parameters<RedisStore['init']>[0]);
       const probeId = randomUUID();
-      await Promise.all(
+      const results = await Promise.allSettled(
         RATE_LIMIT_SCOPES.map(async (scope) => {
           const key = `${scope}:readiness:${probeId}`;
           // Exercise SET/PTTL on the first hit and INCR/PTTL on the second.
@@ -113,6 +113,9 @@ export function createRedis({
           await store.increment(key);
         }),
       );
+      for (const result of results) {
+        if (result.status === 'rejected') throw result.reason;
+      }
       return pong;
     },
     sendCommand: (args: string[]): Promise<unknown> => commands.sendCommand(args),

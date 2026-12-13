@@ -397,3 +397,50 @@ test('reuse revocation retries only the observed family after a transaction time
   assert.match(statements.at(-1)?.text ?? '', /DELETE FROM refresh_tokens/);
   assert.ok(!statements.some((statement) => statement.text.startsWith('INSERT')));
 });
+
+test('logout retries an idempotent revocation once on transient transaction failure', async () => {
+  for (const failure of [
+    new InfrastructureError('DB_COMMAND_TIMEOUT', 'timeout'),
+    new InfrastructureError('DB_UNAVAILABLE', 'offline'),
+    new InfrastructureError('DB_DEADLOCK', 'deadlock'),
+    new InfrastructureError('DB_ACQUIRE_TIMEOUT', 'pool busy'),
+    new Error('unexpected'),
+    new InfrastructureError('DATABASE_CONFLICT', 'unexpected conflict'),
+  ]) {
+    let attempts = 0;
+    const family = Buffer.alloc(16, 2);
+    const refreshHash = Buffer.alloc(32, 1);
+    const statements: Statement[] = [];
+    const query = (async (statement: Statement) => {
+      statements.push(statement);
+      if (statement.text.startsWith('SELECT user_id')) return [{ user_id: 42 }];
+      if (statement.text.startsWith('SELECT id FROM user')) return [{ id: 42 }];
+      if (statement.text.startsWith('SELECT family_id')) return [{ family_id: family }];
+      return [];
+    }) as QueryFn;
+    const transient =
+      failure instanceof InfrastructureError && failure.code !== 'DATABASE_CONFLICT';
+    const repository = createRefreshTokenRepository({
+      query,
+      async withTransaction<T>(work: TransactionCallback): Promise<T> {
+        if (++attempts === 1) throw failure;
+        return (await work({ query })) as T;
+      },
+    });
+    const operation = repository.revoke(refreshHash);
+    if (transient) await operation;
+    else await assert.rejects(operation, (error) => error === failure);
+    assert.equal(attempts, transient ? 2 : 1);
+    const deletes = statements.filter(({ text }) => text.startsWith('DELETE FROM refresh_tokens'));
+    assert.equal(deletes.length, transient ? 1 : 0);
+    if (transient) {
+      assert.deepEqual(deletes[0]?.values, [family]);
+      assert.deepEqual(
+        statements.map(({ values }) => [...values]),
+        [[refreshHash], [42], [refreshHash], [family]],
+      );
+      assert.match(statements[1]?.text ?? '', /FOR UPDATE$/);
+      assert.match(statements[2]?.text ?? '', /FOR UPDATE$/);
+    }
+  }
+});
