@@ -15,12 +15,13 @@ import { runMigrations } from './migrate.ts';
 type MigrationConnection = Parameters<typeof migrate>[0];
 type MainOptions = NonNullable<Parameters<typeof main>[0]>;
 type MainConfig = NonNullable<MainOptions['config']>;
-type RunMigrationsParams = Parameters<typeof runMigrations>[0];
 
-const config = loadConfig();
+// Keep both migration passes bound to the same settings as the guarded startup check.
+const env = { ...process.env };
+const config = loadConfig(env);
 assert.ok(
-  process.env.CI === 'true' &&
-    process.env.NODE_ENV !== 'production' &&
+  env.CI === 'true' &&
+    config.environment !== 'production' &&
     config.db.host === '127.0.0.1' &&
     config.db.database === 'test_db',
   'This check requires the disposable CI MySQL database',
@@ -94,7 +95,7 @@ try {
   );
   const migrationDirectory = pathToFileURL(directory + sep);
   await runMigrations({
-    config,
+    env,
     migrateFn: async (connection: MigrationConnection, database: string): Promise<void> => {
       const [tables] = await connection.query(
         `SELECT TABLE_NAME FROM information_schema.TABLES
@@ -105,9 +106,9 @@ try {
       await migrate(connection, database, { migrationDirectory });
       await seedLegacyRoles(connection);
     },
-  } as RunMigrationsParams);
+  });
   await assertStartupRejects('a database with only migration 001');
-  await runMigrations({ config });
+  await runMigrations({ env });
   await verifyRoleUpgrade();
   console.log('Startup refuses an incomplete schema and role migration preserves legacy accounts');
 } finally {

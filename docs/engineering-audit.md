@@ -6,31 +6,31 @@
 
 ## Decision and remediation order
 
-**F-01 remains open; the proposed automatic isolation and fixed Docker paths were reverted by maintainer decision.** Production migration credential selection remains open under F-03. Verify independent control of the API compatibility gate in parallel. No critical defect, production incident or successful authorization bypass was demonstrated. Keep the modular monolith and its existing transaction boundaries.
+**F-01 remains open; the proposed automatic isolation and fixed Docker paths were reverted by maintainer decision.** F-03 and F-08 are implemented and verified locally. Verify independent control of the API compatibility gate in parallel. No critical defect, production incident or successful authorization bypass was demonstrated. Keep the modular monolith and its existing transaction boundaries.
 
-The two revisions diverge from `a41c13c`. GitHub comparison and local Git show only policy and documentation changes on each side. No executable change retires an earlier finding. This pass corrects the scope of F-09, expands F-05 and F-08, separates decisions from defects and adds F-17 through F-21. The findings describe the audited revision. The F-01 status below records an attempted remediation and its subsequent rollback. Other fixes remain proposals.
+The two revisions diverge from `a41c13c`. GitHub comparison and local Git show only policy and documentation changes on each side. No executable change retires an earlier finding. This pass corrects the scope of F-09, expands F-05 and F-08, separates decisions from defects and adds F-17 through F-21. The findings describe the audited revision. The F-01 status below records an attempted remediation and its subsequent rollback. F-03 and F-08 record subsequent local fixes. Other fixes remain proposals.
 
-| Order | ID   | Severity            | Effort       | Evidence and action                                                 |
-| ----- | ---- | ------------------- | ------------ | ------------------------------------------------------------------- |
-| P0    | F-01 | High                | M            | Open. Reassess a minimal integration target guard                   |
-| P0    | F-03 | High                | S            | Normalize production mode once, prevent runtime credential fallback |
-| P0    | F-02 | High if unprotected | S to verify  | Verify policy ownership and effective enforcement separately        |
-| P1    | F-08 | Medium              | M            | With F-03, isolate migration settings and credentials               |
-| P1    | F-04 | Medium              | S            | Reject array roles before the service                               |
-| P1    | F-09 | Medium              | M            | Align documented request constraints with validation                |
-| P1    | F-06 | Medium              | M            | Validate metadata before schema decisions                           |
-| P1    | F-05 | Medium              | L            | Verify schema postconditions after F-06                             |
-| P1    | F-07 | Medium              | S            | Classify pool capacity failures at acquisition                      |
-| P1    | F-17 | Medium              | S            | Restrict externally supplied 4xx diagnostics                        |
-| P2    | F-21 | Low                 | S            | Ensure every accepted JWT lifetime works at signing time            |
-| P2    | F-18 | Low                 | S            | Verify MySQL and Redis readiness results                            |
-| P2    | F-19 | Low                 | S            | Stop cleanup on malformed driver counts                             |
-| P2    | F-20 | Low                 | S            | Preserve migration failures during lock cleanup                     |
-| P2    | F-10 | Decision            | S to decide  | Define the update response under concurrent writes                  |
-| P2    | F-11 | Unmeasured          | M to measure | Quantify login cleanup cost before changing it                      |
-| P3    | F-12 | Low                 | S            | Align shared port names and checker                                 |
-| P3    | F-13 | Low                 | M            | Restore compile-time checks at adapter boundaries                   |
-| P3    | F-14 | Low                 | M            | Review supporting image pinning and updates                         |
+| Order | ID   | Severity            | Effort       | Evidence and action                                                     |
+| ----- | ---- | ------------------- | ------------ | ----------------------------------------------------------------------- |
+| P0    | F-01 | High                | M            | Open. Reassess a minimal integration target guard                       |
+| P0    | F-03 | High                | S            | Verified locally. Enforce separate production migration credentials     |
+| P0    | F-02 | High if unprotected | S to verify  | Verify policy ownership and effective enforcement separately            |
+| P1    | F-08 | Medium              | M            | Verified locally. Load migration settings from one database environment |
+| P1    | F-04 | Medium              | S            | Reject array roles before the service                                   |
+| P1    | F-09 | Medium              | M            | Align documented request constraints with validation                    |
+| P1    | F-06 | Medium              | M            | Validate metadata before schema decisions                               |
+| P1    | F-05 | Medium              | L            | Verify schema postconditions after F-06                                 |
+| P1    | F-07 | Medium              | S            | Classify pool capacity failures at acquisition                          |
+| P1    | F-17 | Medium              | S            | Restrict externally supplied 4xx diagnostics                            |
+| P2    | F-21 | Low                 | S            | Ensure every accepted JWT lifetime works at signing time                |
+| P2    | F-18 | Low                 | S            | Verify MySQL and Redis readiness results                                |
+| P2    | F-19 | Low                 | S            | Stop cleanup on malformed driver counts                                 |
+| P2    | F-20 | Low                 | S            | Preserve migration failures during lock cleanup                         |
+| P2    | F-10 | Decision            | S to decide  | Define the update response under concurrent writes                      |
+| P2    | F-11 | Unmeasured          | M to measure | Quantify login cleanup cost before changing it                          |
+| P3    | F-12 | Low                 | S            | Align shared port names and checker                                     |
+| P3    | F-13 | Low                 | M            | Restore compile-time checks at adapter boundaries                       |
+| P3    | F-14 | Low                 | M            | Review supporting image pinning and updates                             |
 
 P0 precedes the next affected run or deployment. P1 belongs in the next correctness cycle, P2 in targeted reliability work and P3 in planned maintenance. S means a localized change plus fixtures, M spans several callers or environments, and L requires migration and restart testing across schema variants. Estimates exclude external approval time. Close each row only with its regression and acceptance evidence.
 
@@ -96,25 +96,15 @@ Reviewed AGENTS.md, all nine companion documents under docs/, the original repor
 
 **Acceptance criteria.** Record evidence that an eligible independent reviewer must approve sensitive changes or that an independently controlled required workflow establishes equivalent provenance. Invalid metadata and missing required history fail closed. A candidate cannot grant itself a waiver. Workflow success alone cannot close this item.
 
-### F-03. Production migration credentials use inconsistent environment parsing
+### F-03. Production migration credentials and environment normalization
 
-**P0 · High · Mandatory · Reproduced defect**
+**P0 · High · Implemented and verified locally on the working tree based on `b109734`.**
 
-**References.** `src/config/index.ts:36–39,54–55,81–88,373–383`, `scripts/migrate.ts:79–110,128–148,221–235`.
+**Root cause and fix.** The application trimmed NODE_ENV but the migration command, startup diagnostics and schema upgrade guard compared raw strings. A padded production value could select runtime credentials. The shared `readNodeEnv` in `src/config/index.ts` now uses the existing trimmed enum reader. Database configuration selects migration credentials only for migration callers. Production requires a distinct username after trimming, a nonblank password and the existing verified TLS settings. Valid password bytes are preserved. Development and test retain runtime fallback when neither migration credential is supplied.
 
-**Evidence.** The application trims environment values before enum validation. The migration credential resolver compares raw NODE_ENV directly to production. An in-memory fixture without migration credentials rejected `"production"` but returned the runtime user for `" production "`. No connection was made.
+**Related checks.** `src/server.ts` suppresses configuration messages for production and invalid modes without masking the original startup error. `scripts/check-schema-upgrade.ts` checks the validated environment and supplies one settings snapshot to startup configuration and both migration passes. Its CI, loopback and database-name checks remain in place. Broader integration target isolation remains open under F-01.
 
-**Related paths.** At audit time the same raw comparison appeared in `scripts/check-schema-upgrade.ts:20–27` and `src/server.ts:237–250`. The old upgrade exclusion failed on padded input. With a synthetic ConfigError, startupErrorContext omitted the message for canonical production and included it for padded production. No actual secret was observed. These paths share the environment parsing defect, so track them here with F-01 covering target isolation.
-
-**Root cause.** The configuration loader, startup diagnostics and operational commands independently determine the deployment mode.
-
-**Impact.** Whitespace can disable separate-user enforcement in a deployment the application treats as production. Restricted grants may cause deployment failure. Excessive grants could allow runtime credentials to perform migrations. Actual grants were not inspected.
-
-**Recommended solution.** Parse deployment mode once in central configuration. Pass the normalized mode to a focused migration loader. Keep production migration credentials distinct and fail before connecting when required values are missing or inconsistent.
-
-**Regression tests.** Test canonical and padded production values, absent or incomplete credentials, identical usernames, permitted development fallback and conflicting injected environment/configuration values.
-
-**Acceptance criteria.** All recognized production spellings enforce a distinct migration user and complete credentials. Invalid configurations make zero connection attempts. Development fallback remains explicitly scoped. Test both production spellings through the upgrade guard and startup diagnostics. Both must refuse the upgrade and omit configuration messages, even if full configuration loading failed.
+**Regression and acceptance evidence.** Before implementation, padded production exposed a configuration diagnostic and passed the schema guard. The subprocess test trapped network calls. Afterward, `test/lifecycle.test.ts` and `test/migration-config.test.ts` confirmed both production spellings redact startup details and reject schema upgrades before connection. Missing, partial, blank or identical migration credentials, missing runtime identity, invalid mode, missing or unreadable CA and invalid migration timeouts all failed with zero connection factory calls. Synthetic production options retained certificate and identity verification, disabled multiple statements and excluded pool settings.
 
 ### F-04. Role validation accepts arrays for a scalar field
 
@@ -192,23 +182,24 @@ The same gap extends to migration 002. `src/shared/db/migrate.ts:228–234,368�
 
 ## Configuration, contracts and workload decisions
 
-### F-08. Migration tooling loads unrelated application secrets
+### F-08. Migration configuration and secret isolation
 
-**P1 · Medium · Recommended alongside F-03 · Confirmed configuration coupling**
+**P1 · Medium · Implemented and verified locally with F-03.**
 
-**References.** `scripts/migrate.ts:221–235`, `src/config/index.ts:354–365,373–405`.
+**Root cause and fix.** `scripts/migrate.ts` previously loaded the full application configuration from the process while accepting a different environment for credentials and timeouts. The migration runner now takes one environment, defaulting to the process, and uses `loadDatabaseConfig` with migration credentials. The separate prebuilt configuration input was removed. Migration jobs need the runtime username for comparison but can omit its password when dedicated credentials are supplied. JWT, rate-limit HMAC, Redis, metrics and HTTP settings are outside the migration configuration path. Server and ordinary database callers retain their existing requirements.
 
-**Evidence.** The default runner calls loadConfig() before resolving migration connection options. That path validates JWT, login quota secrets, Redis, metrics and HTTP settings. The injected `env` goes to credential and timeout selection while `loadConfig()` reads the process environment. A caller supplying only `env` can therefore combine two environments. The database-only loader still requires the runtime password in production (`src/config/index.ts:243–256,355–366`).
+**Regression and acceptance evidence.** Before implementation, the injected database fixture failed on the ambient DB_HOST setting. The corrected runner reaches its injected connection factory with the supplied database and timeout, no application secrets, no runtime password and an invalid unrelated HTTP port. Tests also cover development fallback, local RSA settings, dedicated overrides and unchanged server requirements.
 
-**Root cause.** The migration entry point reuses the server's entire configuration contract even though its connection needs only a subset.
+**Shared verification for F-03 and F-08.** Local checks on the working tree based on `b109734` used Node 24.23.0. No CI, Docker, Compose or integration orchestration changes were made.
 
-**Impact.** A deployment job may need access to unrelated authentication secrets and can fail because of an unrelated service setting.
+| Check                                                   | Verified result                                                                                                                                                                                            |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `make verify`                                           | 255 passed, zero failed or skipped. Application line, branch and function coverage each reached 100%. npm audit reported zero vulnerabilities.                                                             |
+| `make architecture-parity`                              | 16 fixtures passed. Dependency Cruiser found no violations across 85 modules and 232 dependencies.                                                                                                         |
+| `make dead-code`, `make duplicates`, `make conventions` | Passed. Two existing clones, 25 lines (0.15%).                                                                                                                                                             |
+| Disposable MySQL 8.4 and Redis 8                        | The real schema upgrade check and all 19 integration tests passed without skips. A separate migration rerun succeeded with dedicated credentials and without DB_PASSWORD, JWT, Redis URL or HMAC settings. |
 
-**Recommended solution.** Combine this work with F-03. Reuse database-only configuration and centrally normalized environment parsing. Keep migration credentials, TLS and connection settings explicit. Use one environment throughout. Retain the runtime username for comparison, avoid requiring its password when using dedicated credentials, and preserve full server validation.
-
-**Regression tests.** Run the migration orchestrator with injected connections and valid database settings but no JWT, HMAC, runtime password or Redis values and a different process environment. Verify server startup still requires its secrets. Cover missing migration credentials, invalid TLS and timeouts.
-
-**Acceptance criteria.** A correctly configured migration runs without application-only secrets. Invalid production database settings fail before connection creation. Server startup rules remain unchanged.
+The live run used a clean environment, a fresh Compose project, generated credentials and verified loopback mappings. Its containers, network and volume were removed. Production checks used synthetic settings and intercepted connections. Live production TLS, deployed account grants and remote CI were outside this verification.
 
 ### F-09. OpenAPI omits enforced request constraints
 

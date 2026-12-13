@@ -282,7 +282,7 @@ const runWithInvalidConfig = (nodeEnv: string) =>
     timeout: 5000,
   });
 
-for (const nodeEnv of ['development', 'production']) {
+for (const nodeEnv of ['development', 'production', ' production ', 'invalid']) {
   test(`entrypoint rejects invalid configuration in ${nodeEnv}`, () => {
     const result = runWithInvalidConfig(nodeEnv);
     assert.ifError(result.error);
@@ -291,8 +291,8 @@ for (const nodeEnv of ['development', 'production']) {
     const output = result.stdout + result.stderr;
     assert.match(output, /Startup failed/);
 
-    if (nodeEnv === 'production') {
-      assert.doesNotMatch(output, /DB_TLS_CA is required/);
+    if (nodeEnv !== 'development') {
+      assert.doesNotMatch(output, /DB_TLS_CA is required|Invalid NODE_ENV/);
     } else {
       assert.match(output, /Missing or empty environment variable: DB_HOST/);
     }

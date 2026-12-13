@@ -100,6 +100,14 @@ function createEnvReader(env: Record<string, string | undefined>): EnvReader {
   return Object.freeze({ optional, string, secret, integer, enumValue, list });
 }
 
+export function readNodeEnv(value: string | undefined) {
+  return createEnvReader({ NODE_ENV: value }).enumValue(
+    'NODE_ENV',
+    DEFAULTS.environment,
+    ENVIRONMENTS,
+  );
+}
+
 function parseUrl(value: string, errorMessage: string): URL {
   try {
     return new URL(value);
@@ -240,16 +248,40 @@ function loadDbSecurity(read: EnvReader, production: boolean, readFile: ReadFile
     : {};
 }
 
-function loadDbConfig(read: EnvReader, production: boolean, readFile: ReadFileFn) {
+type DatabasePurpose = 'runtime' | 'migration';
+
+function databaseCredentials(read: EnvReader, production: boolean, purpose: DatabasePurpose) {
+  const user = read.string('DB_USER');
+  if (purpose === 'migration') {
+    const migrationUser = read.optional('DB_MIGRATION_USER');
+    if (migrationUser) {
+      if (production && migrationUser === user) {
+        throw new ConfigError(
+          'DB_MIGRATION_USER must differ from the runtime DB user in production',
+        );
+      }
+      return { user: migrationUser, password: read.secret('DB_MIGRATION_PASSWORD') };
+    }
+    if (production || read.optional('DB_MIGRATION_PASSWORD')) {
+      throw new ConfigError('A separate DB_MIGRATION_USER is required');
+    }
+  }
+  return { user, password: read.secret('DB_PASSWORD', production ? undefined : '') };
+}
+
+function loadDbConfig(
+  read: EnvReader,
+  production: boolean,
+  readFile: ReadFileFn,
+  purpose: DatabasePurpose = 'runtime',
+) {
   // Loaded first so TLS problems are reported before other database settings.
   const security = loadDbSecurity(read, production, readFile);
 
   return Object.freeze({
     host: read.string('DB_HOST'),
     port: read.integer('DB_PORT', DEFAULTS.dbPort, 1, 65535),
-    user: read.string('DB_USER'),
-    // An empty password is allowed outside production only.
-    password: read.secret('DB_PASSWORD', production ? undefined : ''),
+    ...databaseCredentials(read, production, purpose),
     database: read.string('DB_DATABASE'),
     waitForConnections: true,
     connectionLimit: read.integer('DB_CONN_LIMIT', DEFAULTS.dbConnectionLimit, 1, 100),
@@ -354,13 +386,13 @@ function loadDbOperationTimeout(read: EnvReader): number {
 /** Loads only database settings; maintenance processes do not need JWT or Redis secrets. */
 export function loadDatabaseConfig(
   env: Record<string, string | undefined> = process.env,
-  { readFile = readFileSync }: LoadConfigOptions = {},
+  { readFile = readFileSync, purpose }: LoadConfigOptions & { purpose?: DatabasePurpose } = {},
 ) {
   const read = createEnvReader(env);
-  const environment = read.enumValue('NODE_ENV', DEFAULTS.environment, ENVIRONMENTS);
+  const environment = readNodeEnv(env.NODE_ENV);
 
   return {
-    db: loadDbConfig(read, environment === 'production', readFile),
+    db: loadDbConfig(read, environment === 'production', readFile, purpose),
     dbOperationTimeoutMs: loadDbOperationTimeout(read),
   };
 }
@@ -375,7 +407,7 @@ export function loadConfig(
   { readFile = readFileSync }: LoadConfigOptions = {},
 ) {
   const read = createEnvReader(env);
-  const environment = read.enumValue('NODE_ENV', DEFAULTS.environment, ENVIRONMENTS);
+  const environment = readNodeEnv(env.NODE_ENV);
   const production = environment === 'production';
 
   const port = read.integer('PORT', DEFAULTS.port, 1, 65535);
@@ -390,6 +422,7 @@ export function loadConfig(
   }
 
   return Object.freeze({
+    environment,
     port,
     db,
     jwt,

@@ -311,6 +311,8 @@ make db-down
 
 The migration runner uses a dedicated connection and database-specific advisory lock, verifies ordered SHA-256 checksums, and records successfully applied single-statement migrations. Known legacy schemas can receive missing timestamps without dropping rows. Unknown schemas require manual review; migration-time timestamps cannot reconstruct historical dates.
 
+Migration jobs use database settings only. In production, supply `DB_HOST`, `DB_DATABASE`, `DB_TLS_CA`, the runtime username `DB_USER` for comparison, and a distinct `DB_MIGRATION_USER` with `DB_MIGRATION_PASSWORD`. Omit the runtime password, JWT and rate-limit secrets, and Redis settings from the migration job. The server still requires its own configuration. Development and test migrations use the runtime account when both migration settings are absent. Usernames and `NODE_ENV` are trimmed. Passwords retain surrounding whitespace.
+
 Never edit an applied migration. MySQL DDL commits implicitly, so take backups, stop writers for legacy upgrades, and design new migrations to be restart-safe. Local RSA authentication is not full transport encryption. Production requires TLS and separate migration credentials. Example grants for a newly provisioned database (adapt host/database names and verify privileges with your DBA). Grant the runtime account table access after the migration creates those tables:
 
 ```sql

@@ -5,7 +5,7 @@ import type { Express } from 'express';
 
 import { createApp } from './app.ts';
 import { composeApplication } from './composition.ts';
-import { ConfigError, loadConfig } from './config/index.ts';
+import { ConfigError, loadConfig, readNodeEnv } from './config/index.ts';
 import {
   createPasswordService,
   createTokenService,
@@ -236,12 +236,18 @@ export async function main({
  */
 export function startupErrorContext(error: unknown, nodeEnv: string | undefined) {
   const diagnostics = safeErrorDiagnostics(error);
+  let production = true;
+  try {
+    production = readNodeEnv(nodeEnv) === 'production';
+  } catch {
+    // Invalid NODE_ENV must not mask the startup failure or expose configuration details.
+  }
   const code = 'code' in diagnostics ? diagnostics.code : undefined;
 
   return {
     ...diagnostics,
     action: typeof code === 'string' ? STARTUP_ACTIONS[code] : undefined,
-    ...(nodeEnv !== 'production' && error instanceof ConfigError && { message: error.message }),
+    ...(!production && error instanceof ConfigError && { message: error.message }),
   };
 }
 

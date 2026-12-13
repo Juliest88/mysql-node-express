@@ -4,11 +4,10 @@ import { pathToFileURL } from 'node:url';
 import type { Connection, ConnectionOptions, PoolOptions } from 'mysql2/promise';
 import mysql from 'mysql2/promise';
 
-import { loadConfig } from '../src/config/index.ts';
+import { loadDatabaseConfig } from '../src/config/index.ts';
 import { migrate } from '../src/shared/db/migrate.ts';
 
 const DEFAULTS = Object.freeze({
-  connectTimeoutMs: 10_000,
   lockTimeoutSeconds: 60,
 });
 
@@ -20,14 +19,7 @@ const POOL_OPTIONS: readonly string[] = Object.freeze([
   'idleTimeout',
 ]);
 
-type MigrationDatabaseConfig = PoolOptions & { database: string };
-
-interface MigrationRunConfig {
-  db: MigrationDatabaseConfig;
-}
-
 interface RunMigrationsOptions {
-  config?: MigrationRunConfig;
   env?: Readonly<Record<string, string | undefined>>;
   connect?: (options: ConnectionOptions) => Promise<Connection>;
   migrateFn?: typeof migrate;
@@ -64,52 +56,6 @@ function parseInteger(
   return number;
 }
 
-function validateCredentials(user: string | undefined, password: string | undefined): void {
-  if (user && !password) {
-    throw new MigrationConfigError('DB_MIGRATION_PASSWORD is required for the migration account');
-  }
-
-  if (!user && password) {
-    throw new MigrationConfigError(
-      'DB_MIGRATION_USER is required when DB_MIGRATION_PASSWORD is provided',
-    );
-  }
-}
-
-function validateProductionUser(
-  migrationUser: string | undefined,
-  runtimeUser: string | undefined,
-): void {
-  if (!migrationUser) {
-    throw new MigrationConfigError('A separate DB_MIGRATION_USER is required in production');
-  }
-
-  if (migrationUser === runtimeUser) {
-    throw new MigrationConfigError(
-      'DB_MIGRATION_USER must differ from the runtime DB user in production',
-    );
-  }
-}
-
-function resolveCredentials(
-  dbConfig: PoolOptions,
-  env: Readonly<Record<string, string | undefined>>,
-): Pick<ConnectionOptions, 'user' | 'password'> {
-  const migrationUser = env.DB_MIGRATION_USER?.trim();
-  const migrationPassword = env.DB_MIGRATION_PASSWORD;
-
-  validateCredentials(migrationUser, migrationPassword);
-
-  if (env.NODE_ENV === 'production') {
-    validateProductionUser(migrationUser, dbConfig.user);
-  }
-
-  return {
-    user: migrationUser || dbConfig.user,
-    password: migrationUser ? migrationPassword : dbConfig.password,
-  };
-}
-
 /**
  * Preserve connection settings while removing pool-only options.
  *
@@ -125,24 +71,21 @@ function withoutPoolOptions(dbConfig: PoolOptions): ConnectionOptions {
 /**
  * Resolve a dedicated migration connection configuration.
  */
-export function resolveMigrationConnectionOptions(
-  dbConfig: MigrationDatabaseConfig,
-  env: Readonly<Record<string, string | undefined>> = process.env,
+function resolveMigrationConnectionOptions(
+  env: Readonly<Record<string, string | undefined>>,
 ): ConnectionOptions & { database: string } {
-  const credentials = resolveCredentials(dbConfig, env);
-
+  const { db } = loadDatabaseConfig(env, { purpose: 'migration' });
   const connectTimeout = parseInteger(
     env.DB_MIGRATION_CONNECT_TIMEOUT_MS,
-    dbConfig.connectTimeout ?? DEFAULTS.connectTimeoutMs,
+    db.connectTimeout,
     1,
     120_000,
     'DB_MIGRATION_CONNECT_TIMEOUT_MS',
   );
 
   return {
-    ...withoutPoolOptions(dbConfig),
-    database: dbConfig.database,
-    ...credentials,
+    ...withoutPoolOptions(db),
+    database: db.database,
     connectTimeout,
     multipleStatements: false,
   };
@@ -219,16 +162,13 @@ async function withConnection(
  * Dependencies can be injected for isolated unit testing.
  */
 export async function runMigrations({
-  config,
   env = process.env,
   connect = mysql.createConnection as (options: ConnectionOptions) => Promise<Connection>,
   migrateFn = migrate,
 }: RunMigrationsOptions = {}): Promise<MigrationRunReport> {
   const started = performance.now();
 
-  const resolvedConfig = (config ?? loadConfig()) as MigrationRunConfig;
-
-  const connectionOptions = resolveMigrationConnectionOptions(resolvedConfig.db, env);
+  const connectionOptions = resolveMigrationConnectionOptions(env);
 
   const lockTimeout = resolveLockTimeout(env);
 
