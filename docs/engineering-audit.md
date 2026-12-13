@@ -10,27 +10,27 @@
 
 The two revisions diverge from `a41c13c`. GitHub comparison and local Git show only policy and documentation changes on each side. No executable change retires an earlier finding. This pass corrects the scope of F-09, expands F-05 and F-08, separates decisions from defects and adds F-17 through F-21. The findings describe the audited revision. The F-01 status below records an attempted remediation and its subsequent rollback. F-03, F-04, F-07, F-08 and F-17 through F-21 record subsequent local fixes with verification scope below. Other fixes remain proposals.
 
-| Order | ID   | Severity            | Effort       | Evidence and action                                                       |
-| ----- | ---- | ------------------- | ------------ | ------------------------------------------------------------------------- |
-| P0    | F-01 | High                | M            | Open. Reassess a minimal integration target guard                         |
-| P0    | F-03 | High                | S            | Verified locally. Enforce separate production migration credentials       |
-| P0    | F-02 | High if unprotected | S to verify  | GitHub reports main unprotected; independent enforcement pending          |
-| P1    | F-08 | Medium              | M            | Verified locally. Load migration settings from one database environment   |
-| P1    | F-04 | Medium              | S            | Verified locally. Reject invalid roles before admin updates               |
-| P1    | F-09 | Medium              | M            | Contract alignment implemented; separate policy approval pending          |
-| P1    | F-06 | Medium              | M            | Verified locally. Validate metadata before schema decisions               |
-| P1    | F-05 | Medium              | L            | Verified locally. Schema postconditions and integration checks passed     |
-| P1    | F-07 | Medium              | S            | Fixed locally. Pool saturation tested with fakes                          |
-| P1    | F-17 | Medium              | S            | Verified locally. Suppress external 4xx messages and details              |
-| P2    | F-21 | Low                 | S            | Verified locally. Sign with validated seconds                             |
-| P2    | F-18 | Low                 | S            | Verified locally. Adapter and HTTP checks passed                          |
-| P2    | F-19 | Low                 | S            | Verified locally. Reject invalid cleanup counts                           |
-| P2    | F-20 | Low                 | S            | Verified locally. Preserve migration errors on release                    |
-| P2    | F-10 | Decision            | S to decide  | Define the update response under concurrent writes                        |
-| P2    | F-11 | Unmeasured          | M to measure | Quantify login cleanup cost before changing it                            |
-| P3    | F-12 | Low                 | S            | Verified locally. Align shared port names and checker                     |
-| P3    | F-13 | Low                 | M            | Partially fixed. Production casts removed; typed test fixtures improved   |
-| P3    | F-14 | Low                 | M            | Pinned local image digests; monitoring smoke and update discovery pending |
+| Order | ID   | Severity            | Effort       | Evidence and action                                                     |
+| ----- | ---- | ------------------- | ------------ | ----------------------------------------------------------------------- |
+| P0    | F-01 | High                | M            | Open. Reassess a minimal integration target guard                       |
+| P0    | F-03 | High                | S            | Verified locally. Enforce separate production migration credentials     |
+| P0    | F-02 | High if unprotected | S to verify  | GitHub reports main unprotected; independent enforcement pending        |
+| P1    | F-08 | Medium              | M            | Verified locally. Load migration settings from one database environment |
+| P1    | F-04 | Medium              | S            | Verified locally. Reject invalid roles before admin updates             |
+| P1    | F-09 | Medium              | M            | Contract alignment implemented; policy merged in #94; CI pending        |
+| P1    | F-06 | Medium              | M            | Verified locally. Validate metadata before schema decisions             |
+| P1    | F-05 | Medium              | L            | Verified locally. Schema postconditions and integration checks passed   |
+| P1    | F-07 | Medium              | S            | Fixed locally. Pool saturation tested with fakes                        |
+| P1    | F-17 | Medium              | S            | Verified locally. Suppress external 4xx messages and details            |
+| P2    | F-21 | Low                 | S            | Verified locally. Sign with validated seconds                           |
+| P2    | F-18 | Low                 | S            | Verified locally. Adapter and HTTP checks passed                        |
+| P2    | F-19 | Low                 | S            | Verified locally. Reject invalid cleanup counts                         |
+| P2    | F-20 | Low                 | S            | Verified locally. Preserve migration errors on release                  |
+| P2    | F-10 | Decision            | S to decide  | Define the update response under concurrent writes                      |
+| P2    | F-11 | Unmeasured          | M to measure | Quantify login cleanup cost before changing it                          |
+| P3    | F-12 | Low                 | S            | Verified locally. Align shared port names and checker                   |
+| P3    | F-13 | Low                 | M            | Targeted adapter criteria met; explicit boundary fixtures retained      |
+| P3    | F-14 | Low                 | M            | Pinned images and monitoring verified; update discovery pending         |
 
 **Local follow-up for F-07, F-21, F-19, F-20 and F-18.** On Node 24.23.0, 115 selected tests passed across database, error middleware, configuration, auth adapters, cleanup, migration, migration configuration and Redis. The sandbox denied HTTP listeners (listen EPERM) in 13 Redis and API operations tests, including health recovery, liveness and coalescing. The passing selection excludes those tests. A subsequent unrestricted local make verify passed all 271 tests, including HTTP tests, with 100% application line, branch and function coverage. No live MySQL or Redis integration was run.
 
@@ -205,7 +205,7 @@ The live run used a clean environment, a fresh Compose project, generated creden
 
 ### F-09. OpenAPI omits enforced request constraints
 
-**Follow-up (14 December 2026).** The maintainer reports no existing consumers of the revised API. The candidate contract now represents accepted integer-string ages, username minimum length, password character ceilings and UTF-8 byte metadata, normalized username/email lengths, nonempty administrative updates, paired password fields and the cursor maximum. Standard OpenAPI cannot express all normalization or cross-field equality rules; descriptions and descriptive extensions retain that information. Runtime validators are unchanged. The pinned oasdiff comparison reports 13 intentional contract restrictions. Their exact exceptions are proposed independently in a policy-only PR; independent approval and merge are pending. No compatibility gate is disabled.
+**Follow-up (14 December 2026).** The maintainer reports no existing consumers of the revised API. The candidate contract now represents accepted integer-string ages, username minimum length, password character ceilings and UTF-8 byte metadata, normalized username/email lengths, nonempty administrative updates, paired password fields and the cursor maximum. Standard OpenAPI cannot express all normalization or cross-field equality rules; descriptions and descriptive extensions retain that information. Runtime validators are unchanged. The pinned oasdiff comparison reports 13 intentional contract restrictions. Their exact exceptions are proposed independently in a policy-only PR; policy merged in #94; independent approval was not established. No compatibility gate is disabled.
 
 **Local documentation fix.** Request descriptions now document the runtime username, normalized email, password byte limit, password confirmation, age string coercion, nonempty admin updates and cursor bounds. Regression tests exercise the descriptions and existing HTTP validation boundaries. All 274 tests passed locally with 100% application line, branch and function coverage, along with architecture parity, naming, dead-code and duplication checks. The CI-pinned oasdiff image reported no breaking changes against the previous revision without waivers. Formal schema tightening is deferred to the independent compatibility-policy process; no runtime validation or existing schema constraints changed.
 
@@ -298,6 +298,8 @@ A separate instance of the same rule appears in `src/shared/middleware/rate-limi
 
 ### F-13. Double casts bypass adapter and fixture checks
 
+**Final targeted cleanup (14 December 2026).** Startup, Redis and domain tests now use complete typed configuration, database and repository fixtures. The domain DTO tests retain private-field leakage assertions with realistic public records. No production or operational double assertions remain. Intentional malformed inputs and partial framework/driver boundary fixtures remain outside the targeted acceptance criteria; no blanket assertion-free claim is made.
+
 **Additional local cleanup.** Redis, database, lifecycle, domain, startup and quality test fixtures now use directly assignable contracts where possible. All 280 local tests and the 100% application coverage gate passed, together with architecture parity, dead-code, duplication and naming checks. No double assertions remain in src or scripts. Remaining test-only assertions include intentional invalid-input cases and partial external driver fixtures; no claim of complete fixture cleanup is made. No production code changed in this follow-up.
 
 **Partial local fix.** The Redis factory and schema-upgrade startup configuration no longer need double assertions; their existing contracts compile directly. All four TypeScript configurations and the 272 local tests passed. Remaining fixture and adapter assertions are not closed by this change. No live dependency integration was run.
@@ -319,6 +321,8 @@ A separate instance of the same rule appears in `src/shared/middleware/rate-limi
 **Acceptance criteria.** The targeted production and operational adapters compile without double assertions. Updated fixtures preserve negative cases and fail compilation when required members drift. No type suppression or coverage exclusion is added.
 
 ### F-14. Supporting container images use mutable references
+
+**Follow-up (14 December 2026).** Isolated monitoring startup passed for both pinned images, including Prometheus readiness, Grafana database health and provisioning of the API dashboard and Prometheus datasource. Registry manifest inspection confirmed Linux amd64 and arm64 availability for all four pinned references. Dependabot configuration covers both Compose directories; actual dependency discovery remains unverified. No existing local services were changed.
 
 **Local fix.** The four existing local images are pinned by repository digest; monitoring retains its explicit image overrides. Dependabot has Docker entries for both Compose directories. Compose rendering verified all defaults and both monitoring overrides. All 280 local tests, the 100% application coverage gate and architecture, naming, duplication and dead-code checks passed. This change does not upgrade the installed images or change provisioning. Monitoring startup, remote digest portability and actual Dependabot update discovery remain to be verified; no full acceptance claim is made.
 

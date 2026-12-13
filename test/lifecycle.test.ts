@@ -19,7 +19,11 @@ import {
   startHttpServer,
   startupErrorContext,
 } from '../src/server.ts';
-import { startTestServer } from './helpers/start-test-server.ts';
+import {
+  createFakeDatabase,
+  createTestConfig,
+  startTestServer,
+} from './helpers/start-test-server.ts';
 
 type HttpAppArg = Parameters<typeof startHttpServer>[0];
 type HttpServerInstance = Awaited<ReturnType<typeof startHttpServer>>;
@@ -87,13 +91,14 @@ type NonNullDatabase = NonNullable<MainDatabase>;
 /** Runs `main` against a database that is never ready. */
 const startOffline = (close: NonNullDatabase['close']) =>
   main({
-    config: {} as MainOptions['config'],
+    config: createTestConfig(),
     database: {
+      ...createFakeDatabase(),
       ready: async (): Promise<void> => {
         throw new Error('offline');
       },
       close,
-    } as NonNullDatabase,
+    },
   });
 test('startup failure closes database', async (t: TestContext) => {
   const close = t.mock.fn(async (): Promise<void> => {});
@@ -158,7 +163,7 @@ function shutdownFixture(
 
   const cleanup = registerShutdownHandlers({
     server: server as unknown as ShutdownServer,
-    database: { close: closeDatabase } as unknown as ShutdownOptions['database'],
+    database: { ...createFakeDatabase(), close: closeDatabase },
     processRef: processRef as unknown as ShutdownProcess,
     timeoutMs,
   });
