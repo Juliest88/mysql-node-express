@@ -98,7 +98,7 @@ const startOffline = (close: NonNullDatabase['close']) =>
 test('startup failure closes database', async (t: TestContext) => {
   const close = t.mock.fn(async (): Promise<void> => {});
 
-  await assert.rejects(startOffline(close as unknown as NonNullDatabase['close']), /offline/);
+  await assert.rejects(startOffline(close), /offline/);
   assert.equal(close.mock.callCount(), 1);
 });
 
@@ -107,7 +107,7 @@ test('startup preserves the original failure when database cleanup also fails', 
     throw new Error('cleanup failure');
   };
 
-  await assert.rejects(startOffline(close as unknown as NonNullDatabase['close']), /offline/);
+  await assert.rejects(startOffline(close), /offline/);
 });
 
 test('password comparison handles missing hashes without authenticating', async () => {
@@ -254,7 +254,7 @@ test('main starts a real HTTP server with injected database and shutdown registr
     ),
     trustProxy,
   );
-  const shutdownArgs = registered as unknown as { server: unknown; database: unknown };
+  const shutdownArgs = registered;
   assert.ok(shutdownArgs);
   assert.equal(shutdownArgs.server, server);
   assert.equal(shutdownArgs.database, database);

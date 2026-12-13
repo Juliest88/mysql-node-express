@@ -17,8 +17,6 @@ import { startTestServer } from './helpers/start-test-server.ts';
 type RedisClientOptions = Parameters<typeof createRedis>[0];
 type ClientFactory = NonNullable<RedisClientOptions['clientFactory']>;
 type ClientFactoryOptions = Parameters<ClientFactory>[0];
-type RateLimiterOptions = Parameters<typeof createRateLimiter>[0];
-type RateLimiterRedis = NonNullable<RateLimiterOptions['redis']>;
 type MainOptions = NonNullable<Parameters<typeof main>[0]>;
 type MainConfig = NonNullable<MainOptions['config']>;
 type MainDatabase = NonNullable<MainOptions['database']>;
@@ -29,16 +27,6 @@ type ShutdownDatabase = NonNullable<ShutdownOptions['database']>;
 type ShutdownRedis = NonNullable<ShutdownOptions['redis']>;
 type ShutdownProcess = ShutdownOptions['processRef'];
 type AppOptions = NonNullable<Parameters<typeof createApp>[0]>;
-type TestServerOptions = Parameters<typeof startTestServer>[1];
-
-interface FakeRedisClient extends EventEmitter {
-  isOpen: boolean;
-  connect: ReturnType<TestContext['mock']['fn']>;
-  ping: ReturnType<TestContext['mock']['fn']>;
-  sendCommand: ReturnType<TestContext['mock']['fn']>;
-  destroy: ReturnType<TestContext['mock']['fn']>;
-  withCommandOptions: ReturnType<TestContext['mock']['fn']>;
-}
 
 interface FakeRedis {
   connect: () => Promise<void>;
@@ -73,7 +61,10 @@ test('Redis adapter forwards operations, bounds retries and closes open clients'
   const sendCommandMock = t.mock.fn(async (args?: string[]): Promise<unknown> =>
     args?.[0] === 'EVALSHA' ? increment(args) : 'OK',
   );
-  const withCommandOptionsMock = t.mock.fn((_opts?: unknown) => client);
+  const withCommandOptionsMock = t.mock.fn((_opts?: unknown) => ({
+    ping: async (): Promise<string> => 'PONG',
+    sendCommand: sendCommandMock,
+  }));
 
   const client = Object.assign(new EventEmitter(), {
     isOpen: false,
@@ -82,7 +73,7 @@ test('Redis adapter forwards operations, bounds retries and closes open clients'
     sendCommand: sendCommandMock,
     destroy: t.mock.fn(() => {}),
     withCommandOptions: withCommandOptionsMock,
-  }) as unknown as FakeRedisClient;
+  });
 
   const error = t.mock.fn((..._args: unknown[]) => {});
   let reconnect: ((retries: number) => number | boolean) | undefined;
@@ -95,7 +86,7 @@ test('Redis adapter forwards operations, bounds retries and closes open clients'
         ((retries: number) => number | boolean) | undefined;
       assert.equal(reconnect?.(2), 400);
       assert.equal(reconnect?.(5), false);
-      return client as unknown as ReturnType<ClientFactory>;
+      return client;
     },
   });
 
@@ -151,7 +142,7 @@ test('Redis rate limiter forwards commands with a separate key prefix', async ()
       limit: 2,
       skip: () => false,
       prefix: 'test:login:',
-      redis: redis as unknown as RateLimiterRedis,
+      redis,
     }),
   );
   app.get('/', (_req: Request, res: Response) => {
@@ -247,8 +238,8 @@ test('Redis failures return a sanitized 503 through the real app and recover', a
     repository: {} as AppOptions['repository'],
     passwords: {} as AppOptions['passwords'],
     tokens: {} as AppOptions['tokens'],
-    redis: redis as unknown as AppOptions['redis'],
-    logger: { error() {} } as unknown as AppOptions['logger'],
+    redis,
+    logger: { error() {}, warn() {}, info() {} },
   });
 
   await request(app).get('/openapi.json').expect(200);
@@ -270,15 +261,14 @@ test('main uses injected Redis for readiness and registers it for shutdown', asy
   const redis: FakeRedis = { ...baseRedis, ready };
   const { server, registered } = await startTestServer(t, {
     redis,
-  } as unknown as TestServerOptions);
+  });
 
-  const registeredState = registered as unknown as { redis?: unknown };
-  assert.equal(registeredState.redis, redis);
+  assert.equal(registered?.redis, redis);
   await request(server).get('/health').expect(200);
   assert.equal(ready.mock.callCount(), 2);
 });
 
-test('readiness rejects an authenticated quota ACL failure even when Redis PING succeeds', async (t) => {
+test('readiness rejects an authenticated quota ACL failure even when Redis PING succeeds', async () => {
   const increment = probeCounter();
   let allowed = false;
   const client = Object.assign(new EventEmitter(), {
@@ -293,12 +283,15 @@ test('readiness rejects an authenticated quota ACL failure even when Redis PING 
       }
       return increment(args);
     },
-    withCommandOptions: t.mock.fn(() => client),
+    withCommandOptions: (): ReturnType<ReturnType<ClientFactory>['withCommandOptions']> => ({
+      ping: client.ping,
+      sendCommand: client.sendCommand,
+    }),
   });
   const redis = createRedis({
     url: 'redis://localhost:6379',
     logger: { error() {} },
-    clientFactory: (() => client) as unknown as ClientFactory,
+    clientFactory: () => client,
   });
   await assert.rejects(redis.ready(), /NOPERM/);
   allowed = true;

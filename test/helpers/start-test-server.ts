@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
 import { promisify } from 'node:util';
 
@@ -11,31 +12,31 @@ type ShutdownOptions = Parameters<NonNullable<MainOptions['registerShutdown']>>[
 
 export interface StartTestServerOptions {
   redis?: MainRedis;
-  trustProxy?: unknown;
+  trustProxy?: MainConfig['trustProxy'];
 }
 
-const createFakeDatabase = (): MainDatabase =>
-  ({
-    ready: async (): Promise<void> => {},
-    query: async (): Promise<unknown[]> => [],
-    close: async (): Promise<void> => {},
-  }) as unknown as MainDatabase;
+const createFakeDatabase = (): MainDatabase => ({
+  ready: async () => {},
+  query: async () => [],
+  withTransaction: async () => assert.fail('Unexpected database transaction'),
+  close: async () => {},
+});
 
-const createTestConfig = ({ trustProxy }: { trustProxy?: unknown }): MainConfig =>
-  ({
-    port: 0, // Any free port.
-    bcryptRounds: 4, // Cheap hashing keeps tests fast.
-    loginAccountKeySecret: 'test-account-key-material'.repeat(2),
-    jwt: {
-      secret: 'test-only-secret-material'.repeat(2),
-      algorithm: 'HS256',
-      expiresIn: '1h',
-    },
-    corsOrigins: [],
-    trustProxy,
-    enableDocs: false,
-    requestLimit: 100,
-  }) as unknown as MainConfig;
+const createTestConfig = ({ trustProxy }: Pick<MainConfig, 'trustProxy'>): MainConfig => ({
+  port: 0,
+  db: {},
+  bcryptRounds: 4,
+  loginAccountKeySecret: 'test-account-key-material'.repeat(2),
+  jwt: {
+    secret: 'test-only-secret-material'.repeat(2),
+    algorithm: 'HS256',
+    expiresIn: 3600,
+  },
+  corsOrigins: [],
+  trustProxy,
+  enableDocs: false,
+  requestLimit: 100,
+});
 
 /**
  * Boots the real server against a fake database and closes it when the test ends.

@@ -29,7 +29,7 @@ The two revisions diverge from `a41c13c`. GitHub comparison and local Git show o
 | P2    | F-10 | Decision            | S to decide  | Define the update response under concurrent writes                      |
 | P2    | F-11 | Unmeasured          | M to measure | Quantify login cleanup cost before changing it                          |
 | P3    | F-12 | Low                 | S            | Verified locally. Align shared port names and checker                   |
-| P3    | F-13 | Low                 | M            | Partially fixed. Redis factory and startup config typed                 |
+| P3    | F-13 | Low                 | M            | Partially fixed. Production casts removed; typed test fixtures improved |
 | P3    | F-14 | Low                 | M            | Review supporting image pinning and updates                             |
 
 **Local follow-up for F-07, F-21, F-19, F-20 and F-18.** On Node 24.23.0, 115 selected tests passed across database, error middleware, configuration, auth adapters, cleanup, migration, migration configuration and Redis. The sandbox denied HTTP listeners (listen EPERM) in 13 Redis and API operations tests, including health recovery, liveness and coalescing. The passing selection excludes those tests. A subsequent unrestricted local make verify passed all 271 tests, including HTTP tests, with 100% application line, branch and function coverage. No live MySQL or Redis integration was run.
@@ -293,6 +293,8 @@ A separate instance of the same rule appears in `src/shared/middleware/rate-limi
 **Acceptance criteria.** The shared contracts and limiter port follow the documented convention. A command-only fake still satisfies the limiter without connection or shutdown methods. The checker catches a reintroduced mismatch. TypeScript, naming and both architecture checks pass.
 
 ### F-13. Double casts bypass adapter and fixture checks
+
+**Additional local cleanup.** Redis, database, lifecycle, domain, startup and quality test fixtures now use directly assignable contracts where possible. All 280 local tests and the 100% application coverage gate passed, together with architecture parity, dead-code, duplication and naming checks. No double assertions remain in src or scripts. Remaining test-only assertions include intentional invalid-input cases and partial external driver fixtures; no claim of complete fixture cleanup is made. No production code changed in this follow-up.
 
 **Partial local fix.** The Redis factory and schema-upgrade startup configuration no longer need double assertions; their existing contracts compile directly. All four TypeScript configurations and the 272 local tests passed. Remaining fixture and adapter assertions are not closed by this change. No live dependency integration was run.
 
