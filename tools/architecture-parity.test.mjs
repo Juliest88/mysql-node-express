@@ -49,6 +49,41 @@ const port = 'src/modules/users/services/user.ports.ts';
 
 const cases = [
   {
+    name: 'server can use bootstrap and bootstrap can compose application',
+    files: {
+      'src/server.ts': "import './bootstrap/build-app.ts';",
+      'src/bootstrap/build-app.ts': "import '../composition.ts';",
+      'src/composition.ts': 'export {};',
+    },
+  },
+  {
+    name: 'application layers cannot import bootstrap internals',
+    files: {
+      'src/app.ts': "import './bootstrap/build-app.ts';",
+      'src/bootstrap/build-app.ts': 'export {};',
+    },
+    diagnostic: /Forbidden dependency/,
+    rule: 'layer-app-ts',
+  },
+  {
+    name: 'bootstrap can use database type contracts',
+    files: {
+      'src/bootstrap/bootstrap.types.ts':
+        "import type { Database } from '../shared/db/index.ts'; export type Client = Database;",
+      'src/shared/db/index.ts': 'export type Database = string;',
+    },
+  },
+  {
+    name: 'bootstrap cannot use the database contract as a runtime import',
+    files: {
+      'src/bootstrap/build-app.ts': "import '../shared/db/index.ts';",
+      'src/shared/db/index.ts': 'export {};',
+    },
+    diagnostic: /Forbidden dependency/,
+    rule: 'layer-bootstrap',
+  },
+
+  {
     name: 'application database adapter cannot import migration internals',
     files: {
       'src/shared/db/index.ts': "import './migrate.execute.ts';",

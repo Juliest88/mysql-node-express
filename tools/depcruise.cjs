@@ -4,16 +4,8 @@ const file = (path) => `^src/${path.replaceAll('.', '\\.')}$`;
 const layer = (name) => (name.endsWith('.ts') ? file(name) : `${featureRoot}${name}/`);
 
 const policies = {
-  'server.ts': [
-    'app.ts',
-    'composition.ts',
-    'config',
-    'db',
-    'infrastructure',
-    'repositories',
-    'services',
-    'utils',
-  ],
+  'server.ts': ['bootstrap', 'config', 'db', 'infrastructure', 'utils'],
+  bootstrap: ['app.ts', 'composition.ts', 'infrastructure', 'repositories', 'services', 'utils'],
 
   'app.types.ts': [],
   'composition.ts': ['services', 'middleware'],
@@ -47,6 +39,7 @@ const policies = {
 
 // Explicit contracts that may cross a boundary in the type system, never at runtime.
 const typeExceptions = {
+  bootstrap: ['shared/db/index.ts'],
   'app.ts': ['app.types.ts'],
   'app.types.ts': [
     'modules/auth/middleware/auth.middleware.types.ts',

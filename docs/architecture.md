@@ -1,6 +1,6 @@
 # Architecture decisions
 
-- Composition root: `server.ts` constructs adapters, then `composition.ts` creates the use cases and injects them into the HTTP adapter. No service locator.
+- Composition root: `server.ts` loads configuration, creates the database and Redis clients, and coordinates startup. The `src/bootstrap/` modules construct adapters, build the HTTP application, listen and manage shutdown; `composition.ts` creates the use cases and injects them into the HTTP adapter. Application layers may not import bootstrap internals. No service locator.
 - Application layer: `UserService`, `AuthService`, and `RefreshTokenService` are constructor-injected use cases. Controllers depend on their interfaces; the MySQL repositories implement the persistence ports. bcrypt and JWT are injected behind narrow contracts, not imported by the use cases.
 - Type ownership: Each feature owns its data and contracts under `src/modules/`. The users model owns user record shapes; auth owns login results and credential-reader contracts. Colocate shared `*.types.ts` and `*.ports.ts` with the owning layer. Keep implementation-only types local and unexported. Cross-feature password and auth-metrics contracts live in `src/shared/ports/` and are imported as types. Infrastructure shared by both features lives under `src/shared/`.
 - HTTP: routes define authorization and validation, controllers translate HTTP, services execute use cases.

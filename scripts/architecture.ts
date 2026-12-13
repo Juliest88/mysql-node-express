@@ -98,16 +98,8 @@ function freezePolicies(policies: Rules): Rules {
 }
 
 const LAYER_POLICIES: Rules = freezePolicies({
-  'server.ts': [
-    'app.ts',
-    'composition.ts',
-    'config',
-    'db',
-    'infrastructure',
-    'repositories',
-    'services',
-    'utils',
-  ],
+  'server.ts': ['bootstrap', 'config', 'db', 'infrastructure', 'utils'],
+  bootstrap: ['app.ts', 'composition.ts', 'infrastructure', 'repositories', 'services', 'utils'],
 
   'app.types.ts': [],
   'composition.ts': ['services', 'middleware'],
@@ -141,6 +133,7 @@ const LAYER_POLICIES: Rules = freezePolicies({
 
 // Explicit contracts that may cross a boundary in the type system, never at runtime.
 const CROSS_LAYER_TYPES: Readonly<Record<string, readonly string[]>> = {
+  bootstrap: ['shared/db/index.ts'],
   'app.ts': ['app.types.ts'],
   'app.types.ts': [
     'modules/auth/middleware/auth.middleware.types.ts',
