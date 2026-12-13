@@ -408,18 +408,39 @@ test('logout retries an idempotent revocation once on transient transaction fail
     new InfrastructureError('DATABASE_CONFLICT', 'unexpected conflict'),
   ]) {
     let attempts = 0;
+    const family = Buffer.alloc(16, 2);
+    const refreshHash = Buffer.alloc(32, 1);
+    const statements: Statement[] = [];
+    const query = (async (statement: Statement) => {
+      statements.push(statement);
+      if (statement.text.startsWith('SELECT user_id')) return [{ user_id: 42 }];
+      if (statement.text.startsWith('SELECT id FROM user')) return [{ id: 42 }];
+      if (statement.text.startsWith('SELECT family_id')) return [{ family_id: family }];
+      return [];
+    }) as QueryFn;
     const transient =
       failure instanceof InfrastructureError && failure.code !== 'DATABASE_CONFLICT';
     const repository = createRefreshTokenRepository({
-      query: (async () => [{ user_id: 42 }]) as QueryFn,
-      async withTransaction() {
+      query,
+      async withTransaction<T>(work: TransactionCallback): Promise<T> {
         if (++attempts === 1) throw failure;
-        return undefined as never;
+        return (await work({ query })) as T;
       },
     });
-    const operation = repository.revoke(Buffer.alloc(32, 1));
+    const operation = repository.revoke(refreshHash);
     if (transient) await operation;
     else await assert.rejects(operation, (error) => error === failure);
     assert.equal(attempts, transient ? 2 : 1);
+    const deletes = statements.filter(({ text }) => text.startsWith('DELETE FROM refresh_tokens'));
+    assert.equal(deletes.length, transient ? 1 : 0);
+    if (transient) {
+      assert.deepEqual(deletes[0]?.values, [family]);
+      assert.deepEqual(
+        statements.map(({ values }) => [...values]),
+        [[refreshHash], [42], [refreshHash], [family]],
+      );
+      assert.match(statements[1]?.text ?? '', /FOR UPDATE$/);
+      assert.match(statements[2]?.text ?? '', /FOR UPDATE$/);
+    }
   }
 });
