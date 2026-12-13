@@ -341,7 +341,8 @@
             "schema": {
               "type": "integer",
               "minimum": 0,
-              "default": 0
+              "default": 0,
+              "maximum": 4294967295
             },
             "description": "Exclusive user ID cursor, from 0 to 4294967295 inclusive."
           }
@@ -429,7 +430,12 @@
                 "properties": {
                   "username": {
                     "type": "string",
-                    "description": "3 to 25 characters after trimming surrounding whitespace."
+                    "description": "3 to 25 characters after trimming surrounding whitespace.",
+                    "minLength": 3,
+                    "x-normalized-length": {
+                      "min": 3,
+                      "max": 25
+                    }
                   },
                   "first_name": {
                     "type": "string",
@@ -445,21 +451,28 @@
                   },
                   "email": {
                     "type": "string",
-                    "description": "Valid email address. Surrounding whitespace is trimmed; the address is lowercased and the domain is converted to ASCII. Maximum 254 characters after normalization; UTF-8 local parts are not accepted."
+                    "description": "Valid email address. Surrounding whitespace is trimmed; the address is lowercased and the domain is converted to ASCII. Maximum 254 characters after normalization; UTF-8 local parts are not accepted.",
+                    "x-normalized-length": {
+                      "max": 254
+                    }
                   },
                   "password": {
                     "type": "string",
                     "format": "password",
                     "writeOnly": true,
                     "minLength": 15,
-                    "description": "At least 15 characters and at most 72 UTF-8 bytes. Password whitespace is preserved."
+                    "description": "At least 15 characters and at most 72 UTF-8 bytes. Password whitespace is preserved.",
+                    "maxLength": 72,
+                    "x-max-utf8-bytes": 72
                   },
                   "confirm_password": {
                     "type": "string",
                     "format": "password",
                     "writeOnly": true,
                     "minLength": 15,
-                    "description": "Must exactly match password."
+                    "description": "Must exactly match password.",
+                    "maxLength": 72,
+                    "x-max-utf8-bytes": 72
                   },
                   "age": {
                     "anyOf": [
@@ -676,7 +689,12 @@
                 "properties": {
                   "username": {
                     "type": "string",
-                    "description": "3 to 25 characters after trimming surrounding whitespace."
+                    "description": "3 to 25 characters after trimming surrounding whitespace.",
+                    "minLength": 3,
+                    "x-normalized-length": {
+                      "min": 3,
+                      "max": 25
+                    }
                   },
                   "first_name": {
                     "type": "string",
@@ -692,21 +710,28 @@
                   },
                   "email": {
                     "type": "string",
-                    "description": "Valid email address. Surrounding whitespace is trimmed; the address is lowercased and the domain is converted to ASCII. Maximum 254 characters after normalization; UTF-8 local parts are not accepted."
+                    "description": "Valid email address. Surrounding whitespace is trimmed; the address is lowercased and the domain is converted to ASCII. Maximum 254 characters after normalization; UTF-8 local parts are not accepted.",
+                    "x-normalized-length": {
+                      "max": 254
+                    }
                   },
                   "password": {
                     "type": "string",
                     "format": "password",
                     "writeOnly": true,
                     "minLength": 15,
-                    "description": "At least 15 characters and at most 72 UTF-8 bytes. Password whitespace is preserved."
+                    "description": "At least 15 characters and at most 72 UTF-8 bytes. Password whitespace is preserved.",
+                    "maxLength": 72,
+                    "x-max-utf8-bytes": 72
                   },
                   "confirm_password": {
                     "type": "string",
                     "format": "password",
                     "writeOnly": true,
                     "minLength": 15,
-                    "description": "Required when password is supplied; must exactly match password. Do not supply it without password."
+                    "description": "Required when password is supplied; must exactly match password. Do not supply it without password.",
+                    "maxLength": 72,
+                    "x-max-utf8-bytes": 72
                   },
                   "age": {
                     "anyOf": [
@@ -724,7 +749,25 @@
                     "description": "SuperUser is a deprecated input alias for Member."
                   }
                 },
-                "description": "Provide at least one allowed field; an empty object is rejected."
+                "description": "Provide at least one allowed field; an empty object is rejected.",
+                "minProperties": 1,
+                "anyOf": [
+                  {
+                    "required": ["password", "confirm_password"]
+                  },
+                  {
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": ["password"]
+                        },
+                        {
+                          "required": ["confirm_password"]
+                        }
+                      ]
+                    }
+                  }
+                ]
               }
             }
           }
@@ -1111,19 +1154,25 @@
                     "type": "string",
                     "format": "password",
                     "minLength": 1,
-                    "description": "Nonempty existing password, at most 72 UTF-8 bytes. Whitespace is preserved; the minimum for new passwords does not apply."
+                    "description": "Nonempty existing password, at most 72 UTF-8 bytes. Whitespace is preserved; the minimum for new passwords does not apply.",
+                    "maxLength": 72,
+                    "x-max-utf8-bytes": 72
                   },
                   "password": {
                     "type": "string",
                     "format": "password",
                     "minLength": 15,
-                    "description": "At least 15 characters and at most 72 UTF-8 bytes. Password whitespace is preserved."
+                    "description": "At least 15 characters and at most 72 UTF-8 bytes. Password whitespace is preserved.",
+                    "maxLength": 72,
+                    "x-max-utf8-bytes": 72
                   },
                   "confirm_password": {
                     "type": "string",
                     "format": "password",
                     "minLength": 15,
-                    "description": "Must exactly match password."
+                    "description": "Must exactly match password.",
+                    "maxLength": 72,
+                    "x-max-utf8-bytes": 72
                   }
                 }
               }
@@ -1244,13 +1293,19 @@
                 "properties": {
                   "email": {
                     "type": "string",
-                    "description": "Valid email address. Surrounding whitespace is trimmed; the address is lowercased and the domain is converted to ASCII. Maximum 254 characters after normalization; UTF-8 local parts are not accepted."
+                    "description": "Valid email address. Surrounding whitespace is trimmed; the address is lowercased and the domain is converted to ASCII. Maximum 254 characters after normalization; UTF-8 local parts are not accepted.",
+                    "x-normalized-length": {
+                      "max": 254
+                    }
                   },
                   "password": {
                     "type": "string",
                     "format": "password",
                     "writeOnly": true,
-                    "description": "Nonempty existing password, at most 72 UTF-8 bytes. Whitespace is preserved; the minimum for new passwords does not apply."
+                    "description": "Nonempty existing password, at most 72 UTF-8 bytes. Whitespace is preserved; the minimum for new passwords does not apply.",
+                    "maxLength": 72,
+                    "x-max-utf8-bytes": 72,
+                    "minLength": 1
                   }
                 },
                 "required": ["email", "password"]

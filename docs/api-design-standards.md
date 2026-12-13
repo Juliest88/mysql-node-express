@@ -27,3 +27,12 @@ default-branch revision. Invalid metadata or missing history must stop the check
 A missing waiver file at an existing policy commit means no approved waivers.
 See [compatibility policy approvals](../README.md#compatibility-policy-approvals)
 for the independent review requirement and policy-first workflow.
+
+## Normalized request constraints
+
+OpenAPI request schemas distinguish safe raw-input bounds from server-side
+normalization. The descriptive extensions `x-normalized-length` (min/max after
+normalization) and `x-max-utf8-bytes` (UTF-8 byte ceiling) are not standard
+OpenAPI validation keywords. Generic clients may ignore them. Preserve the
+runtime validator as the authority for normalized length, email syntax and
+password equality; a raw character ceiling cannot replace a byte ceiling.

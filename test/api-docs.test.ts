@@ -214,3 +214,37 @@ test('OpenAPI age string constraints match registration and both update routes',
       .expect(valid ? 200 : 400);
   }
 });
+
+test('OpenAPI expresses safe raw input bounds and normalized validation rules', () => {
+  const registration =
+    spec.paths['/api/v1/users'].post.requestBody.content['application/json'].schema;
+  const admin =
+    spec.paths['/api/v1/users/id/{id}'].patch.requestBody.content['application/json'].schema;
+  const login =
+    spec.paths['/api/v1/users/login'].post.requestBody.content['application/json'].schema;
+  const change =
+    spec.paths['/api/v1/users/me/password'].patch.requestBody.content['application/json'].schema;
+  for (const schema of [registration, admin]) {
+    assert.equal(schema.properties.username.minLength, 3);
+    assert.deepEqual(schema.properties.username['x-normalized-length'], { min: 3, max: 25 });
+    assert.equal(schema.properties.email['x-normalized-length'].max, 254);
+    assert.equal(schema.properties.password.maxLength, 72);
+    assert.equal(schema.properties.password['x-max-utf8-bytes'], 72);
+    assert.equal(schema.properties.confirm_password.maxLength, 72);
+  }
+  assert.equal(login.properties.email['x-normalized-length'].max, 254);
+  assert.equal(login.properties.password.minLength, 1);
+  assert.equal(login.properties.password.maxLength, 72);
+  assert.equal(login.properties.password['x-max-utf8-bytes'], 72);
+  assert.equal(change.properties.current_password.maxLength, 72);
+  assert.equal(change.properties.password.maxLength, 72);
+  assert.equal(change.properties.confirm_password.maxLength, 72);
+  assert.equal(admin.minProperties, 1);
+  assert.deepEqual(admin.anyOf, [
+    { required: ['password', 'confirm_password'] },
+    { not: { anyOf: [{ required: ['password'] }, { required: ['confirm_password'] }] } },
+  ]);
+  const cursor = spec.paths['/api/v1/users'].get.parameters.find((p) => p.name === 'after');
+  assert.ok(cursor && 'maximum' in cursor.schema);
+  assert.equal(cursor.schema.maximum, 4294967295);
+});
