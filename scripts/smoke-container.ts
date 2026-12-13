@@ -7,13 +7,6 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import {
-  composeArgs,
-  dockerEnvironment,
-  dockerExecutable,
-  loadIntegrationConfig,
-} from './integration-config.ts';
-
 const IMAGE = process.env.SMOKE_IMAGE ?? 'mysql-node-express:local';
 const PORT = 3331;
 const REQUIRED_DB_ENV = ['DB_USER', 'DB_PASSWORD', 'DB_DATABASE'] as const;
@@ -45,17 +38,16 @@ interface WhoAmIResponse {
 }
 
 function docker(args: string[], options: Pick<ExecFileSyncOptions, 'stdio' | 'env'> = {}): string {
-  return execFileSync(dockerExecutable(), args, {
+  return execFileSync('docker', args, {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 20_000,
     ...options,
-    env: dockerEnvironment(options.env ?? process.env),
   }).trim();
 }
 
 function serviceNetworks(service: string): string[] {
-  const id = docker([...composeArgs(process.env.COMPOSE_PROJECT_NAME), 'ps', '-q', service]);
+  const id = docker(['compose', 'ps', '-q', service]);
   assert.ok(id, `Start the disposable Compose ${service} service first`);
   return Object.keys(dockerInspectNetworks(id));
 }
@@ -106,10 +98,7 @@ async function waitForHealth(baseUrl: string): Promise<void> {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(`${baseUrl}/health`, {
-        redirect: 'error',
-        signal: AbortSignal.timeout(1_000),
-      });
+      const response = await fetch(`${baseUrl}/health`, { signal: AbortSignal.timeout(1_000) });
       const payload = (await response.json()) as HealthResponse;
       if (response.status === 200 && payload.status === 'ok') {
         return;
@@ -136,7 +125,6 @@ async function httpRequest(
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    redirect: 'error',
     signal: AbortSignal.timeout(5_000),
   });
   assert.equal(response.status, expectedStatus, `${path}: unexpected HTTP status`);
@@ -250,12 +238,14 @@ async function smokeAuth(baseUrl: string, suffix: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const config = loadIntegrationConfig();
+  for (const key of REQUIRED_DB_ENV) {
+    assert.ok(process.env[key], `Set ${key} for the disposable Compose stack`);
+  }
   const redisNetworks = serviceNetworks('redis');
   const networks = serviceNetworks('mysql').filter((network) => redisNetworks.includes(network));
   const [network] = networks;
   assert.ok(
-    networks.length === 1 && network && network === `${process.env.COMPOSE_PROJECT_NAME}_default`,
+    networks.length === 1 && network,
     'Expected one shared Compose network for MySQL and Redis',
   );
 
@@ -265,15 +255,11 @@ async function main(): Promise<void> {
   const keyPath = join(staging, 'mysql-public-key.pem');
   let started = false;
   try {
-    assert.ok(process.env.DB_SERVER_PUBLIC_KEY);
-    copyFileSync(resolve(process.env.DB_SERVER_PUBLIC_KEY), keyPath);
+    copyFileSync(resolve('certs/mysql-public-key.pem'), keyPath);
     chmodSync(keyPath, 0o444);
     docker(runtimeArgs(name, keyPath, network), {
       env: {
         ...process.env,
-        DB_USER: config.db.user,
-        DB_DATABASE: config.db.database,
-        DB_PASSWORD: config.db.password,
         SECRET_JWT: randomBytes(32).toString('hex'),
         LOGIN_RATE_LIMIT_HMAC_SECRET: randomBytes(32).toString('hex'),
       },

@@ -8,17 +8,20 @@ import { setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
 import request from 'supertest';
 
-import { loadIntegrationConfig } from '../scripts/integration-config.ts';
 import { createRedis } from '../src/shared/infrastructure/redis.ts';
 import { createRateLimiter } from '../src/shared/middleware/rate-limit.ts';
 import { createApp } from '../test/helpers/create-app.ts';
-
-const integration = loadIntegrationConfig();
 
 const REQUEST_DEADLINE_MS = 2_000;
 const OUTAGE_MS = 5_000;
 const RECOVERY_TIMEOUT_MS = 10_000;
 const RECOVERY_POLL_MS = 100;
+
+function requireRedisUrl() {
+  const url = process.env.REDIS_URL;
+  assert.ok(url, 'Set REDIS_URL and start Redis before integration tests');
+  return url;
+}
 
 function buildLimitedApp(redis: ReturnType<typeof createRedis>, prefix: string) {
   const app = express();
@@ -28,7 +31,7 @@ function buildLimitedApp(redis: ReturnType<typeof createRedis>, prefix: string) 
 }
 
 test('Redis shares rate limits across independent API instances and isolates prefixes', async () => {
-  const url = integration.redisUrl;
+  const url = requireRedisUrl();
   const first = createRedis({ url, logger: console });
   const second = createRedis({ url, logger: console });
   const prefix = `integration:${randomUUID()}:`;
@@ -51,7 +54,7 @@ test('Redis shares rate limits across independent API instances and isolates pre
 });
 
 test('login account quota is shared across API instances and caller IPs', async () => {
-  const url = integration.redisUrl;
+  const url = requireRedisUrl();
   const logger = { error() {}, info() {}, warn() {} };
   const first = createRedis({ url, logger });
   const second = createRedis({ url, logger });
@@ -180,8 +183,12 @@ async function waitForRecovery(api: ReturnType<typeof request>) {
 test(
   'the API bounds Redis reply waits and recovers from a sustained disconnect',
   { timeout: 25_000 },
-  async () => {
-    const target = new URL(integration.redisUrl);
+  async (t) => {
+    const target = new URL(requireRedisUrl());
+    if (target.protocol !== 'redis:') {
+      t.skip('The TCP fault-injection test requires a local non-TLS Redis service');
+      return;
+    }
 
     const proxy = await createRedisProxy(target);
     const logger = { error() {}, info() {}, warn() {} };

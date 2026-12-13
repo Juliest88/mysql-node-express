@@ -40,10 +40,11 @@ jobs:
           path: coverage/
           retention-days: 7
 
-      - name: Check schema upgrade, migrations and integration on disposable services
-        run: make integration
-        env:
-          INTEGRATION_DISPOSABLE: 'true'
+      - run: node scripts/setup.ts
+      - run: make db-up redis-up db-key
+      - run: node --env-file=.env scripts/check-schema-upgrade.ts
+      - run: make migrate
+      - run: make integration
 
       - run: npm audit --omit=dev
       - run: npm audit --prefix tools
@@ -58,11 +59,17 @@ jobs:
 
       - run: make image
       - run: make image-smoke
-        env:
-          INTEGRATION_DISPOSABLE: 'true'
       - name: Scan built image with Trivy
         run: |
           docker save --output "$RUNNER_TEMP/api-image.tar" mysql-node-express:local
           docker run --rm --entrypoint trivy -v "$RUNNER_TEMP:/scan:ro" \
             aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
             image --input /scan/api-image.tar --scanners vuln --severity HIGH,CRITICAL --exit-code 1
+
+      - if: always()
+        env:
+          DB_ROOT_PASSWORD: cleanup
+          DB_DATABASE: cleanup
+          DB_USER: cleanup
+          DB_PASSWORD: cleanup
+        run: docker compose down

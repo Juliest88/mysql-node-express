@@ -327,29 +327,12 @@ GRANT SELECT, INSERT ON test_db.audit_events TO 'app_user'@'%';
 Native Node.js tests, Supertest HTTP tests and a separate integration suite using real MySQL and Redis cover application behavior. Native V8 coverage generates LCOV and a standalone HTML report without c8 or Istanbul.
 
 ```bash
-make install
+make setup
 make tools-install
-make verify
-INTEGRATION_DISPOSABLE=true make integration
+make verify-integration
 ```
 
-### Disposable integration runs
-
-Use Node 24 and a local Docker Compose v2 installation with a Unix socket. Run from the repository root in a clean shell. Set `INTEGRATION_DISPOSABLE=true` only on the intended command. CI sets it only on the integration and smoke steps. The runner never loads the application `.env` or reuses the development stack. Docker commands use the fixed Docker Desktop executable in `/Applications/Docker.app/Contents/Resources/bin/docker` on macOS or `/usr/bin/docker` on Linux, with a fixed system/helper search path rather than the caller’s `PATH`. These installation locations and Docker configuration must be trusted; other installation layouts are not supported by the disposable runner.
-
-- `INTEGRATION_DISPOSABLE=true make integration` runs the four integration files. The npm equivalent is `npm run test:integration` with the same opt-in.
-- `INTEGRATION_DISPOSABLE=true make coverage-integration` includes unit and integration tests in native coverage. The npm equivalent is `npm run test:coverage:integration`.
-- `INTEGRATION_DISPOSABLE=true make verify-integration` runs the regular verification gate first. Only its integration step provisions services.
-- `CI=true INTEGRATION_DISPOSABLE=true make integration` also verifies the legacy schema upgrade before rerunning migrations.
-- After `make image`, use `INTEGRATION_DISPOSABLE=true make image-smoke` to exercise registration, session changes and cleanup in an independent project.
-
-Leave application, database and Redis settings unset. The runner requires `NODE_ENV` unset or exactly `test`. It refuses conflicting target values, explicit Redis URLs, migration accounts, DB TLS overrides and Docker host or context overrides. It generates fresh credentials and a project named `integration-<random hex>`, waits for both services, exports the MySQL public key to a temporary directory and checks both loopback port mappings. It uses `test_db` and `integration_user` only inside this project. Test files run sequentially because two suites change the administrator set. Concurrency tests still use competing connections.
-
-Ordinary failures trigger project-specific teardown including volumes. After a force kill or Docker outage, use the printed project name to inspect any remaining containers, network and volumes in Docker. Remove only resources verified to belong to that run. Raw test files, the schema checker and the smoke script are internal entry points and require the generated environment. Development setup, ordinary migrations, scheduled cleanup and benchmarks are independent operations and do not acquire this protection.
-
-### Coverage and checks
-
-`make quality` enforces the source coverage thresholds and also generates the reports. `make coverage-report` generates reports without enforcing the gate. Open `coverage/index.html` for the HTML report and `coverage/lcov.info` for editor integration. `make validate` includes TypeScript checking for application code, scripts, and tests; `make verify` also enforces the coverage gate.
+`make quality` enforces the source coverage thresholds and also generates the reports. `make coverage-report` generates reports without enforcing the gate. Open `coverage/index.html` for the HTML report and `coverage/lcov.info` for editor integration. Use only disposable local MySQL and Redis services for integration tests; verify the selected targets before running tests or schema upgrades. Never use production credentials or data. Docker is resolved through the standard environment; no fixed installation path is required. `make validate` includes TypeScript checking for application code, scripts, and tests; `make verify` also enforces the coverage gate.
 
 | Command                             | Purpose                                                                                   |
 | ----------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -494,7 +477,7 @@ probe keys. ACLs must permit script loading/execution and the script's PTTL,
 SET and INCR commands on those namespaces. Readiness and rate-limited requests
 return `503` when Redis cannot respond or lacks the necessary quota permissions; commands have a one-second client-side timeout, including the wait for replies. Requests fail closed rather than silently using independent local counters, and an exceeded limit still returns `429`. Redis is used only for rate limiting in this phase, not as a user-data cache or session store.
 
-Run `make redis-up`, `make redis-status` or `make redis-down` to manage the local service. The [disposable integration runner](#disposable-integration-runs) provisions separate services for the Redis shared-counter test. See [verification records](docs/verification.md) for the distinction between local unit/API checks and real-service integration results.
+Run `make redis-up`, `make redis-status` or `make redis-down` to manage the local service. `make integration` includes a real Redis shared-counter test; start both databases first. See [verification records](docs/verification.md) for the distinction between local unit/API checks and real-service integration results.
 
 Never commit `.env`, certificates or generated monitoring credentials. Production should use restricted database grants, HTTPS at a trusted ingress, secret management, an appropriate shared rate-limit store and explicitly configured proxy trust. Metrics and probes sit outside the general API rate limiter. Restrict access at the network boundary where appropriate.
 
@@ -566,7 +549,7 @@ make image
 
 The Dockerfile shares a digest-pinned Node 24 build base between dependency installation and compilation. A separate digest-pinned distroless Node 24 runtime on Debian 13 runs the compiled application as UID/GID 65532 with production dependencies only. The application validates production database TLS settings. Mount trusted CA files read-only, inject secrets at runtime, and run migrations separately before starting the API.
 
-GitHub Actions installs both locked dependency trees, runs validation and coverage, exports coverage artifacts, runs integration tests with MySQL and Redis, audits production dependencies, exports an SBOM and builds the image. A smoke check then runs that same image against the disposable CI services and verifies readiness, registration, login, token refresh, authenticated profile lookup and logout. It uses `NODE_ENV=test` for the CI services' local transport; it does not validate production TLS. The [smoke runner](#disposable-integration-runs) provisions a separate disposable Compose stack and registers a uniquely named test account. Dependabot checks root and tools npm dependencies, GitHub Actions and Docker images weekly, with a seven-day cooldown for version updates. Docker Node major upgrades require explicit review. Node type declarations are kept on major version 24, and the tooling TypeScript compiler is kept below version 7 until compatibility is verified. The quality run also produces the LCOV and HTML artifacts, avoiding a separate coverage test run. CI runs both architecture scanners. The API compatibility gate compares pull requests with their base commit, pushes with the previous commit, and newly created branches with the default branch. Waivers are read independently from the default branch policy: its PR base SHA, its previous tip on default-branch pushes, or its current remote tip for other branches. OpenAPI lint starts with a local preflight, then runs Redocly once. CI also runs Knip dead-code detection, jscpd duplication checks, API lint parity tests, schema-upgrade checks and a Trivy scan of the built image. The separate Security workflow runs Semgrep, Gitleaks and the event-aware compatibility check. Other optional deep quality checks are available locally.
+GitHub Actions installs both locked dependency trees, runs validation and coverage, exports coverage artifacts, runs integration tests with MySQL and Redis, audits production dependencies, exports an SBOM and builds the image. A smoke check then runs that same image against the disposable CI services and verifies readiness, registration, login, token refresh, authenticated profile lookup and logout. It uses `NODE_ENV=test` for the CI services' local transport; it does not validate production TLS. Run `make image-smoke` only against a disposable Compose stack: the smoke registers a uniquely named test account. Dependabot checks root and tools npm dependencies, GitHub Actions and Docker images weekly, with a seven-day cooldown for version updates. Docker Node major upgrades require explicit review. Node type declarations are kept on major version 24, and the tooling TypeScript compiler is kept below version 7 until compatibility is verified. The quality run also produces the LCOV and HTML artifacts, avoiding a separate coverage test run. CI runs both architecture scanners. The API compatibility gate compares pull requests with their base commit, pushes with the previous commit, and newly created branches with the default branch. Waivers are read independently from the default branch policy: its PR base SHA, its previous tip on default-branch pushes, or its current remote tip for other branches. OpenAPI lint starts with a local preflight, then runs Redocly once. CI also runs Knip dead-code detection, jscpd duplication checks, API lint parity tests, schema-upgrade checks and a Trivy scan of the built image. The separate Security workflow runs Semgrep, Gitleaks and the event-aware compatibility check. Other optional deep quality checks are available locally.
 
 ### Compatibility policy approvals
 

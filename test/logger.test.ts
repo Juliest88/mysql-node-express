@@ -49,7 +49,7 @@ test('test logger is silent and production logger emits JSON', (t: TestContext) 
   assert.equal(JSON.parse(info[RENDERED_MESSAGE]).message, 'fixture');
 });
 
-test('an unset environment defaults to non-silent JSON logging even under the integration runner', (t) => {
+test('an unset environment defaults to non-silent JSON logging', (t) => {
   const previous = process.env.NODE_ENV;
   delete process.env.NODE_ENV;
   try {

@@ -6,13 +6,13 @@
 
 ## Decision and remediation order
 
-**F-01 is implemented in the working tree.** Production migration credential selection remains open under F-03. Verify independent control of the API compatibility gate in parallel. No critical defect, production incident or successful authorization bypass was demonstrated. Keep the modular monolith and its existing transaction boundaries.
+**F-01 remains open; the proposed automatic isolation and fixed Docker paths were reverted by maintainer decision.** Production migration credential selection remains open under F-03. Verify independent control of the API compatibility gate in parallel. No critical defect, production incident or successful authorization bypass was demonstrated. Keep the modular monolith and its existing transaction boundaries.
 
-The two revisions diverge from `a41c13c`. GitHub comparison and local Git show only policy and documentation changes on each side. No executable change retires an earlier finding. This pass corrects the scope of F-09, expands F-05 and F-08, separates decisions from defects and adds F-17 through F-21. The findings describe the audited revision. The F-01 status below records subsequent local remediation. Other fixes remain proposals.
+The two revisions diverge from `a41c13c`. GitHub comparison and local Git show only policy and documentation changes on each side. No executable change retires an earlier finding. This pass corrects the scope of F-09, expands F-05 and F-08, separates decisions from defects and adds F-17 through F-21. The findings describe the audited revision. The F-01 status below records an attempted remediation and its subsequent rollback. Other fixes remain proposals.
 
 | Order | ID   | Severity            | Effort       | Evidence and action                                                 |
 | ----- | ---- | ------------------- | ------------ | ------------------------------------------------------------------- |
-| P0    | F-01 | High                | M            | Implemented locally. Guard disposable integration targets           |
+| P0    | F-01 | High                | M            | Open. Reassess a minimal integration target guard                   |
 | P0    | F-03 | High                | S            | Normalize production mode once, prevent runtime credential fallback |
 | P0    | F-02 | High if unprotected | S to verify  | Verify policy ownership and effective enforcement separately        |
 | P1    | F-08 | Medium              | M            | With F-03, isolate migration settings and credentials               |
@@ -50,9 +50,11 @@ Reviewed AGENTS.md, all nine companion documents under docs/, the original repor
 
 ### F-01. Integration infrastructure safety
 
-**P0 · High · Implemented locally after the audit.** The original commands loaded application settings. Each suite selected its own endpoints, the cleanup suite sometimes skipped, and the schema and smoke commands relied on partial checks. An unexpected target could receive account, migration, quota or cleanup writes. No incident was established.
+**P0 · High · Open; attempted remediation reverted.** The original commands loaded application settings. Each suite selected its own endpoints, the cleanup suite sometimes skipped, and the schema and smoke commands relied on partial checks. An unexpected target could receive account, migration, quota or cleanup writes. No incident was established.
 
-**Implementation.** `scripts/integration-config.ts` validates the explicit opt-in, test mode, local Docker context, generated Compose project and both live loopback mappings. `scripts/run-integration.ts` isolates credentials, project volume, network and temporary key, and attempts scoped teardown on failure. No application or deployment migration policy changed.
+**Maintainer decision (13 December 2026).** Restore the pre-existing integration workflow and standard Docker executable lookup. The automatic Compose provisioning, credential and port generation, and hard-coded macOS/Linux Docker installation paths added complexity and restricted supported installations beyond the intended review scope. Do not treat a static-analysis warning alone as justification for hard-coded paths. Keep integration runs on explicitly selected disposable local MySQL and Redis services; never use production credentials or data. Reassess the original target-safety finding separately and propose a minimal, portable safeguard with regression evidence before changing the workflow again.
+
+**Historical implementation (reverted; not current behavior).** `scripts/integration-config.ts` validates the explicit opt-in, test mode, local Docker context, generated Compose project and both live loopback mappings. `scripts/run-integration.ts` isolates credentials, project volume, network and temporary key, and attempts scoped teardown on failure. No application or deployment migration policy changed.
 
 | Entry                                                                                                             | Guarded work                                                                                                                            |
 | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -62,11 +64,11 @@ Reviewed AGENTS.md, all nine companion documents under docs/, the original repor
 | .github/workflows/ci.yaml and scripts/check-schema-upgrade.ts                                                     | CI explicitly opts in. The checker requires CI and the shared guard before probing startup, seeding legacy accounts or running upgrades |
 | Make image-smoke and scripts/smoke-container.ts                                                                   | Independent project, verified shared network, disposable registration, password and refresh changes, and container cleanup CLI          |
 
-**Regression evidence.** Before the fix, all six direct-entry refusal tests failed. Four suites reached trapped network calls. The regression suite in `test/integration-safety.test.ts` checks direct imports, unsafe settings including padded production, absent opt-in, malformed service mappings, partial startup cleanup, CI sequencing and coverage selection. The original fixed-port experiment encountered an occupied port, stopped before migration and removed only its new resources. Docker now allocates the loopback ports.
+**Historical regression evidence (reverted implementation).** Before the fix, all six direct-entry refusal tests failed. Four suites reached trapped network calls. The regression suite in `test/integration-safety.test.ts` checks direct imports, unsafe settings including padded production, absent opt-in, malformed service mappings, partial startup cleanup, CI sequencing and coverage selection. The original fixed-port experiment encountered an occupied port, stopped before migration and removed only its new resources. Docker now allocates the loopback ports.
 
-**Acceptance criteria.** Invalid caller settings make zero provisioning or application connection attempts. Invalid Docker mappings block all database and Redis clients and HTTP startup. Approved projects run every intended suite. The [operator instructions](../README.md#disposable-integration-runs) describe cleanup after interruption. A trusted local Docker installation is required. A hard kill can leave project resources behind.
+**Acceptance criteria of the reverted proposal (not current behavior).** Invalid caller settings make zero provisioning or application connection attempts. Invalid Docker mappings block all database and Redis clients and HTTP startup. Approved projects run every intended suite. The former operator instructions described cleanup after interruption. A trusted local Docker installation is required. A hard kill can leave project resources behind.
 
-**Local verification on the working tree based on af4c063.** Node 24.23.0 and Docker 29.4.3 ran the checks below. GitHub Actions has not run this uncommitted change. The earlier audit tool limits describe the original review.
+**Historical local verification of the reverted implementation, based on af4c063.** Node 24.23.0 and Docker 29.4.3 ran the checks below. GitHub Actions has not run this uncommitted change. The earlier audit tool limits describe the original review.
 
 | Check                                                                               | Result                                                                                                                                                                                                                      |
 | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -102,7 +104,7 @@ Reviewed AGENTS.md, all nine companion documents under docs/, the original repor
 
 **Evidence.** The application trims environment values before enum validation. The migration credential resolver compares raw NODE_ENV directly to production. An in-memory fixture without migration credentials rejected `"production"` but returned the runtime user for `" production "`. No connection was made.
 
-**Related paths.** At audit time the same raw comparison appeared in `scripts/check-schema-upgrade.ts:20–27` (since replaced by the F-01 guard) and `src/server.ts:237–250`. The old upgrade exclusion failed on padded input. With a synthetic ConfigError, startupErrorContext omitted the message for canonical production and included it for padded production. No actual secret was observed. These paths share the environment parsing defect, so track them here with F-01 covering target isolation.
+**Related paths.** At audit time the same raw comparison appeared in `scripts/check-schema-upgrade.ts:20–27` and `src/server.ts:237–250`. The old upgrade exclusion failed on padded input. With a synthetic ConfigError, startupErrorContext omitted the message for canonical production and included it for padded production. No actual secret was observed. These paths share the environment parsing defect, so track them here with F-01 covering target isolation.
 
 **Root cause.** The configuration loader, startup diagnostics and operational commands independently determine the deployment mode.
 
@@ -386,6 +388,6 @@ A separate instance of the same rule appears in `src/shared/middleware/rate-limi
 
 ## Release evidence for future fixes
 
-Write regression tests before fixes. Use isolated fakes for refusal and error paths first. After F-01, run disposable MySQL and Redis integration for persistence and infrastructure changes. Include legacy upgrades, interrupted migrations, contention, rotation reconciliation, cleanup and Redis outage recovery. Use barriers for competing writes. Retain contract lint, independent compatibility approval, policy fixtures, image smoke and security gates where affected.
+Write regression tests before fixes. Use isolated fakes for refusal and error paths first. Run integration on explicitly selected disposable local MySQL and Redis for persistence and infrastructure changes; never use production data. Include legacy upgrades, interrupted migrations, contention, rotation reconciliation, cleanup and Redis outage recovery. Use barriers for competing writes. Retain contract lint, independent compatibility approval, policy fixtures, image smoke and security gates where affected.
 
-Before pushing future implementation work run `make verify`, `make architecture-parity`, `make dead-code`, `make duplicates` and `make conventions`. Record the exact revision, environment, skipped checks and results separately from historical releases. The original audit changed documentation only. The F-01 implementation is recorded separately above.
+Before pushing future implementation work run `make verify`, `make architecture-parity`, `make dead-code`, `make duplicates` and `make conventions`. Record the exact revision, environment, skipped checks and results separately from historical releases. The original audit changed documentation only. The reverted F-01 implementation and open finding are recorded separately above.
