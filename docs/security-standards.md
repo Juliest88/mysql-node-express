@@ -13,8 +13,10 @@ audit durability and unknown-commit handling; do not blindly retry mutations.
 Never log passwords, raw tokens, secrets or personal data unnecessarily. Keep
 dependency and container pinning, vulnerability gates and history scanning intact.
 A waiver requires narrow scope and independent approval; follow the documented
-default-branch policy and protect the workflow itself. Do not assume repository
-configuration alone proves that GitHub branch protections are enforced.
+default-branch policy. Protect the workflow and its security-critical helpers,
+including `scripts/api-compatibility-baseline.sh`, with independent code-owner
+review. Do not assume repository configuration alone proves that GitHub branch
+protections are enforced.
 
 Review threat paths, failure behavior and actual authorization coverage. Do not
 disable checks or introduce permissive fallback behavior for convenience.

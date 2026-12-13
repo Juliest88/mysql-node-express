@@ -547,7 +547,11 @@ For PR #84, the existing password-policy waiver needs this bootstrap step.
 Enable required reviews from code owners, stale-approval dismissal, required
 status checks, and no bypass on the main branch. CODEOWNERS is not sufficient
 without enforced settings and an independent reviewer with write access; add
-that reviewer to the policy owners. The workflow itself must also be protected.
+that reviewer to the policy owners. Protect both the workflow and its
+`scripts/api-compatibility-baseline.sh` helper with the same independent review
+requirement. GitHub uses CODEOWNERS from the PR base branch, so the ownership
+rule must be present on the protected default branch before it can enforce
+review of subsequent changes to the helper.
 
 ### Runtime container
 
