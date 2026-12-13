@@ -1,9 +1,6 @@
 import type { Options, ValueDeterminingMiddleware } from 'express-rate-limit';
 
-export interface RedisClient {
-  sendCommand: (args: string[]) => Promise<unknown>;
-}
-
+import type { RedisClient } from './rate-limit.ports.ts';
 export interface RateLimiterOptions {
   limit: number | ValueDeterminingMiddleware<number>;
   keyGenerator?: Options['keyGenerator'];

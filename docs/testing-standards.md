@@ -11,6 +11,10 @@
 - Exercise real MySQL and Redis in disposable integration environments for
   persistence, transaction, readiness, rate limiting and failure-handling changes.
   Never use production credentials or data.
+- Preserve the existing integration workflow and portable Docker CLI resolution.
+  Do not add automatic infrastructure provisioning or hard-coded Docker paths
+  merely to satisfy static analysis. Evaluate the actual trust boundary and
+  propose narrowly scoped safeguards separately when evidence warrants them.
 - Run the commands required by AGENTS.md; report skipped checks honestly.
   Distinguish unit/API coverage from integration and end-to-end evidence.
 - Consider property-based or mutation tests when justified by risk, not as

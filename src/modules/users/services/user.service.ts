@@ -1,6 +1,6 @@
 import { DomainError } from '../../../shared/models/domain-error.ts';
-import type { AuthMetrics } from '../../../shared/ports/auth-metrics.port.ts';
-import type { PasswordHasher } from '../../../shared/ports/password-hasher.port.ts';
+import type { AuthMetrics } from '../../../shared/ports/auth-metrics.ports.ts';
+import type { PasswordHasher } from '../../../shared/ports/password-hasher.ports.ts';
 import { USER_ROLE } from '../constants/user-role.constants.ts';
 import { toPublicUser } from '../dtos/user.dto.ts';
 import { USER_PROFILE_FIELDS } from '../models/user.model.ts';

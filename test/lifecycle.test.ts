@@ -98,7 +98,7 @@ const startOffline = (close: NonNullDatabase['close']) =>
 test('startup failure closes database', async (t: TestContext) => {
   const close = t.mock.fn(async (): Promise<void> => {});
 
-  await assert.rejects(startOffline(close as unknown as NonNullDatabase['close']), /offline/);
+  await assert.rejects(startOffline(close), /offline/);
   assert.equal(close.mock.callCount(), 1);
 });
 
@@ -107,7 +107,7 @@ test('startup preserves the original failure when database cleanup also fails', 
     throw new Error('cleanup failure');
   };
 
-  await assert.rejects(startOffline(close as unknown as NonNullDatabase['close']), /offline/);
+  await assert.rejects(startOffline(close), /offline/);
 });
 
 test('password comparison handles missing hashes without authenticating', async () => {
@@ -254,7 +254,7 @@ test('main starts a real HTTP server with injected database and shutdown registr
     ),
     trustProxy,
   );
-  const shutdownArgs = registered as unknown as { server: unknown; database: unknown };
+  const shutdownArgs = registered;
   assert.ok(shutdownArgs);
   assert.equal(shutdownArgs.server, server);
   assert.equal(shutdownArgs.database, database);
@@ -282,7 +282,7 @@ const runWithInvalidConfig = (nodeEnv: string) =>
     timeout: 5000,
   });
 
-for (const nodeEnv of ['development', 'production']) {
+for (const nodeEnv of ['development', 'production', ' production ', 'invalid']) {
   test(`entrypoint rejects invalid configuration in ${nodeEnv}`, () => {
     const result = runWithInvalidConfig(nodeEnv);
     assert.ifError(result.error);
@@ -291,8 +291,8 @@ for (const nodeEnv of ['development', 'production']) {
     const output = result.stdout + result.stderr;
     assert.match(output, /Startup failed/);
 
-    if (nodeEnv === 'production') {
-      assert.doesNotMatch(output, /DB_TLS_CA is required/);
+    if (nodeEnv !== 'development') {
+      assert.doesNotMatch(output, /DB_TLS_CA is required|Invalid NODE_ENV/);
     } else {
       assert.match(output, /Missing or empty environment variable: DB_HOST/);
     }

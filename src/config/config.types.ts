@@ -2,6 +2,8 @@ export type JwtAlgorithm = 'HS256' | 'HS384' | 'HS512';
 
 export type NodeEnv = 'development' | 'test' | 'production';
 
+export type DatabasePurpose = 'runtime' | 'migration';
+
 export type ReadFileFn = (path: string, encoding: 'utf8') => string;
 
 export type LoadConfigOptions = {
@@ -9,6 +11,7 @@ export type LoadConfigOptions = {
 };
 
 export interface EnvReader {
+  hasNonEmptyRawValue: (key: string) => boolean;
   optional: (key: string) => string | undefined;
   string: (key: string, fallback?: string) => string;
   secret: (key: string, fallback?: string) => string;

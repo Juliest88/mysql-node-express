@@ -39,3 +39,10 @@ updates:
     ignore:
       - dependency-name: 'node'
         update-types: ['version-update:semver-major']
+
+  - package-ecosystem: docker
+    directory: /monitoring
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

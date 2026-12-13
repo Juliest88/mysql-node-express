@@ -1,6 +1,6 @@
 services:
   mysql:
-    image: mysql:8.4
+    image: mysql:8.4@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
     restart: unless-stopped
     ports:
       - '127.0.0.1:${DB_PORT:-3306}:3306'
@@ -19,7 +19,7 @@ services:
       start_period: 30s
 
   redis:
-    image: redis:8
+    image: redis:8@sha256:388ac71aef2483ab383a2efe3dfc8bbb1f746339e5239382969b35070b73d00b
     restart: unless-stopped
     ports:
       - '127.0.0.1:${REDIS_PORT:-6379}:6379'

@@ -75,7 +75,7 @@ test('default pool can be created and closed without opening a connection', asyn
 
 test('database readiness releases its connection even on failure', async () => {
   const { db, calls } = createDbFixture({
-    execute: failWith(new Error('offline')) as FakeConnection['execute'],
+    execute: failWith(new Error('offline')),
   });
 
   await assert.rejects(db.ready(), /offline/);
@@ -88,9 +88,7 @@ test('database readiness releases its connection even on failure', async () => {
 test('readiness refuses a missing user schema or credential migration', async () => {
   for (const code of ['ER_NO_SUCH_TABLE', 'ER_BAD_FIELD_ERROR']) {
     const { db, calls } = createDbFixture({
-      execute: failWith(
-        createSqlError(code, 'missing schema'),
-      ) as unknown as FakeConnection['execute'],
+      execute: failWith(createSqlError(code, 'missing schema')),
     });
 
     await assert.rejects(db.ready(), { code: 'DB_SCHEMA_NOT_READY' });
@@ -145,7 +143,7 @@ test('database commits successful transactions', async () => {
 
 test('database rolls back and releases the connection when a transaction cannot begin', async () => {
   const { db, calls } = createDbFixture({
-    beginTransaction: failWith(new Error('begin failed')) as FakeConnection['beginTransaction'],
+    beginTransaction: failWith(new Error('begin failed')),
   });
 
   await assert.rejects(
@@ -158,7 +156,7 @@ test('database rolls back and releases the connection when a transaction cannot 
 test('database rolls back and releases the connection when commit fails', async (t) => {
   const commit = t.mock.fn(failWith(new Error('commit failed')));
   const { db, calls } = createDbFixture({
-    commit: commit as unknown as FakeConnection['commit'],
+    commit,
   });
 
   await assert.rejects(
@@ -171,7 +169,7 @@ test('database rolls back and releases the connection when commit fails', async 
 
 test('database preserves original failure even if rollback fails', async () => {
   const { db, calls } = createDbFixture({
-    rollback: failWith(new Error('rollback failed')) as FakeConnection['rollback'],
+    rollback: failWith(new Error('rollback failed')),
   });
 
   await assert.rejects(db.withTransaction(failWith(new Error('original'))), /original/);
@@ -217,7 +215,7 @@ test('database maps driver failures to generic application codes', async () => {
 
   for (const [code, message, domainCode, expected] of cases) {
     const { db } = createDbFixture({
-      execute: failWith(createSqlError(code, message)) as FakeConnection['execute'],
+      execute: failWith(createSqlError(code, message)),
     });
     await assert.rejects(db.query(sql`INSERT`), { code: domainCode, message: expected });
   }
@@ -226,7 +224,7 @@ test('database maps driver failures to generic application codes', async () => {
 test('database preserves unknown failures', async () => {
   const unknownError = new Error('unknown database failure');
   const { db, calls } = createDbFixture({
-    execute: failWith(unknownError) as FakeConnection['execute'],
+    execute: failWith(unknownError),
   });
 
   await assert.rejects(db.query(sql`SELECT`), sameError(unknownError));
@@ -241,10 +239,7 @@ test('database preserves unknown failures', async () => {
 
 test('acquire errors before the deadline are preserved', async () => {
   const error = new Error('pool disconnected');
-  const { db } = createDbFixture(
-    {},
-    { acquire: failWith(error) as unknown as FakePool['getConnection'] },
-  );
+  const { db } = createDbFixture({}, { acquire: failWith(error) });
 
   await assert.rejects(db.query(sql`SELECT 1`), sameError(error));
 });
@@ -323,7 +318,7 @@ test('a transaction-wide deadline discards the connection even between commands'
 test('a deadlocked transaction rolls back without replaying its callback', async (t) => {
   const cause = createSqlError('ER_LOCK_DEADLOCK', 'private lock details');
   const { db, calls } = createDbFixture({
-    execute: failWith(cause) as FakeConnection['execute'],
+    execute: failWith(cause),
   });
   const run = t.mock.fn(({ query }: { query: typeof db.query }) =>
     query(sql`UPDATE user SET age = 30`),
@@ -335,4 +330,46 @@ test('a deadlocked transaction rolls back without replaying its callback', async
   });
   assert.equal(run.mock.callCount(), 1);
   assert.deepEqual(calls, ['begin', 'rollback', 'release']);
+});
+
+test('only pool acquisition maps mysql2 queue exhaustion and later calls recover', async () => {
+  const error = new Error('Queue limit reached.');
+  let attempts = 0;
+  let releases = 0;
+  const { db } = createDbFixture(
+    {},
+    {
+      acquire: async () => {
+        if (++attempts === 1) throw error;
+        return {
+          execute: async () => [[]],
+          release: () => releases++,
+        } as unknown as FakeConnection;
+      },
+    },
+  );
+  await assert.rejects(db.query(sql`SELECT 1`), { code: 'DB_UNAVAILABLE', cause: error });
+  assert.deepEqual(await db.query(sql`SELECT 1`), []);
+  assert.equal(attempts, 2);
+  assert.equal(releases, 1);
+  const command = createDbFixture({ execute: failWith(error) });
+  await assert.rejects(command.db.query(sql`SELECT 1`), sameError(error));
+});
+
+test('readiness requires exactly one numeric role marker and releases on invalid results', async () => {
+  for (const rows of [
+    undefined,
+    {},
+    [null],
+    [{}],
+    [{ ready: '1' }],
+    [{ ready: 0 }],
+    [{ ready: 1 }, { ready: 1 }],
+  ]) {
+    const { db, calls } = createDbFixture({
+      execute: (async () => [rows, []]) as unknown as FakeConnection['execute'],
+    });
+    await assert.rejects(db.ready(), { code: 'DB_SCHEMA_NOT_READY' });
+    assert.deepEqual(calls, ['release']);
+  }
 });

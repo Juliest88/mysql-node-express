@@ -98,29 +98,13 @@ function freezePolicies(policies: Rules): Rules {
 }
 
 const LAYER_POLICIES: Rules = freezePolicies({
-  'server.ts': [
-    'app.ts',
-    'composition.ts',
-    'config',
-    'db',
-    'infrastructure',
-    'repositories',
-    'services',
-    'utils',
-  ],
+  'server.ts': ['bootstrap', 'config', 'db', 'infrastructure', 'utils'],
+  bootstrap: ['app.ts', 'composition.ts', 'infrastructure', 'repositories', 'services', 'utils'],
 
   'app.types.ts': [],
   'composition.ts': ['services', 'middleware'],
-  'app.ts': [
-    'config',
-    'controllers',
-    'services',
-    'routes',
-    'middleware',
-    'docs',
-    'constants',
-    'utils',
-  ],
+  'app.ts': ['http', 'docs', 'middleware', 'constants', 'utils'],
+  http: ['controllers', 'routes', 'middleware', 'constants', 'utils'],
 
   models: ['constants'],
   errors: [],
@@ -141,18 +125,20 @@ const LAYER_POLICIES: Rules = freezePolicies({
 
 // Explicit contracts that may cross a boundary in the type system, never at runtime.
 const CROSS_LAYER_TYPES: Readonly<Record<string, readonly string[]>> = {
+  bootstrap: ['shared/db/index.ts'],
   'app.ts': ['app.types.ts'],
+  http: ['app.types.ts'],
   'app.types.ts': [
     'modules/auth/middleware/auth.middleware.types.ts',
     'shared/middleware/observability.types.ts',
-    'shared/middleware/rate-limit.types.ts',
-    'shared/ports/password-hasher.port.ts',
+    'shared/middleware/rate-limit.ports.ts',
+    'shared/ports/password-hasher.ports.ts',
     'modules/auth/services/auth.ports.ts',
     'modules/users/services/user.ports.ts',
   ],
   'composition.ts': ['app.types.ts'],
   dtos: ['modules/auth/services/auth.types.ts'],
-  services: ['shared/ports/auth-metrics.port.ts', 'shared/ports/password-hasher.port.ts'],
+  services: ['shared/ports/auth-metrics.ports.ts', 'shared/ports/password-hasher.ports.ts'],
   controllers: [
     'modules/auth/middleware/auth.middleware.types.ts',
     'modules/users/models/user.types.ts',
@@ -168,12 +154,12 @@ const CROSS_LAYER_TYPES: Readonly<Record<string, readonly string[]>> = {
   middleware: [
     'modules/auth/services/auth.ports.ts',
     'modules/auth/services/auth.types.ts',
-    'shared/ports/auth-metrics.port.ts',
+    'shared/ports/auth-metrics.ports.ts',
   ],
   infrastructure: [
     'modules/auth/services/auth.ports.ts',
     'modules/auth/services/auth.types.ts',
-    'shared/ports/password-hasher.port.ts',
+    'shared/ports/password-hasher.ports.ts',
   ],
   repositories: [
     'shared/db/index.ts',
@@ -270,7 +256,8 @@ function validateLayerDependencies(
 
     // The statement builder is the only runtime DB dependency allowed in repositories.
     if (sourceLayer === 'repositories' && target === 'shared/db/sql.ts') continue;
-    if (target === 'shared/db/migrate.ts' && file !== target) {
+    const migrationModule = /^shared\/db\/migrate(?:\.[a-z-]+)?\.ts$/;
+    if (migrationModule.test(target) && !migrationModule.test(file)) {
       issues.push(`Forbidden dependency: ${file} -> ${target}`);
       continue;
     }

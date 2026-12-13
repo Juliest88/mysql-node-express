@@ -12,7 +12,6 @@ import { UserService } from '../src/modules/users/services/user.service.ts';
 import type { UserPage } from '../src/modules/users/services/user.types.ts';
 
 type UserRow = Record<string, unknown>;
-type QueryExecutor = Parameters<typeof createUserRepository>[0]['query'];
 
 const createUserServiceWithRow = (row: UserRow): UserService => {
   const findRow = async () => row as unknown as Awaited<ReturnType<UserRepository['findById']>>;
@@ -40,7 +39,7 @@ test('public DTO never leaks credentials or newly added private fields', () => {
     future_field: 'private',
   };
 
-  assert.deepEqual(toPublicUser(row as unknown as PublicUser), { id: 1, username: 'alice' });
+  assert.deepEqual(toPublicUser(row), { id: 1, username: 'alice' });
   assert.deepEqual(toUserSession(row as unknown as PublicUser, 'jwt'), {
     id: 1,
     username: 'alice',
@@ -53,12 +52,12 @@ test('domain role policy is explicit and defaults to non-admin', () => {
   assert.equal(registrationRole(), 'Member');
   assert.equal(isUserRole('Admin'), true);
   assert.equal(isUserRole('root'), false);
-  assert.equal(hasAnyRole({ role: 'Member' } as unknown as PublicUser, ['Admin']), false);
-  assert.equal(hasAnyRole({ role: 'Member' } as unknown as PublicUser, []), true);
+  assert.equal(hasAnyRole({ role: 'Member' }, ['Admin']), false);
+  assert.equal(hasAnyRole({ role: 'Member' }, []), true);
 });
 
 test('repository rejects unrecognized roles before executing SQL', async () => {
-  const unexpectedQuery = ((): never => assert.fail('Unexpected SQL')) as unknown as QueryExecutor;
+  const unexpectedQuery = (): never => assert.fail('Unexpected SQL');
   const repository = createUserRepository({
     query: unexpectedQuery,
     withTransaction: (work) => work({ query: unexpectedQuery }),

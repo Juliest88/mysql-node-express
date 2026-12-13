@@ -12,6 +12,9 @@ export function checkSourceNames(paths: readonly string[]): string[] {
     if (parts.includes('constants') && !/\.(constants|types)\.ts$/.test(name)) {
       return [`${path}: constants directory requires .constants.ts or .types.ts`];
     }
+    if (name.endsWith('.port.ts') || (parts.includes('ports') && !name.endsWith('.ports.ts'))) {
+      return [`${path}: dependency ports require .ports.ts`];
+    }
     return [];
   });
 }

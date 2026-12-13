@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { describe, test } from 'node:test';
 
+import jwtLibrary from 'jsonwebtoken';
+
 import { loadConfig } from '../src/config/index.ts';
+import { createTokenService } from '../src/modules/auth/infrastructure/auth.adapters.ts';
 
 type LoadConfigOptions = Parameters<typeof loadConfig>[1];
 type AppConfig = ReturnType<typeof loadConfig>;
@@ -86,7 +89,7 @@ describe('Configuration defaults', () => {
     assert.equal(dbOperationTimeoutMs, 5_000);
     assert.equal(jwt.secret, BASE_ENV.SECRET_JWT);
     assert.equal(jwt.algorithm, 'HS256');
-    assert.equal(jwt.expiresIn, '15m');
+    assert.equal(jwt.expiresIn, 900);
     assert.equal(jwt.issuer, 'mysql-node-express');
     assert.equal(jwt.audience, 'mysql-node-express-api');
     assert.equal(jwt.legacyAcceptUntil, undefined);
@@ -110,7 +113,7 @@ describe('Configuration defaults', () => {
 
     assert.equal(config.port, 3331);
     assert.equal(config.jwt.algorithm, 'HS256');
-    assert.equal(config.jwt.expiresIn, '15m');
+    assert.equal(config.jwt.expiresIn, 900);
     assert.deepEqual(config.corsOrigins, []);
   });
 });
@@ -271,8 +274,13 @@ describe('JWT configuration', () => {
   });
 
   test('accepts supported JWT expiration units', () => {
-    for (const expiresIn of ['30s', '15m', '24h', '7d']) {
-      assert.equal(createConfig({ JWT_EXPIRES_IN: expiresIn }).jwt.expiresIn, expiresIn);
+    for (const [expiresIn, seconds] of [
+      ['30s', 30],
+      ['15m', 900],
+      ['24h', 86400],
+      ['7d', 604800],
+    ] as const) {
+      assert.equal(createConfig({ JWT_EXPIRES_IN: expiresIn }).jwt.expiresIn, seconds);
     }
   });
 
@@ -442,7 +450,7 @@ test('Redis defaults to memory outside production and validates Redis transport'
 });
 
 test('production limits access token lifetime to one hour', () => {
-  assert.equal(createProductionConfig({ JWT_EXPIRES_IN: '1h' }).jwt.expiresIn, '1h');
+  assert.equal(createProductionConfig({ JWT_EXPIRES_IN: '1h' }).jwt.expiresIn, 3600);
   assert.throws(() => createProductionConfig({ JWT_EXPIRES_IN: '2h' }), /one hour/);
 });
 
@@ -481,5 +489,24 @@ test('trusted proxy configuration accepts only explicit IPs or bounded CIDRs', (
     '192.0.2.0/24/1',
   ]) {
     assert.throws(() => createConfig({ TRUST_PROXY_CIDRS: value }), /TRUST_PROXY_CIDRS/);
+  }
+});
+
+test('configured JWT lifetimes sign and verify with the intended seconds', async () => {
+  for (const [duration, seconds] of [
+    ['30s', 30],
+    ['15m', 900],
+    ['7d', 604800],
+    ['1h'.padStart(100, '0'), 3600],
+    ['1h'.padStart(101, '0'), 3600],
+  ] as const) {
+    const configure = duration === '7d' ? createConfig : createProductionConfig;
+    const { jwt } = configure({ JWT_EXPIRES_IN: duration });
+    const service = createTokenService(jwt);
+    const token = await service.sign(42);
+    assert.equal((await service.verify(token)).sub, '42');
+    const payload = jwtLibrary.decode(token);
+    assert.ok(payload && typeof payload !== 'string' && payload.exp && payload.iat);
+    assert.equal(payload.exp - payload.iat, seconds);
   }
 });

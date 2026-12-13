@@ -6,6 +6,8 @@ import {
   createErrorMiddleware,
   MAX_ERROR_DETAILS,
 } from '../src/shared/middleware/error.middleware.ts';
+import { DomainError } from '../src/shared/models/domain-error.ts';
+import HttpException from '../src/shared/utils/http-exception.utils.ts';
 
 type ErrorMiddleware = ReturnType<typeof createErrorMiddleware>;
 type ErrorArg = Parameters<ErrorMiddleware>[0];
@@ -23,14 +25,6 @@ interface MockResponse {
   };
   status(code: number): this;
   json(body: NonNullable<MockResponse['body']>): void;
-}
-
-interface MockClientError {
-  status?: number;
-  statusCode?: number;
-  type?: string;
-  message?: string | number;
-  details?: unknown[];
 }
 
 function invoke(error: unknown) {
@@ -76,6 +70,7 @@ test('error middleware normalizes statuses and never exposes server error detail
     { status: 600 },
     { status: 400.5 },
     { status: 500, message: 'private', details: ['private'] },
+    new HttpException(500, 'private', ['private']),
   ];
 
   for (const error of serverErrors) {
@@ -92,21 +87,48 @@ test('error middleware normalizes statuses and never exposes server error detail
   }
 });
 
-test('client errors keep safe details and map parser errors', () => {
-  const clientCases: Array<[MockClientError, string]> = [
-    [{ statusCode: 413, type: 'entity.too.large' }, 'Request payload too large'],
-    [{ status: 400, type: 'unknown', message: '' }, 'Request failed'],
-    [{ status: 400, message: 42 }, 'Request failed'],
-    [{ status: 400, message: 'Invalid field', details: ['field'] }, 'Invalid field'],
-  ];
-
-  for (const [error, message] of clientCases) {
+test('unknown client errors retain status without exposing messages or nested details', () => {
+  const details = [{ message: 'private diagnostic', context: { token: 'private' } }];
+  for (const error of [
+    { status: 422, name: 'HttpException', message: 'private', details },
+    Object.assign(new Error('private'), { statusCode: 422, details }),
+    { status: 422, type: 'constructor', details },
+    { status: 422, message: 42 },
+    { status: 422, type: 'unknown', message: '' },
+  ]) {
     const { response, logs } = invoke(error);
-
-    assert.equal(response.body?.message, message);
-    assert.equal(response.code, error.status ?? error.statusCode);
+    assert.equal(response.code, 422);
+    assert.deepEqual(response.body, { type: 'error', status: 422, message: 'Request failed' });
     assert.equal(logs.length, 0);
-    assert.deepEqual(response.body?.details, error.details);
+  }
+});
+
+test('parser errors expose only the mapped public message', () => {
+  for (const [status, type, message] of [
+    [400, 'entity.parse.failed', 'Invalid JSON'],
+    [413, 'entity.too.large', 'Request payload too large'],
+  ] as const) {
+    const { response } = invoke({
+      statusCode: status,
+      type,
+      message: 'private',
+      details: ['private'],
+    });
+    assert.equal(response.code, status);
+    assert.deepEqual(response.body, { type: 'error', status, message });
+  }
+});
+
+test('recognized application errors retain public messages and status codes', () => {
+  assert.equal(invoke(new HttpException(400, '')).response.body?.message, 'Request failed');
+  for (const [error, status] of [
+    [new DomainError('USER_NOT_FOUND', 'User not found'), 404],
+    [new InfrastructureError('DATABASE_INVALID_VALUE', 'Invalid field value'), 422],
+    [new HttpException(429, 'Too many requests'), 429],
+  ] as const) {
+    const { response } = invoke(error);
+    assert.equal(response.code, status);
+    assert.deepEqual(response.body, { type: 'error', status, message: error.message });
   }
 });
 
@@ -115,7 +137,7 @@ test('client error details are bounded without changing their order', () => {
     field: `field${i}`,
     message: 'Invalid field',
   }));
-  const { response } = invoke({ status: 400, details });
+  const { response } = invoke(new HttpException(400, 'Validation failed', details));
 
   assert.deepEqual(response.body?.details, details.slice(0, MAX_ERROR_DETAILS));
 });
@@ -139,4 +161,9 @@ test('a database deadlock is logged without exposing the driver message', () => 
   assert.match(JSON.stringify(logs), /DB_DEADLOCK/);
   assert.match(JSON.stringify(logs), /InfrastructureError/);
   assert.doesNotMatch(JSON.stringify(logs), /private SQL and lock details/);
+});
+
+test('pool capacity failures return a sanitized 503', () => {
+  const { response } = invoke(new InfrastructureError('DB_UNAVAILABLE', 'Queue limit reached.'));
+  assert.deepEqual(response.body, { type: 'error', status: 503, message: 'Service unavailable' });
 });

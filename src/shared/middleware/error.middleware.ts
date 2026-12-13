@@ -6,6 +6,7 @@ import {
 } from '../errors/infrastructure-error.ts';
 import { DomainError, type DomainErrorCode } from '../models/domain-error.ts';
 import { safeErrorDiagnostics } from '../utils/error-diagnostics.utils.ts';
+import HttpException from '../utils/http-exception.utils.ts';
 
 interface HttpLikeError {
   status?: unknown;
@@ -61,11 +62,6 @@ const INFRASTRUCTURE_STATUS = {
   DB_UNAVAILABLE: 503,
 } as const satisfies Record<InfrastructureErrorCode, number>;
 
-const CLIENT_ERROR_OVERRIDES = {
-  'entity.parse.failed': 'Invalid JSON',
-  'entity.too.large': 'Request payload too large',
-} as const;
-
 /**
  * Resolves a valid HTTP error status code (400–599), defaulting to 500.
  */
@@ -79,19 +75,21 @@ function resolveStatus(error: HttpLikeError | null | undefined): number {
 }
 
 /**
- * Selects a safe, client-facing error message without leaking internal 5xx details.
+ * A status code alone does not make an external error message safe to return.
  */
 function resolveClientMessage(error: HttpLikeError | null | undefined, status: number): string {
   if (status === 503) return 'Service unavailable';
   if (status >= 500) return 'Internal server error';
-  const override =
-    typeof error?.type === 'string'
-      ? CLIENT_ERROR_OVERRIDES[error.type as keyof typeof CLIENT_ERROR_OVERRIDES]
-      : undefined;
-  if (override) return override;
-  return typeof error?.message === 'string' && error.message.length > 0
-    ? error.message
-    : 'Request failed';
+  if (error?.type === 'entity.parse.failed') return 'Invalid JSON';
+  if (error?.type === 'entity.too.large') return 'Request payload too large';
+  if (
+    error instanceof HttpException ||
+    error instanceof DomainError ||
+    error instanceof InfrastructureError
+  ) {
+    return error.message || 'Request failed';
+  }
+  return 'Request failed';
 }
 
 /**
@@ -106,7 +104,8 @@ function buildErrorResponse(
     status,
     message: resolveClientMessage(error, status),
     ...(status < 500 &&
-      Array.isArray(error?.details) && { details: error.details.slice(0, MAX_ERROR_DETAILS) }),
+      error instanceof HttpException &&
+      Array.isArray(error.details) && { details: error.details.slice(0, MAX_ERROR_DETAILS) }),
   };
 }
 

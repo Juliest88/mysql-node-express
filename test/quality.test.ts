@@ -8,9 +8,6 @@ import { PAGINATION } from '../src/modules/users/constants/pagination.constants.
 import { USER_PUBLIC_FIELDS } from '../src/modules/users/models/user.model.ts';
 import { MAX_ERROR_DETAILS } from '../src/shared/middleware/error.middleware.ts';
 
-type ApiSpecInput = Parameters<typeof inspectApiPreflight>[0];
-type DependencyGraph = Parameters<typeof checkGraph>[0];
-
 interface OpenApiSchemaObject {
   type?: string;
   maxItems?: number;
@@ -74,7 +71,7 @@ function getOperation(document: OpenApiDocument, path: string, method: string) {
 }
 
 test('OpenAPI passes the local reference and request preflight', () => {
-  assert.deepEqual(inspectApiPreflight(spec as unknown as ApiSpecInput), []);
+  assert.deepEqual(inspectApiPreflight(spec), []);
 });
 
 test('OpenAPI defaults to Bearer auth with explicit public exceptions', () => {
@@ -159,7 +156,7 @@ test('API gate reports unresolved references without cascading contract errors',
   getUserById.parameters = [{ $ref: '#/components/parameters/Missing' }];
 
   assert.deepEqual(
-    inspectApiPreflight(broken as unknown as ApiSpecInput).sort(),
+    inspectApiPreflight(broken).sort(),
     [
       'Unresolved reference: #/components/parameters/Missing',
       'Unresolved reference: #/components/pathItems/Missing',
@@ -176,7 +173,7 @@ test('API gate reports circular reference chains without rejecting recursive sch
     B: { $ref: '#/components/pathItems/A' },
   };
 
-  assert.deepEqual(inspectApiPreflight(circular as unknown as ApiSpecInput), [
+  assert.deepEqual(inspectApiPreflight(circular), [
     'Circular reference chain: #/components/pathItems/A, #/components/pathItems/B',
   ]);
 
@@ -188,7 +185,7 @@ test('API gate reports circular reference chains without rejecting recursive sch
     },
   };
 
-  assert.deepEqual(inspectApiPreflight(recursive as unknown as ApiSpecInput), []);
+  assert.deepEqual(inspectApiPreflight(recursive), []);
 });
 
 test('API gate reports malformed references directly', () => {
@@ -198,16 +195,14 @@ test('API gate reports malformed references directly', () => {
   assert.ok(healthSchema);
   healthSchema.$ref = 42;
 
-  assert.deepEqual(inspectApiPreflight(malformed as unknown as ApiSpecInput), [
-    'Invalid $ref: expected a string',
-  ]);
+  assert.deepEqual(inspectApiPreflight(malformed), ['Invalid $ref: expected a string']);
 });
 
 test('architecture gate catches forbidden dependencies and cycles', () => {
   const graph = new Map([
     ['models/user.ts', ['controllers/user.ts']],
     ['controllers/user.ts', ['models/user.ts']],
-  ]) as unknown as DependencyGraph;
+  ]);
   const issues = checkGraph(graph);
 
   assert.ok(issues.some((issue) => issue.startsWith('Forbidden dependency')));

@@ -1,5 +1,5 @@
-import type { AuthMetrics } from '../../../shared/ports/auth-metrics.port.ts';
-import type { PasswordHasher } from '../../../shared/ports/password-hasher.port.ts';
+import type { AuthMetrics } from '../../../shared/ports/auth-metrics.ports.ts';
+import type { PasswordHasher } from '../../../shared/ports/password-hasher.ports.ts';
 import type {
   AuthUserRecord,
   LoginInput,
