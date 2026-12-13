@@ -411,11 +411,22 @@ export function loadConfig(
   const environment = read.enumValue('NODE_ENV', DEFAULTS.environment, ENVIRONMENTS);
   const production = environment === 'production';
 
-  // Property order determines which error is reported first.
+  const port = read.integer('PORT', DEFAULTS.port, 1, 65535);
+  const db = loadDbConfig(read, production, readFile);
+  const jwt = loadJwtConfig(read);
+  const loginAccountKeySecret = read.secret('LOGIN_RATE_LIMIT_HMAC_SECRET');
+  if (Buffer.byteLength(loginAccountKeySecret, 'utf8') < 32) {
+    throw new ConfigError('LOGIN_RATE_LIMIT_HMAC_SECRET must be at least 32 bytes');
+  }
+  if (loginAccountKeySecret === jwt.secret) {
+    throw new ConfigError('LOGIN_RATE_LIMIT_HMAC_SECRET must differ from SECRET_JWT');
+  }
+
   return Object.freeze({
-    port: read.integer('PORT', DEFAULTS.port, 1, 65535),
-    db: loadDbConfig(read, production, readFile),
-    jwt: loadJwtConfig(read),
+    port,
+    db,
+    jwt,
+    loginAccountKeySecret,
     dbOperationTimeoutMs: loadDbOperationTimeout(read),
     redisUrl: loadRedisUrl(read, production),
     corsOrigins: loadCorsOrigins(read),

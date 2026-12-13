@@ -88,6 +88,8 @@ function runtimeArgs(name: string, keyPath: string, network: string): string[] {
     ...REQUIRED_DB_ENV.flatMap((key) => ['--env', key]),
     '--env',
     'SECRET_JWT',
+    '--env',
+    'LOGIN_RATE_LIMIT_HMAC_SECRET',
     IMAGE,
   ];
 }
@@ -256,7 +258,11 @@ async function main(): Promise<void> {
     copyFileSync(resolve('certs/mysql-public-key.pem'), keyPath);
     chmodSync(keyPath, 0o444);
     docker(runtimeArgs(name, keyPath, network), {
-      env: { ...process.env, SECRET_JWT: randomBytes(32).toString('hex') },
+      env: {
+        ...process.env,
+        SECRET_JWT: randomBytes(32).toString('hex'),
+        LOGIN_RATE_LIMIT_HMAC_SECRET: randomBytes(32).toString('hex'),
+      },
     });
     started = true;
     const published = /^127\.0\.0\.1:(\d+)$/.exec(docker(['port', name, `${PORT}/tcp`]));

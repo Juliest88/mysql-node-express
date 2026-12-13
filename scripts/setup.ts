@@ -31,6 +31,7 @@ const REQUIRED_SECRET_KEYS: readonly string[] = Object.freeze([
   'DB_PASSWORD',
   'DB_ROOT_PASSWORD',
   'SECRET_JWT',
+  'LOGIN_RATE_LIMIT_HMAC_SECRET',
 ]);
 
 const DEFAULTS = Object.freeze({

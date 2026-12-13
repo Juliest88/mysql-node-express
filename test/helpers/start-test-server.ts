@@ -25,6 +25,7 @@ const createTestConfig = ({ trustProxy }: { trustProxy?: unknown }): MainConfig 
   ({
     port: 0, // Any free port.
     bcryptRounds: 4, // Cheap hashing keeps tests fast.
+    loginAccountKeySecret: 'test-account-key-material'.repeat(2),
     jwt: {
       secret: 'test-only-secret-material'.repeat(2),
       algorithm: 'HS256',
