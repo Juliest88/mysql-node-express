@@ -1,6 +1,6 @@
 {
   "name": "mysql-node-express",
-  "version": "2.1.0",
+  "version": "3.0.0",
   "description": "Layered Express 5 REST API backed by MySQL",
   "main": "dist/src/server.js",
   "scripts": {
