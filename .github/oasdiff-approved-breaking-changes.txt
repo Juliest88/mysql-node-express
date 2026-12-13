@@ -6,3 +6,18 @@ PATCH /api/v1/users/id/{id} the `confirm_password` request property's minLength 
 PATCH /api/v1/users/id/{id} the `password` request property's minLength was set to `15`
 PATCH /api/v1/users/me/password the `confirm_password` request property's minLength was increased from `8` to `15`
 PATCH /api/v1/users/me/password the `password` request property's minLength was increased from `8` to `15`
+
+# F-09: align the published contract with existing runtime validation before adoption.
+GET /api/v1/users for the `query` request parameter `after`, the max was set to `4294967295.00`
+POST /api/v1/users the `confirm_password` request property's maxLength was set to `72`
+POST /api/v1/users the `password` request property's maxLength was set to `72`
+POST /api/v1/users the `username` request property's minLength was set to `3`
+PATCH /api/v1/users/id/{id} the request's body minProperties was set to `1`
+PATCH /api/v1/users/id/{id} the `confirm_password` request property's maxLength was set to `72`
+PATCH /api/v1/users/id/{id} the `password` request property's maxLength was set to `72`
+PATCH /api/v1/users/id/{id} the `username` request property's minLength was set to `3`
+POST /api/v1/users/login the `password` request property's maxLength was set to `72`
+POST /api/v1/users/login the `password` request property's minLength was set to `1`
+PATCH /api/v1/users/me/password the `confirm_password` request property's maxLength was set to `72`
+PATCH /api/v1/users/me/password the `current_password` request property's maxLength was set to `72`
+PATCH /api/v1/users/me/password the `password` request property's maxLength was set to `72`
