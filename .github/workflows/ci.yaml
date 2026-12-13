@@ -28,6 +28,8 @@ jobs:
 
       - run: make validate
       - run: make architecture-parity
+      - run: make dead-code
+      - run: make duplicates
       - run: make api-lint-parity
       - run: make build
       - run: make quality

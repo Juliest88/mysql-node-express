@@ -1,54 +1,19 @@
 import type { createDatabase } from '../../../shared/db/index.ts';
+import { sql } from '../../../shared/db/sql.ts';
 import { InfrastructureError } from '../../../shared/errors/infrastructure-error.ts';
-import {
-  isInteger,
-  isRecord,
-  readCount,
-  readRows,
-} from '../../../shared/utils/database-results.ts';
+import { readCount } from '../../../shared/utils/database-results.ts';
 import type { RefreshRepository } from '../services/refresh-token.ports.ts';
 import type { NewRefreshSession } from '../services/refresh-token.types.ts';
+import {
+  familyRow,
+  first,
+  ownerRow,
+  refreshRow,
+  userRow,
+  versionRow,
+} from './refresh-token.rows.ts';
 
 type Database = ReturnType<typeof createDatabase>;
-
-interface RefreshRow {
-  user_id: number;
-  auth_version: number;
-  family_id: Buffer;
-  used: number;
-}
-
-function first<T>(result: unknown, guard: (row: unknown) => row is T): T | undefined {
-  return readRows(result, guard)[0];
-}
-
-function ownerRow(row: unknown): row is { user_id: number } {
-  return isRecord(row) && isInteger(row.user_id);
-}
-
-function userRow(row: unknown): row is { id: number } {
-  return isRecord(row) && isInteger(row.id);
-}
-
-function versionRow(row: unknown): row is { auth_version: number } {
-  return isRecord(row) && isInteger(row.auth_version);
-}
-
-function familyRow(row: unknown): row is { family_id: Buffer } {
-  return isRecord(row) && Buffer.isBuffer(row.family_id);
-}
-
-function refreshRow(row: unknown): row is RefreshRow {
-  return (
-    isRecord(row) &&
-    (row.used === 0 || row.used === 1) &&
-    ownerRow(row) &&
-    versionRow(row) &&
-    familyRow(row)
-  );
-}
-
-import { sql } from '../../../shared/db/sql.ts';
 
 export function createRefreshTokenRepository(
   database: Pick<Database, 'query' | 'withTransaction'>,

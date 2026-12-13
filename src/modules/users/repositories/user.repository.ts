@@ -7,12 +7,7 @@ import {
 } from '../../../shared/db/sql.ts';
 import { InfrastructureError } from '../../../shared/errors/infrastructure-error.ts';
 import { DomainError } from '../../../shared/models/domain-error.ts';
-import {
-  isInteger,
-  isRecord,
-  readCount,
-  readRows,
-} from '../../../shared/utils/database-results.ts';
+import { isRecord, readCount, readRows } from '../../../shared/utils/database-results.ts';
 import type { AuthUserReader, CredentialReader } from '../../auth/services/auth.ports.ts';
 import type { AuthUserRecord, UserCredentialsRecord } from '../../auth/services/auth.types.ts';
 import { isUserRole, USER_ROLE } from '../constants/user-role.ts';
@@ -20,6 +15,7 @@ import { registrationRole, USER_MUTABLE_FIELDS, USER_PUBLIC_FIELDS } from '../mo
 import type { CreateUserInput, PublicUser, UpdateUserInput } from '../models/user.types.ts';
 import type { UserRepository } from '../services/user.ports.ts';
 import type { PasswordSnapshot, UserId, UserPage } from '../services/user.types.ts';
+import { authRow, credentialsRow, passwordRow, publicRow } from './user.rows.ts';
 
 type QueryFn = (statement: SqlStatement) => Promise<unknown>;
 
@@ -29,37 +25,6 @@ type UserDatabase = {
   query: QueryFn;
   withTransaction: <T>(work: (transaction: { query: QueryFn }) => Promise<T>) => Promise<T>;
 };
-
-function publicRow(row: unknown): row is PublicUser {
-  return (
-    isRecord(row) &&
-    isInteger(row.id) &&
-    typeof row.username === 'string' &&
-    typeof row.first_name === 'string' &&
-    typeof row.last_name === 'string' &&
-    typeof row.email === 'string' &&
-    isUserRole(row.role) &&
-    isInteger(row.age) &&
-    (row.created_at === undefined ||
-      row.created_at instanceof Date ||
-      typeof row.created_at === 'string') &&
-    (row.updated_at === undefined ||
-      row.updated_at instanceof Date ||
-      typeof row.updated_at === 'string')
-  );
-}
-
-function passwordRow(row: unknown): row is PasswordSnapshot {
-  return isRecord(row) && typeof row.password === 'string' && isInteger(row.auth_version);
-}
-
-function authRow(row: unknown): row is AuthUserRecord {
-  return publicRow(row) && isRecord(row) && isInteger(row.auth_version);
-}
-
-function credentialsRow(row: unknown): row is UserCredentialsRecord {
-  return authRow(row) && passwordRow(row);
-}
 
 const UNIQUE_CONFLICTS = [
   ['uq_user_email', 'Email is already registered'],
