@@ -27,6 +27,7 @@ interface AppConfig {
   port: number;
   bcryptRounds: number;
   jwt: JwtOptions;
+  loginAccountKeySecret: string;
   db: Parameters<typeof createDatabase>[0];
   dbOperationTimeoutMs?: number;
   redisUrl?: string;
@@ -189,7 +190,7 @@ async function buildApp(
   });
   return createApp({
     ...services,
-    loginAccountKeySecret: config.jwt.secret,
+    loginAccountKeySecret: config.loginAccountKeySecret,
     checkHealth: () => checkReadiness(database, redis),
     logger,
     redis,

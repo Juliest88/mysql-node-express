@@ -17,5 +17,8 @@
     "jscpd": "5.4.3",
     "knip": "6.54.0",
     "typescript": "6.0.3"
+  },
+  "allowScripts": {
+    "vue-demi@0.14.10": true
   }
 }

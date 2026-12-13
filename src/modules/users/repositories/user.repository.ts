@@ -1,5 +1,11 @@
 import { InfrastructureError } from '../../../shared/errors/infrastructure-error.ts';
 import { DomainError } from '../../../shared/models/domain-error.ts';
+import {
+  isInteger,
+  isRecord,
+  readCount,
+  readRows,
+} from '../../../shared/utils/database-results.ts';
 import type { AuthUserReader, CredentialReader } from '../../auth/services/auth.ports.ts';
 import type { AuthUserRecord, UserCredentialsRecord } from '../../auth/services/auth.types.ts';
 import { isUserRole, USER_ROLE } from '../constants/user-role.ts';
@@ -7,8 +13,6 @@ import { registrationRole, USER_MUTABLE_FIELDS, USER_PUBLIC_FIELDS } from '../mo
 import type { CreateUserInput, PublicUser, UpdateUserInput } from '../models/user.types.ts';
 import type { UserRepository } from '../services/user.ports.ts';
 import type { PasswordSnapshot, UserId, UserPage } from '../services/user.types.ts';
-
-type QueryResultHeader = { insertId: number; affectedRows: number };
 
 type QueryFn = (sql: string, params?: unknown[]) => Promise<unknown>;
 
@@ -18,6 +22,37 @@ type UserDatabase = {
   query: QueryFn;
   withTransaction: <T>(work: (transaction: { query: QueryFn }) => Promise<T>) => Promise<T>;
 };
+
+function publicRow(row: unknown): row is PublicUser {
+  return (
+    isRecord(row) &&
+    isInteger(row.id) &&
+    typeof row.username === 'string' &&
+    typeof row.first_name === 'string' &&
+    typeof row.last_name === 'string' &&
+    typeof row.email === 'string' &&
+    isUserRole(row.role) &&
+    isInteger(row.age) &&
+    (row.created_at === undefined ||
+      row.created_at instanceof Date ||
+      typeof row.created_at === 'string') &&
+    (row.updated_at === undefined ||
+      row.updated_at instanceof Date ||
+      typeof row.updated_at === 'string')
+  );
+}
+
+function passwordRow(row: unknown): row is PasswordSnapshot {
+  return isRecord(row) && typeof row.password === 'string' && isInteger(row.auth_version);
+}
+
+function authRow(row: unknown): row is AuthUserRecord {
+  return publicRow(row) && isRecord(row) && isInteger(row.auth_version);
+}
+
+function credentialsRow(row: unknown): row is UserCredentialsRecord {
+  return authRow(row) && passwordRow(row);
+}
 
 const LOCK_ADMINISTRATORS =
   'SELECT id = ? AS is_target FROM user WHERE role = ? ORDER BY id LIMIT 2 FOR UPDATE';
@@ -49,8 +84,8 @@ function validateUpdates(
     throw new TypeError('Invalid or empty update fields');
   }
 
-  const roleProvided = Boolean(updates) && Object.hasOwn(updates as UpdateUserInput, 'role');
-  if (roleProvided && !isUserRole((updates as UpdateUserInput).role)) {
+  const roleProvided = updates !== null && updates !== undefined && Object.hasOwn(updates, 'role');
+  if (roleProvided && !isUserRole(updates?.role)) {
     throw new TypeError('Invalid user role');
   }
 }
@@ -70,9 +105,11 @@ async function protectedMutation(
   return database.withTransaction(async ({ query }) => {
     // A locking read observes committed changes even with REPEATABLE READ. Taking
     // admin locks in ID order via the role index, before touching the target, serializes removals.
-    const administrators = (await query(LOCK_ADMINISTRATORS, [id, USER_ROLE.ADMIN])) as {
-      is_target: number;
-    }[];
+    const administrators = readRows(
+      await query(LOCK_ADMINISTRATORS, [id, USER_ROLE.ADMIN]),
+      (row): row is { is_target: number } =>
+        isRecord(row) && (row.is_target === 0 || row.is_target === 1),
+    );
     if (administrators.length === 1 && administrators[0]?.is_target === 1) {
       throw new DomainError('LAST_ADMIN', 'Cannot remove the last administrator');
     }
@@ -104,43 +141,51 @@ export function createUserRepository(
   database: UserDatabase,
 ): UserRepository & AuthUserReader & CredentialReader {
   const { query } = database;
-  async function findBy<T>(sql: string, value: unknown): Promise<T | null> {
-    const rows = (await query(sql, [value])) as T[];
+  async function findBy<T>(
+    sql: string,
+    value: unknown,
+    guard: (row: unknown) => row is T,
+  ): Promise<T | null> {
+    const rows = readRows(await query(sql, [value]), guard);
 
     return rows[0] ?? null;
   }
 
   return {
     async list({ limit, after }: UserPage): Promise<PublicUser[]> {
-      return (await query(LIST_USERS, [after, limit])) as PublicUser[];
+      return readRows(await query(LIST_USERS, [after, limit]), publicRow);
     },
 
     findById(id: UserId): Promise<PublicUser | null> {
-      return findBy(FIND_BY_ID, id);
+      return findBy(FIND_BY_ID, id, publicRow);
     },
 
     findAuthUser(id: UserId): Promise<AuthUserRecord | null> {
-      return findBy(FIND_AUTH_USER, id);
+      return findBy(FIND_AUTH_USER, id, authRow);
     },
 
     findPasswordById(id: UserId): Promise<PasswordSnapshot | null> {
-      return findBy('SELECT password, auth_version FROM user WHERE id = ? LIMIT 1', id);
+      return findBy(
+        'SELECT password, auth_version FROM user WHERE id = ? LIMIT 1',
+        id,
+        passwordRow,
+      );
     },
 
     async replacePassword(id: UserId, version: number, hash: string): Promise<boolean> {
-      const result = (await query(
+      const result = await query(
         'UPDATE user SET password = ?, auth_version = auth_version + 1 WHERE id = ? AND auth_version = ?',
         [hash, id, version],
-      )) as QueryResultHeader;
-      return result.affectedRows === 1;
+      );
+      return readCount(result, 'affectedRows') === 1;
     },
 
     findByUsername(username: string): Promise<PublicUser | null> {
-      return findBy(FIND_BY_USERNAME, username);
+      return findBy(FIND_BY_USERNAME, username, publicRow);
     },
 
     findCredentials(email: string): Promise<UserCredentialsRecord | null> {
-      return findBy(FIND_CREDENTIALS, email);
+      return findBy(FIND_CREDENTIALS, email, credentialsRow);
     },
 
     async create({
@@ -151,15 +196,15 @@ export function createUserRepository(
       email,
       age = 0,
     }: CreateUserInput): Promise<number> {
-      const result = (await translateUserConflict(() =>
+      const result = await translateUserConflict(() =>
         query(
           `INSERT INTO user (username, password, first_name, last_name, email, age, role)
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
           [username, password, first_name, last_name, email, age, registrationRole()],
         ),
-      )) as QueryResultHeader;
+      );
 
-      return result.insertId;
+      return readCount(result, 'insertId');
     },
 
     async update(id: UserId, updates: UpdateUserInput): Promise<boolean> {
@@ -176,11 +221,11 @@ export function createUserRepository(
       const values = entries.map(([, value]) => value);
 
       const mutate = async (execute: QueryFn) => {
-        const result = (await execute(`UPDATE user SET ${assignments.join(', ')} WHERE id = ?`, [
+        const result = await execute(`UPDATE user SET ${assignments.join(', ')} WHERE id = ?`, [
           ...values,
           id,
-        ])) as QueryResultHeader;
-        return result.affectedRows > 0;
+        ]);
+        return readCount(result, 'affectedRows') > 0;
       };
 
       return translateUserConflict(() =>
@@ -192,8 +237,8 @@ export function createUserRepository(
 
     delete(id: UserId): Promise<boolean> {
       return protectedMutation(database, id, async (execute) => {
-        const result = (await execute('DELETE FROM user WHERE id = ?', [id])) as QueryResultHeader;
-        return result.affectedRows > 0;
+        const result = await execute('DELETE FROM user WHERE id = ?', [id]);
+        return readCount(result, 'affectedRows') > 0;
       });
     },
   };
