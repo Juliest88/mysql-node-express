@@ -51,7 +51,7 @@ start: build ## Build and start the production server
 
 # --- Formatting & Static Checks ---
 
-.PHONY: fix format lint architecture api-preflight api-lint deprecated types
+.PHONY: fix format lint architecture conventions api-preflight api-lint deprecated types
 
 fix: ## Auto-fix lint and formatting
 	npm run lint:fix
@@ -62,6 +62,9 @@ format: ## Format all files
 
 lint: ## Check ESLint rules
 	npm run lint
+
+conventions: ## Enforce source filename conventions
+	node scripts/conventions.ts
 
 architecture: ## Validate module layer boundaries
 	npm run architecture
@@ -106,6 +109,7 @@ validate: types ## Run TypeScript, format, lint, architecture, OpenAPI, tests, a
 	npm run format:check
 	npm run lint
 	npm run architecture
+	$(MAKE) conventions
 	npm run api:lint
 	npm run test:deprecated
 	npm audit

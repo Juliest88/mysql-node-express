@@ -10,7 +10,7 @@ import { DomainError } from '../../../shared/models/domain-error.ts';
 import { isRecord, readCount, readRows } from '../../../shared/utils/database-results.ts';
 import type { AuthUserReader, CredentialReader } from '../../auth/services/auth.ports.ts';
 import type { AuthUserRecord, UserCredentialsRecord } from '../../auth/services/auth.types.ts';
-import { isUserRole, USER_ROLE } from '../constants/user-role.ts';
+import { isUserRole, USER_ROLE } from '../constants/user-role.constants.ts';
 import { registrationRole, USER_MUTABLE_FIELDS, USER_PUBLIC_FIELDS } from '../models/user.model.ts';
 import type { CreateUserInput, PublicUser, UpdateUserInput } from '../models/user.types.ts';
 import type { UserRepository } from '../services/user.ports.ts';

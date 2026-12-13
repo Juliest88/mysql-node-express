@@ -1,4 +1,4 @@
-import HttpException from '../../../shared/utils/HttpException.utils.ts';
+import HttpException from '../../../shared/utils/http-exception.utils.ts';
 import type { UserRole } from '../../users/constants/user-role.types.ts';
 import { hasAnyRole } from '../../users/models/user.model.ts';
 import type { AuthUserRecord, TokenClaims } from '../services/auth.types.ts';

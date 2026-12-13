@@ -1,4 +1,4 @@
-import { USER_ROLE } from '../constants/user-role.ts';
+import { USER_ROLE } from '../constants/user-role.constants.ts';
 import type { UserRole } from '../constants/user-role.types.ts';
 import type {
   CreateUserInput,

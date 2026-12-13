@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { type RedisReply, RedisStore } from 'rate-limit-redis';
 import { createClient } from 'redis';
 
-import { RATE_LIMIT_PREFIX, RATE_LIMIT_SCOPES } from '../constants/rate-limit.ts';
+import { RATE_LIMIT_PREFIX, RATE_LIMIT_SCOPES } from '../constants/rate-limit.constants.ts';
 import type { CreateRedisOptions, RedisAdapter, RedisClientFactory } from './redis.types.ts';
 
 const INITIAL_RECONNECT_LIMIT = 5;

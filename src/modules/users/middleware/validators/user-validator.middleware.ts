@@ -6,9 +6,9 @@ import {
   applyEmailRules,
   requireAllowedKeys,
 } from '../../../../shared/middleware/field-rules.ts';
-import { PAGINATION } from '../../constants/pagination.ts';
-import { USER_PROFILE_LIMITS } from '../../constants/user-profile-limits.ts';
-import { USER_ROLE, USER_ROLES } from '../../constants/user-role.ts';
+import { PAGINATION } from '../../constants/pagination.constants.ts';
+import { USER_PROFILE_LIMITS } from '../../constants/user-profile-limits.constants.ts';
+import { USER_ROLE, USER_ROLES } from '../../constants/user-role.constants.ts';
 import {
   USER_CREATE_FIELDS,
   USER_MUTABLE_FIELDS,

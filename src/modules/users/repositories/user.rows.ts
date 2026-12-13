@@ -1,6 +1,6 @@
 import { isInteger, isRecord } from '../../../shared/utils/database-results.ts';
 import type { AuthUserRecord, UserCredentialsRecord } from '../../auth/services/auth.types.ts';
-import { isUserRole } from '../constants/user-role.ts';
+import { isUserRole } from '../constants/user-role.constants.ts';
 import type { PublicUser } from '../models/user.types.ts';
 import type { PasswordSnapshot } from '../services/user.types.ts';
 

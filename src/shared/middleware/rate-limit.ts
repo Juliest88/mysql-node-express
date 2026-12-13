@@ -3,9 +3,9 @@ import { rateLimit } from 'express-rate-limit';
 import type { RedisReply } from 'rate-limit-redis';
 import { RedisStore } from 'rate-limit-redis';
 
-import { RATE_LIMIT_WINDOW_MS } from '../constants/rate-limit.ts';
+import { RATE_LIMIT_WINDOW_MS } from '../constants/rate-limit.constants.ts';
 import { REDIS_RATE_LIMIT_UNAVAILABLE } from '../errors/infrastructure-error.ts';
-import HttpException from '../utils/HttpException.utils.ts';
+import HttpException from '../utils/http-exception.utils.ts';
 import type { RateLimiterOptions, StoreOptions } from './rate-limit.types.ts';
 
 /**

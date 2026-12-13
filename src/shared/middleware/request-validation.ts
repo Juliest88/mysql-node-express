@@ -1,7 +1,7 @@
 import type { Request, RequestHandler } from 'express';
 import { validationResult } from 'express-validator';
 
-import HttpException from '../utils/HttpException.utils.ts';
+import HttpException from '../utils/http-exception.utils.ts';
 
 /** Return the standard HTTP error without selecting or mutating request fields. */
 function requestValidationError(req: Request): HttpException | undefined {

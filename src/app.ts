@@ -13,18 +13,22 @@ import { createLoginAccountLimiter } from './modules/auth/middleware/login-accou
 import { mountAuthRoutes } from './modules/auth/routes/auth.route.ts';
 import { createUserController } from './modules/users/controllers/user.controller.ts';
 import { createUserRouter } from './modules/users/routes/user.route.ts';
-import { JSON_BODY_LIMIT, READINESS_TTL_MS, USERS_PATH } from './shared/constants/http.ts';
+import {
+  JSON_BODY_LIMIT,
+  READINESS_TTL_MS,
+  USERS_PATH,
+} from './shared/constants/http.constants.ts';
 import {
   DEFAULT_REQUEST_LIMIT,
   ENDPOINT_RATE_LIMITS,
   rateLimitPrefix,
   type RateLimitScope,
-} from './shared/constants/rate-limit.ts';
+} from './shared/constants/rate-limit.constants.ts';
 import { createErrorMiddleware } from './shared/middleware/error.middleware.ts';
 import { observeRouterMount } from './shared/middleware/observability.ts';
 import { createRateLimiter } from './shared/middleware/rate-limit.ts';
 import { safeErrorDiagnostics } from './shared/utils/error-diagnostics.utils.ts';
-import HttpException from './shared/utils/HttpException.utils.ts';
+import HttpException from './shared/utils/http-exception.utils.ts';
 
 const noStore: RequestHandler = (_req, res, next) => {
   res.set('Cache-Control', 'no-store');

@@ -1,4 +1,4 @@
-import { DEFAULT_REQUEST_LIMIT } from '../shared/constants/rate-limit.ts';
+import { DEFAULT_REQUEST_LIMIT } from '../shared/constants/rate-limit.constants.ts';
 import type { JwtAlgorithm, NodeEnv } from './config.types.ts';
 
 export const JWT_SECRET_BYTES = {

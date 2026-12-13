@@ -8,7 +8,7 @@ import spec from '../src/config/openapi.json' with { type: 'json' };
 import {
   REFRESH_TOKEN_BYTES,
   REFRESH_TOKEN_PATTERN,
-} from '../src/modules/auth/constants/refresh-token-format.ts';
+} from '../src/modules/auth/constants/refresh-token-format.constants.ts';
 import { createTokenService } from '../src/modules/auth/infrastructure/auth.adapters.ts';
 import { createRefreshTokenRepository } from '../src/modules/auth/repositories/refresh-token.repository.ts';
 import { RefreshTokenService } from '../src/modules/auth/services/refresh-token.service.ts';

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
 import { loadConfig } from '../src/config/index.ts';
-import { USER_ROLE } from '../src/modules/users/constants/user-role.ts';
+import { USER_ROLE } from '../src/modules/users/constants/user-role.constants.ts';
 import { createUserRepository } from '../src/modules/users/repositories/user.repository.ts';
 import { createDatabase } from '../src/shared/db/index.ts';
 import { sql } from '../src/shared/db/sql.ts';

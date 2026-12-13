@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { toUserSession } from '../src/modules/auth/dtos/auth.dto.ts';
-import { isUserRole } from '../src/modules/users/constants/user-role.ts';
+import { isUserRole } from '../src/modules/users/constants/user-role.constants.ts';
 import { toPublicUser } from '../src/modules/users/dtos/user.dto.ts';
 import { hasAnyRole, registrationRole } from '../src/modules/users/models/user.model.ts';
 import type { PublicUser } from '../src/modules/users/models/user.types.ts';

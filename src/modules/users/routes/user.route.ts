@@ -3,7 +3,7 @@ import { Router } from 'express';
 
 import { requireValidRequest } from '../../../shared/middleware/request-validation.ts';
 import type { RequireAuthMiddleware } from '../../auth/middleware/auth.middleware.types.ts';
-import { USER_ROLE } from '../constants/user-role.ts';
+import { USER_ROLE } from '../constants/user-role.constants.ts';
 import type { UserController } from '../controllers/user.controller.types.ts';
 import {
   changePasswordSchema,
@@ -13,7 +13,7 @@ import {
   validateId,
   validateList,
   validateUsername,
-} from '../middleware/validators/userValidator.middleware.ts';
+} from '../middleware/validators/user-validator.middleware.ts';
 
 interface UserRouterDependencies {
   controller: UserController;

@@ -5,7 +5,7 @@ import {
   REFRESH_FAMILY_BYTES,
   REFRESH_TOKEN_BYTES,
   REFRESH_TOKEN_LIFETIME_SECONDS,
-} from '../constants/refresh-token-format.ts';
+} from '../constants/refresh-token-format.constants.ts';
 import type { TokenSigner } from './auth.ports.ts';
 import type { RefreshRepository, RefreshSessions } from './refresh-token.ports.ts';
 import type { RefreshResponse } from './refresh-token.types.ts';

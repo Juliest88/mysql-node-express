@@ -11,7 +11,7 @@ import request from 'supertest';
 
 import spec from '../src/config/openapi.json' with { type: 'json' };
 import { mountApiDocs } from '../src/docs/api-docs.ts';
-import { USER_PROFILE_LIMITS } from '../src/modules/users/constants/user-profile-limits.ts';
+import { USER_PROFILE_LIMITS } from '../src/modules/users/constants/user-profile-limits.constants.ts';
 
 /** Creates an isolated temp directory and schedules cleanup when the test finishes. */
 const createTempDir = (t: TestContext): string => {

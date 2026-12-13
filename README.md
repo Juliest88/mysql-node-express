@@ -150,7 +150,7 @@ sequenceDiagram
 - **Rule Registry:** OpenAPI project checks compose validation rules with `flatMap`; rules return issues rather than mutating a shared error array. Reference traversal remains iterative to avoid recursive stack overflow.
 - **Fail fast and least privilege:** validate configuration early and restrict privileged operations.
 
-See [architecture decisions](docs/architecture.md). Factory functions and object contracts are used instead of an unnecessary class hierarchy. Repository-specific row validators live alongside their SQL adapters in `repositories/*.rows.ts`; services consume validated records through ports, not raw database results.
+See [architecture decisions](docs/architecture.md) and [engineering rules](AGENTS.md). Factory functions and object contracts are used instead of an unnecessary class hierarchy. Repository-specific row validators live alongside their SQL adapters in `repositories/*.rows.ts`; services consume validated records through ports, not raw database results.
 
 ### Project structure
 

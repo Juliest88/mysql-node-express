@@ -1,8 +1,8 @@
 import type { RequestHandler } from 'express';
 import { body, validationResult } from 'express-validator';
 
-import HttpException from '../../../shared/utils/HttpException.utils.ts';
-import { REFRESH_TOKEN_PATTERN } from '../constants/refresh-token-format.ts';
+import HttpException from '../../../shared/utils/http-exception.utils.ts';
+import { REFRESH_TOKEN_PATTERN } from '../constants/refresh-token-format.constants.ts';
 
 export const validateRefreshToken: RequestHandler[] = [
   body('refresh_token')

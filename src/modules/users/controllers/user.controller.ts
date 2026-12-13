@@ -1,9 +1,9 @@
 import type { Request, Response } from 'express';
 import { matchedData } from 'express-validator';
 
-import HttpException from '../../../shared/utils/HttpException.utils.ts';
+import HttpException from '../../../shared/utils/http-exception.utils.ts';
 import type { AuthenticatedRequest } from '../../auth/middleware/auth.middleware.types.ts';
-import { PAGINATION } from '../constants/pagination.ts';
+import { PAGINATION } from '../constants/pagination.constants.ts';
 import { toPublicUser } from '../dtos/user.dto.ts';
 import type {
   ChangePasswordInput,
