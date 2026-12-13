@@ -538,7 +538,9 @@ signals, not the authoritative audit record.
 The CI gate reads waiver policy from the default branch, independently of
 feature-branch history. For PRs targeting the default branch it uses the PR
 base SHA; for pushes to the default branch it uses the previous tip. For
-other branches it uses the remote default-branch tip. Independent approval
+other branches it uses the remote default-branch tip. The baseline script rejects
+unsupported events, malformed event inputs, and missing commit history rather than
+falling back to an untrusted policy. Independent approval
 requires enforced default-branch protection and independent code owners. Merge a policy-only PR containing narrowly scoped waivers before
 submitting the API change; remove obsolete waivers in a later policy-only PR.
 For PR #84, the existing password-policy waiver needs this bootstrap step.

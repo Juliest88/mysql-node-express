@@ -116,3 +116,38 @@ test('missing waiver file in a valid trusted revision produces an empty policy',
   f.git('update-ref', 'refs/remotes/origin/trunk', withoutWaivers);
   f.check({}, 'untrusted', '');
 });
+
+test('unsupported events and malformed environment values are rejected', (t) => {
+  const f = fixture(t);
+  const cases = [
+    [{ EVENT_NAME: 'workflow_dispatch' }, /Unsupported EVENT_NAME/],
+    [{ EVENT_NAME: '' }, /EVENT_NAME is required/],
+    [{ DEFAULT_BRANCH: '' }, /DEFAULT_BRANCH is required/],
+    [{ DEFAULT_BRANCH: 'invalid..branch' }, /Invalid DEFAULT_BRANCH/],
+    [{ PUSH_REF: '' }, /PUSH_REF is required/],
+    [{ PUSH_REF: 'feature' }, /Invalid PUSH_REF/],
+    [{ PUSH_BEFORE_SHA: 'HEAD' }, /Invalid PUSH_BEFORE_SHA/],
+    [{ EVENT_NAME: 'pull_request', PR_BASE_SHA: f.feature }, /PR_BASE_REF is required/],
+    [
+      { EVENT_NAME: 'pull_request', PR_BASE_REF: 'trunk', PR_BASE_SHA: '' },
+      /PR_BASE_SHA is required/,
+    ],
+    [{ RUNNER_TEMP: '' }, /RUNNER_TEMP is required/],
+  ] as const;
+  for (const [overrides, expected] of cases) {
+    const result = f.run(overrides);
+    assert.notEqual(result.status, 0, JSON.stringify(overrides));
+    assert.match(result.stderr, expected);
+  }
+});
+
+test('unknown commit IDs and initial default-branch pushes fail closed', (t) => {
+  const f = fixture(t);
+  const cases: Record<string, string>[] = [
+    { PUSH_BEFORE_SHA: 'f'.repeat(40) },
+    { PUSH_REF: 'refs/heads/trunk', PUSH_BEFORE_SHA: zeroSha },
+  ];
+  for (const overrides of cases) {
+    assert.notEqual(f.run(overrides).status, 0);
+  }
+});
