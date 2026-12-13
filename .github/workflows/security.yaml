@@ -13,11 +13,13 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+
       - name: Semgrep SAST
         run: |
           docker run --rm --entrypoint semgrep -v "$PWD/src:/src:ro" -w /src \
             semgrep/semgrep@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8 \
             scan --metrics off --config p/default --config p/owasp-top-ten --error .
+
       - name: Gitleaks history scan
         run: |
           docker run --rm --entrypoint gitleaks -v "$PWD:/repo:ro" \
@@ -34,12 +36,18 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+
       - name: Compare OpenAPI to PR base
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           git show "$BASE_SHA:src/config/openapi.json" > "$RUNNER_TEMP/openapi-base.json"
+
           docker run --rm --entrypoint oasdiff \
-            -v "$RUNNER_TEMP:/baseline:ro" -v "$PWD/src/config:/revision:ro" \
+            -v "$RUNNER_TEMP:/baseline:ro" \
+            -v "$PWD/src/config:/revision:ro" \
+            -v "$PWD/.github:/policy:ro" \
             tufin/oasdiff@sha256:d4a2f32767f4e8599ebc09355e35a51dc792cd512ed9c71e1b6a99322ba3e211 \
-            breaking /baseline/openapi-base.json /revision/openapi.json --fail-on ERR
+            breaking /baseline/openapi-base.json /revision/openapi.json \
+            --err-ignore /policy/oasdiff-approved-breaking-changes.txt \
+            --fail-on ERR
