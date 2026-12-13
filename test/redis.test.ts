@@ -12,19 +12,17 @@ import { createRedis } from '../src/shared/infrastructure/redis.ts';
 import { createRateLimiter } from '../src/shared/middleware/rate-limit.ts';
 import { createTestApp } from './helpers/api-fixture.ts';
 import { createApp } from './helpers/create-app.ts';
-import { startTestServer } from './helpers/start-test-server.ts';
+import {
+  createFakeDatabase,
+  createTestConfig,
+  startTestServer,
+} from './helpers/start-test-server.ts';
 
 type RedisClientOptions = Parameters<typeof createRedis>[0];
 type ClientFactory = NonNullable<RedisClientOptions['clientFactory']>;
 type ClientFactoryOptions = Parameters<ClientFactory>[0];
-type MainOptions = NonNullable<Parameters<typeof main>[0]>;
-type MainConfig = NonNullable<MainOptions['config']>;
-type MainDatabase = NonNullable<MainOptions['database']>;
-type RedisFactory = NonNullable<MainOptions['redisFactory']>;
 type ShutdownOptions = Parameters<typeof registerShutdownHandlers>[0];
 type ShutdownServer = ShutdownOptions['server'];
-type ShutdownDatabase = NonNullable<ShutdownOptions['database']>;
-type ShutdownRedis = NonNullable<ShutdownOptions['redis']>;
 type ShutdownProcess = ShutdownOptions['processRef'];
 type AppOptions = NonNullable<Parameters<typeof createApp>[0]>;
 
@@ -173,15 +171,16 @@ test('startup connects Redis, checks readiness and closes both dependencies on f
     close: closeRedis,
   };
   const database = {
+    ...createFakeDatabase(),
     ready: async (): Promise<void> => {},
     close: closeDatabase,
   };
 
   await assert.rejects(
     main({
-      config: { redisUrl: 'redis://localhost' } as unknown as MainConfig,
-      database: database as unknown as MainDatabase,
-      redisFactory: (() => injectedRedis) as unknown as RedisFactory,
+      config: { ...createTestConfig(), redisUrl: 'redis://localhost' },
+      database,
+      redisFactory: () => injectedRedis,
     }),
     /Redis unavailable/,
   );
@@ -205,11 +204,12 @@ test('shutdown closes Redis even if database cleanup fails', async (t: TestConte
       },
     } as unknown as ShutdownServer,
     database: {
+      ...createFakeDatabase(),
       close: async (): Promise<void> => {
         throw new Error('DB failed');
       },
-    } as unknown as ShutdownDatabase,
-    redis: { close: closeRedis } as unknown as ShutdownRedis,
+    },
+    redis: { ...createFakeRedis(), close: closeRedis },
     processRef: processRef as unknown as ShutdownProcess,
   });
   t.after(cleanup);
@@ -340,8 +340,8 @@ test('invalid Redis counters prevent startup', async () => {
   const redis = probeRedis(() => [1, 5000]);
   await assert.rejects(
     main({
-      config: { redisUrl: 'redis://fixture.invalid' } as MainConfig,
-      database: { ready: async () => {}, close: async () => {} } as MainDatabase,
+      config: { ...createTestConfig(), redisUrl: 'redis://fixture.invalid' },
+      database: createFakeDatabase(),
       redisFactory: () => redis,
     }),
     /Invalid Redis readiness/,
