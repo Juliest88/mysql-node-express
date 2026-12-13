@@ -15,3 +15,13 @@
   Distinguish unit/API coverage from integration and end-to-end evidence.
 - Consider property-based or mutation tests when justified by risk, not as
   mandatory new dependencies for every change.
+
+## CI policy regression tests
+
+Exercise the actual baseline-generation script against temporary Git repositories
+with different API and waiver revisions. Cover PR targets, default and feature
+pushes, new branches, absent waiver files, invalid metadata and unavailable
+history. Verify both generated files and failure exit status. These tests do
+not replace verification of GitHub branch protections or independent reviewers.
+Report shell-script behavior separately from the native TypeScript source
+coverage gate.

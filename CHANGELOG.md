@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### Security and resilience
+
+- Require an independent login-account HMAC secret; validate database adapter results at the persistence boundary.
+- Enforce the minimum 15-character password policy on new credentials, retain legacy login compatibility, and persist security audit events transactionally.
+- Require authenticated TLS Redis in production and exercise rate-limit operations in readiness checks. Keep concurrent readiness checks bounded and share in-flight checks.
+- Select compatibility baselines separately from trusted waiver policy; reject invalid event metadata and missing commit history. Cover the shared CI helper with regression tests and CODEOWNERS.
+
+### Engineering and delivery
+
+- Added repository-wide engineering, testing, security, performance, refactoring, API design and review standards.
+- Configure Greptile to review against those standards without automatic approval.
+- Build a non-root distroless runtime and retain the pinned CI security checks.
+
+See [deployment guidance](README.md#security) and [verification records](docs/verification.md). The current production Redis requirements supersede the earlier single-instance memory-mode guidance below.
+
 ## [3.0.0]
 
 ### Breaking changes

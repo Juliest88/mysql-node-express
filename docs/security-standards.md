@@ -20,3 +20,11 @@ protections are enforced.
 
 Review threat paths, failure behavior and actual authorization coverage. Do not
 disable checks or introduce permissive fallback behavior for convenience.
+
+For the API compatibility gate, keep the comparison revision and trusted waiver
+revision separate. Reject unsupported events, malformed references and missing
+commit history. Do not assume a read-only oasdiff mount establishes the
+provenance of generated inputs. Protect CODEOWNERS itself, the workflow,
+the baseline helper and the waiver file; use independently approved policy-only
+changes and enforce review on the default branch. See
+[policy approvals](../README.md#compatibility-policy-approvals).

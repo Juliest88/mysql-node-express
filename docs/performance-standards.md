@@ -17,3 +17,11 @@ reconciliation. Avoid speculative caching and parallelism without a measured nee
 
 Load tests must use disposable infrastructure and controlled traffic. Report
 measured improvements separately from hypotheses.
+
+## Dependency readiness
+
+Preserve the existing bounded dependency deadlines and shared in-flight readiness
+checks. Readiness may exercise Redis quota scripts and MySQL schema checks; use
+`/live` for process liveness, not as proof that dependencies are ready. Benchmark
+readiness separately from business endpoints and account for rate-limit failures
+when interpreting throughput and latency.

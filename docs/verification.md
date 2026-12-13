@@ -1,6 +1,43 @@
 # Verification record
 
-## JavaScript v2.0.0 — tooling maintenance
+## TypeScript development branch — compatibility policy and review standards
+
+Local verification on December 13, 2026 at commit
+[`8eae911`](https://github.com/Juliest88/mysql-node-express/commit/8eae911)
+(`julie/greptile-configuration`):
+
+| Check                                         | Result                                           |
+| --------------------------------------------- | ------------------------------------------------ |
+| Unit/API and tooling regression tests         | 247/247 passed                                   |
+| Compatibility baseline tests (included above) | 9/9 passed                                       |
+| Source line / branch / function coverage      | 100% / 100% / 100%                               |
+| Architecture scanner                          | 65 source modules passed                         |
+| Dependency Cruiser                            | 85 modules, 232 dependencies; no violations      |
+| Architecture parity fixtures                  | 16/16 passed                                     |
+| TypeScript, ESLint, Prettier, OpenAPI         | Passed                                           |
+| Knip and naming conventions                   | Passed                                           |
+| jscpd                                         | 0.15% duplicated lines; two existing test clones |
+| Root npm audit                                | 0 reported vulnerabilities                       |
+
+Commands executed:
+
+```bash
+make verify
+make architecture-parity
+make dead-code
+make duplicates
+make conventions
+```
+
+These are local results, not a claim about every commit, shell coverage or
+production security. Real MySQL/Redis integration, image smoke tests and remote
+security scanners were not rerun as part of this local verification. CI is
+responsible for the broader suite; consult its exact commit results. Independent
+code-owner review and branch-protection enforcement were not verified.
+
+## Historical records
+
+### JavaScript v2.0.0 — tooling maintenance
 
 Local verification on December 10, 2026, after the final coverage runner refactor:
 
@@ -31,7 +68,7 @@ make validate && make quality && make types && make integration
 
 Coverage is restricted to application JavaScript files under `src/`. The gate also rejects missing source files. Coverage and dependency audits are not proof of security or correctness.
 
-## Tooling changes
+### Tooling changes (v2.0.0)
 
 - Locked tooling installation via `npm ci --prefix tools`.
 - Shared coverage thresholds, full source inventory, isolated report profiles and stale artifact cleanup.
@@ -41,7 +78,7 @@ Coverage is restricted to application JavaScript files under `src/`. The gate al
 - Node type declarations are aligned to major version 24 in both dependency trees; the tooling compiler remains at TypeScript 6.0.3. The application remains JavaScript.
 - Dependabot checks both dependency trees and excludes incompatible major upgrades for these tools.
 
-## Verification scope
+### Verification scope (v2.0.0)
 
 The results above come from the supplied local test output, not a new run against archive commit `46541f704829a76134059c6e280fa23415a259bb`. The remote CI status, Docker build and extended analysis after the final coverage changes have not been independently verified here. Earlier extended analysis passed before the final coverage changes. The original release baseline had 116 unit/API tests and one MySQL integration test.
 
@@ -59,9 +96,9 @@ See [GitHub Actions](https://github.com/Juliest88/mysql-node-express/actions) fo
 
 ## Reviewing scanner findings
 
-- The OpenAPI default is Bearer authentication. Registration, login, refresh,
-  liveness, and readiness intentionally declare `security: []`. Refresh
-  authenticates the request using a refresh token in the JSON body. A check
+- The OpenAPI default is Bearer authentication. Registration, login, refresh, logout,
+  liveness, and readiness intentionally declare `security: []`. Refresh and logout
+  authenticate the request using a refresh token in the JSON body. A check
   that requires a non-empty Bearer policy on every operation can still flag
   these intentional exceptions.
 - Review SQL alerts at the callers: repositories bind values, user updates

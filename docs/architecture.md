@@ -12,7 +12,7 @@
 - API versioning: `/api/v1` remains stable; security-driven authorization changes are documented in README. Mark retired operations with `deprecated: true`, an `x-replacement` policy, a removal plan and client communication. No current operation is arbitrarily marked deprecated.
 - The TypeScript-based architecture scanner and Dependency Cruiser both run in CI. Dependency Cruiser checks layers, forbidden packages, module resolution, and runtime cycles. The parity fixtures keep both tools honest about type imports and report gaps separately. The existing scanner remains required: Dependency Cruiser does not reliably distinguish inline type specifiers from declarations, flag computed imports or absolute specifiers, or flag every import-free file in an unknown layer.
 
-- TypeScript: application modules are checked with strict NodeNext settings and compile to ESM for deployment. Node 24 runs the TypeScript test suite directly so coverage measures the original source. Tooling scripts have a separate type-check config. The integration suite has strict types; the unit and API fixture suite is verified by execution. SQL migrations and OpenAPI JSON are copied unchanged into the build.
+- TypeScript: application modules are checked with strict NodeNext settings and compile to ESM for deployment. Node 24 runs the TypeScript test suite directly so coverage measures the original source. Tooling scripts have a separate type-check config. Application, tooling, unit/API tests and integration tests are type-checked with separate TypeScript configurations; tests also verify runtime behavior. SQL migrations and OpenAPI JSON are copied unchanged into the build.
 
 ### SQL construction boundary
 
@@ -33,3 +33,15 @@ Database grants must be provisioned and verified separately.
 Four rule-specific Semgrep annotations document the two validated application
 adapter calls, the prepared migration metadata executor, and the trusted migration
 file executor. No scanner rule or source file is excluded globally.
+
+### CI compatibility boundary
+
+`.github/workflows/security.yaml` provides event metadata and full Git history to
+`scripts/api-compatibility-baseline.sh`. The helper validates the metadata and
+commit references, selects the comparison baseline independently of the
+default-branch waiver policy, and writes the two inputs consumed by oasdiff.
+`test/api-compatibility-baseline.test.ts` exercises the actual script against
+temporary Git repositories. The helper and workflow both require independent
+code-owner review; see [policy approvals](../README.md#compatibility-policy-approvals).
+The read-only container mount protects the inputs from container writes, not
+from an untrusted producer.
