@@ -1,0 +1,45 @@
+{
+  "files": [
+    {
+      "path": "AGENTS.md",
+      "description": "Shared engineering rules and standards index"
+    },
+    {
+      "path": "docs/architecture.md",
+      "description": "Authoritative architecture boundaries and invariants"
+    },
+    {
+      "path": "docs/engineering-standards.md",
+      "description": "Engineering standards"
+    },
+    {
+      "path": "docs/code-review-guidelines.md",
+      "description": "Code review guidelines"
+    },
+    {
+      "path": "docs/refactoring-guidelines.md",
+      "description": "Refactoring guidelines"
+    },
+    {
+      "path": "docs/testing-standards.md",
+      "description": "Testing standards"
+    },
+    {
+      "path": "docs/security-standards.md",
+      "description": "Security standards"
+    },
+    {
+      "path": "docs/performance-standards.md",
+      "description": "Performance standards"
+    },
+    {
+      "path": "docs/api-design-standards.md",
+      "description": "Api design standards"
+    },
+    {
+      "path": "src/config/openapi.json",
+      "description": "Public API contract",
+      "scope": ["src/**", "integration/**", "test/**"]
+    }
+  ]
+}

@@ -554,3 +554,9 @@ image on Debian 13. npm and build tools stay in the build stages. The final
 container intentionally has no shell or package manager. Operational commands
 must use Node directly, and the healthcheck uses exec form. Keep both build
 and runtime base digests updated.
+
+## Engineering review standards
+
+[AGENTS.md](AGENTS.md) indexes the shared engineering and review standards.
+The version-controlled [.greptile configuration](.greptile/config.json) uses
+the same documents for PR reviews; no automatic approval is enabled.

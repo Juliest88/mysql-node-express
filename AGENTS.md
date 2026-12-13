@@ -1,7 +1,21 @@
 # Engineering rules
 
 These rules apply to application code, tests, scripts and AI-assisted contributions.
-Read the architecture decisions in docs/architecture.md before changing boundaries.
+Read [architecture decisions](docs/architecture.md) before changing boundaries.
+Use the following version-controlled standards as the shared source of truth:
+
+- [Engineering standards](docs/engineering-standards.md)
+- [Code review guidelines](docs/code-review-guidelines.md)
+- [Refactoring guidelines](docs/refactoring-guidelines.md)
+- [Testing standards](docs/testing-standards.md)
+- [Security standards](docs/security-standards.md)
+- [Performance standards](docs/performance-standards.md)
+- [API design standards](docs/api-design-standards.md)
+
+Mandatory rules protect correctness, security, compatibility and established
+architecture. Recommended practices require a concrete benefit. Context-dependent
+decisions require evidence and trade-off analysis. Prefer the existing architecture
+over generic advice; resolve contradictory requirements explicitly.
 
 ## Structure and naming
 
