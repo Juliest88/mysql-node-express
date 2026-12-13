@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto';
 
 import { matchedData } from 'express-validator';
 
+import { rateLimitPrefix } from '../../../shared/constants/rate-limit.ts';
 import { createRateLimiter } from '../../../shared/middleware/rate-limit.ts';
 import type { LoginInput } from '../services/auth.types.ts';
 
@@ -17,7 +18,7 @@ export function createLoginAccountLimiter({ secret, redis, skip }: LoginAccountL
   return createRateLimiter({
     limit: 5,
     windowMs: 5 * 60_000,
-    prefix: 'ratelimit:login-account:',
+    prefix: rateLimitPrefix('login-account'),
     identifier: 'login-account',
     skip,
     redis,

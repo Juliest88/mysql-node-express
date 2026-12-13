@@ -78,7 +78,12 @@ export function createUserController(
       const { id } = matchedData<{ id: number }>(req, { locations: ['params'] });
       const { id: actorId } = currentAccount(req);
       const changes = matchedUserBody<UpdateUserInput>(req);
-      const user = await service.adminUpdate(actorId, id, changes);
+      const user = await service.adminUpdate(
+        actorId,
+        id,
+        changes,
+        res.getHeader('X-Request-ID') as string | undefined,
+      );
       logger.info('Security audit', {
         event: 'admin.user.updated',
         actorId,
@@ -98,7 +103,12 @@ export function createUserController(
     async changePassword(req: AuthenticatedRequest, res: Response): Promise<void> {
       const { id, auth_version } = currentAccount(req);
       const input = matchedUserBody<ChangePasswordInput>(req);
-      await service.changePassword(id, auth_version, input);
+      await service.changePassword(
+        id,
+        auth_version,
+        input,
+        res.getHeader('X-Request-ID') as string | undefined,
+      );
       logger.info('Security audit', {
         event: 'user.password.changed',
         actorId: id,
@@ -111,7 +121,7 @@ export function createUserController(
     async remove(req: AuthenticatedRequest, res: Response): Promise<void> {
       const { id } = matchedData<{ id: number }>(req, { locations: ['params'] });
       const { id: actorId } = currentAccount(req);
-      await service.adminRemove(actorId, id);
+      await service.adminRemove(actorId, id, res.getHeader('X-Request-ID') as string | undefined);
       logger.info('Security audit', {
         event: 'admin.user.deleted',
         actorId,

@@ -11,6 +11,7 @@ import { createUserRepository } from '../src/modules/users/repositories/user.rep
 import { main } from '../src/server.ts';
 import { createDatabase } from '../src/shared/db/index.ts';
 import { sql } from '../src/shared/db/sql.ts';
+import { InfrastructureError } from '../src/shared/errors/infrastructure-error.ts';
 
 const PASSWORD = 'fixture-password-123!';
 
@@ -184,4 +185,31 @@ test('rotation rejects a refresh token that expires between its locking read and
       await database.query(sql`SELECT used FROM refresh_tokens WHERE token_hash = ${replacement}`),
       [],
     );
+  }));
+
+test('committed refresh rotation is reconciled after a lost acknowledgement without accepting reuse', async () =>
+  withRegisteredUser(async ({ api, database, email }) => {
+    const { body } = await api
+      .post('/api/v1/users/login')
+      .send({ email, password: PASSWORD })
+      .expect(200);
+    const original = createHash('sha256')
+      .update(body.refresh_token as string)
+      .digest();
+    const replacement = randomBytes(32);
+    const repository = createRefreshTokenRepository({
+      query: database.query,
+      async withTransaction(work) {
+        await database.withTransaction(work);
+        throw new InfrastructureError(
+          'DB_COMMAND_TIMEOUT',
+          'simulated lost acknowledgement after commit',
+        );
+      },
+    });
+    const rotated = await repository.rotate(original, replacement);
+    assert.ok(rotated);
+    const ordinary = createRefreshTokenRepository(database);
+    assert.equal(await ordinary.rotate(original, randomBytes(32)), null);
+    assert.equal(await ordinary.rotate(replacement, randomBytes(32)), null);
   }));

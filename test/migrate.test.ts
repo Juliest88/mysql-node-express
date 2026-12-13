@@ -65,6 +65,11 @@ const ROLE_INDEX_MIGRATION = {
   checksum: readMigrationChecksum('007-index-user-role.sql'),
 };
 
+const AUDIT_MIGRATION = {
+  version: '008-audit-events',
+  checksum: readMigrationChecksum('008-audit-events.sql'),
+};
+
 const LEGACY_ROLE = {
   type: "enum('Admin','SuperUser')",
   defaultValue: 'SuperUser',
@@ -175,6 +180,7 @@ test('legacy migration adds missing timestamps and is repeatable', async () => {
     REFRESH_MIGRATION,
     ...ROLE_MIGRATIONS,
     ROLE_INDEX_MIGRATION,
+    AUDIT_MIGRATION,
   ]);
   assert.equal(statements.filter((sql) => sql.startsWith('ALTER TABLE')).length, 6);
   assert.equal(statements.filter((sql) => sql.includes('RELEASE_LOCK')).length, 2);
@@ -311,6 +317,7 @@ test('migration records a credential version column left by an interrupted prior
     REFRESH_MIGRATION,
     ...ROLE_MIGRATIONS,
     ROLE_INDEX_MIGRATION,
+    AUDIT_MIGRATION,
   ]);
 });
 
@@ -367,7 +374,12 @@ test('migration resumes completed role DDL without replaying it', async () => {
 
     assert.equal(statements.filter((sql) => sql.includes('MODIFY COLUMN role')).length, rerunCount);
     assert.equal(statements.filter((sql) => sql.includes('@@SESSION.sql_mode')).length, rerunCount);
-    assert.deepEqual(history, [...BASELINE_HISTORY, ...ROLE_MIGRATIONS, ROLE_INDEX_MIGRATION]);
+    assert.deepEqual(history, [
+      ...BASELINE_HISTORY,
+      ...ROLE_MIGRATIONS,
+      ROLE_INDEX_MIGRATION,
+      AUDIT_MIGRATION,
+    ]);
   }
 });
 
@@ -430,7 +442,7 @@ test('role index migration resumes an already-applied DDL and preserves history'
   await migrate(connection, TEST_DB);
 
   assert.ok(!statements.some((sql) => sql.includes('ADD INDEX ix_user_role_id')));
-  assert.deepEqual(history, [...before, ROLE_INDEX_MIGRATION]);
+  assert.deepEqual(history, [...before, ROLE_INDEX_MIGRATION, AUDIT_MIGRATION]);
 });
 
 test('role index migration detects a conflicting index or missing recorded index', async () => {
@@ -464,7 +476,7 @@ test('role index migration detects a conflicting index or missing recorded index
     assert.deepEqual(history, before);
   }
 
-  const applied = [...before, ROLE_INDEX_MIGRATION];
+  const applied = [...before, ROLE_INDEX_MIGRATION, AUDIT_MIGRATION];
   const missing = createMigrationFixture(applied, FINAL_ROLE);
   missing.names.push('created_at', 'updated_at', 'auth_version');
   await assert.rejects(migrate(missing.connection, TEST_DB), /role index missing or invalid/);

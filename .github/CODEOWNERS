@@ -1,0 +1,4 @@
+# Add an independent maintainer with write access before enforcing required reviews.
+/.github/CODEOWNERS @Juliest88
+/.github/workflows/ @Juliest88
+/.github/oasdiff-approved-breaking-changes.txt @Juliest88

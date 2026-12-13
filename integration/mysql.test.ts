@@ -313,3 +313,63 @@ test('MySQL binds SQL-like input as literal data and protects other rows', () =>
       await Promise.all(created.map((id) => repo.delete(id)));
     }
   }));
+
+test('audit insert failure rolls back the password mutation; successful audit is durable', () =>
+  withDatabase(async (db) => {
+    const repo = createUserRepository(db);
+    const username = `it_${randomUUID().slice(0, 16)}`;
+    const requestId = randomUUID();
+    const id = await repo.create({
+      username,
+      email: `${username}@example.com`,
+      first_name: 'Audit',
+      last_name: 'Fixture',
+      password: INITIAL_HASH,
+    });
+    try {
+      const failureRepo = createUserRepository({
+        query: db.query,
+        withTransaction: (work) =>
+          db.withTransaction(({ query }) =>
+            work({
+              query: async (statement) => {
+                if (statement.text.startsWith('INSERT INTO audit_events'))
+                  throw new Error('simulated audit failure');
+                return query(statement);
+              },
+            }),
+          ),
+      });
+      const before = await repo.findPasswordById(id);
+      assert.ok(before);
+      await assert.rejects(
+        failureRepo.replacePassword(id, before.auth_version, CHANGED_HASH, requestId),
+        /simulated audit failure/,
+      );
+      assert.deepEqual(await repo.findPasswordById(id), before);
+      assert.deepEqual(
+        await db.query(sql`SELECT id FROM audit_events WHERE request_id = ${requestId}`),
+        [],
+      );
+      assert.equal(
+        await repo.replacePassword(id, before.auth_version, CHANGED_HASH, requestId),
+        true,
+      );
+      await repo.delete(id);
+      const rows = await db.query(
+        sql`SELECT actor_id, target_id, event_type, changed_fields, request_id FROM audit_events WHERE request_id = ${requestId}`,
+      );
+      assert.ok(Array.isArray(rows));
+      assert.equal(rows.length, 1);
+      assert.deepEqual(rows[0], {
+        actor_id: id,
+        target_id: id,
+        event_type: 'user.password.changed',
+        changed_fields: ['password'],
+        request_id: requestId,
+      });
+    } finally {
+      await repo.delete(id);
+      await db.query(sql`DELETE FROM audit_events WHERE request_id = ${requestId}`);
+    }
+  }));

@@ -131,6 +131,18 @@ async function protectedMutation(
   });
 }
 
+async function recordAudit(
+  query: QueryFn,
+  actorId: UserId,
+  targetId: UserId,
+  event: 'admin.user.updated' | 'admin.user.deleted' | 'user.password.changed',
+  fields: readonly string[],
+  requestId?: string,
+): Promise<void> {
+  await query(sql`INSERT INTO audit_events (actor_id, target_id, event_type, changed_fields, request_id)
+    VALUES (${actorId}, ${targetId}, ${event}, ${JSON.stringify(fields)}, ${requestId ?? null})`);
+}
+
 async function translateUserConflict<T>(operation: () => Promise<T>): Promise<T> {
   try {
     return await operation();
@@ -190,11 +202,20 @@ export function createUserRepository(
       );
     },
 
-    async replacePassword(id: UserId, version: number, hash: string): Promise<boolean> {
-      const result = await query(
-        sql`UPDATE user SET password = ${hash}, auth_version = auth_version + 1 WHERE id = ${id} AND auth_version = ${version}`,
-      );
-      return readCount(result, 'affectedRows') === 1;
+    async replacePassword(
+      id: UserId,
+      version: number,
+      hash: string,
+      requestId?: string,
+    ): Promise<boolean> {
+      return database.withTransaction(async ({ query: execute }) => {
+        const result = await execute(
+          sql`UPDATE user SET password = ${hash}, auth_version = auth_version + 1 WHERE id = ${id} AND auth_version = ${version}`,
+        );
+        if (readCount(result, 'affectedRows') !== 1) return false;
+        await recordAudit(execute, id, id, 'user.password.changed', ['password'], requestId);
+        return true;
+      });
     },
 
     findByUsername(username: string): Promise<PublicUser | null> {
@@ -226,7 +247,12 @@ export function createUserRepository(
       return readCount(result, 'insertId');
     },
 
-    async update(id: UserId, updates: UpdateUserInput, actorId?: UserId): Promise<boolean> {
+    async update(
+      id: UserId,
+      updates: UpdateUserInput,
+      actorId?: UserId,
+      requestId?: string,
+    ): Promise<boolean> {
       const entries: UpdateEntry[] = Object.entries(updates ?? {}).filter(
         ([, value]) => value !== undefined,
       );
@@ -240,7 +266,18 @@ export function createUserRepository(
 
       const mutate = async (execute: QueryFn) => {
         const result = await execute(sql`UPDATE user SET ${sqlList(assignments)} WHERE id = ${id}`);
-        return readCount(result, 'affectedRows') > 0;
+        const changed = readCount(result, 'affectedRows') > 0;
+        if (changed && actorId !== undefined) {
+          await recordAudit(
+            execute,
+            actorId,
+            id,
+            'admin.user.updated',
+            entries.map(([key]) => key),
+            requestId,
+          );
+        }
+        return changed;
       };
 
       const protectsAdmin = updates.role !== undefined && updates.role !== USER_ROLE.ADMIN;
@@ -251,13 +288,16 @@ export function createUserRepository(
       );
     },
 
-    delete(id: UserId, actorId?: UserId): Promise<boolean> {
+    delete(id: UserId, actorId?: UserId, requestId?: string): Promise<boolean> {
       return protectedMutation(
         database,
         id,
         async (execute) => {
           const result = await execute(sql`DELETE FROM user WHERE id = ${id}`);
-          return readCount(result, 'affectedRows') > 0;
+          const changed = readCount(result, 'affectedRows') > 0;
+          if (changed && actorId !== undefined)
+            await recordAudit(execute, actorId, id, 'admin.user.deleted', [], requestId);
+          return changed;
         },
         actorId,
       );

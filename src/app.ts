@@ -13,6 +13,7 @@ import { createLoginAccountLimiter } from './modules/auth/middleware/login-accou
 import { mountAuthRoutes } from './modules/auth/routes/auth.route.ts';
 import { createUserController } from './modules/users/controllers/user.controller.ts';
 import { createUserRouter } from './modules/users/routes/user.route.ts';
+import { rateLimitPrefix, type RateLimitScope } from './shared/constants/rate-limit.ts';
 import { createErrorMiddleware } from './shared/middleware/error.middleware.ts';
 import { observeRouterMount } from './shared/middleware/observability.ts';
 import type { Observability } from './shared/middleware/observability.types.ts';
@@ -46,7 +47,6 @@ const REGISTER_RATE_LIMIT = 5;
 const REFRESH_RATE_LIMIT = 20;
 const LOGOUT_RATE_LIMIT = 20;
 const USERS_PATH = '/api/v1/users';
-type RateLimitScope = 'global' | 'login' | 'register' | 'refresh' | 'logout' | 'authenticated';
 
 const noStore: RequestHandler = (_req, res, next) => {
   res.set('Cache-Control', 'no-store');
@@ -195,7 +195,7 @@ export function createApp({
     createRateLimiter({
       limit,
       skip: () => disableRateLimit,
-      prefix: `ratelimit:${name}:`,
+      prefix: rateLimitPrefix(name),
       identifier: name,
       keyGenerator,
       redis,

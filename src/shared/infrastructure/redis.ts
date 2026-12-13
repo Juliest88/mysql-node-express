@@ -1,4 +1,9 @@
+import { randomUUID } from 'node:crypto';
+
+import { type RedisReply, RedisStore } from 'rate-limit-redis';
 import { createClient } from 'redis';
+
+import { RATE_LIMIT_PREFIX, RATE_LIMIT_SCOPES } from '../constants/rate-limit.ts';
 
 const INITIAL_RECONNECT_LIMIT = 5;
 const BASE_RECONNECT_DELAY_MS = 100;
@@ -89,7 +94,27 @@ export function createRedis({
       await client.connect();
       connectedOnce = true;
     },
-    ready: (): Promise<string> => commands.ping(),
+    async ready(): Promise<string> {
+      const pong = await commands.ping();
+      // Probe the actual limiter scripts, not just connectivity. Unique keys expire
+      // automatically and cannot collide with IP, account digest or numeric user keys.
+      const store = new RedisStore({
+        prefix: RATE_LIMIT_PREFIX,
+        sendCommand: (...args): Promise<RedisReply> =>
+          commands.sendCommand(args) as Promise<RedisReply>,
+      });
+      await store.init({ windowMs: 5_000 } as Parameters<RedisStore['init']>[0]);
+      const probeId = randomUUID();
+      await Promise.all(
+        RATE_LIMIT_SCOPES.map(async (scope) => {
+          const key = `${scope}:readiness:${probeId}`;
+          // Exercise SET/PTTL on the first hit and INCR/PTTL on the second.
+          await store.increment(key);
+          await store.increment(key);
+        }),
+      );
+      return pong;
+    },
     sendCommand: (args: string[]): Promise<unknown> => commands.sendCommand(args),
     async close(): Promise<void> {
       if (client.isOpen) {

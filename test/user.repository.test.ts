@@ -196,7 +196,7 @@ describe('userRepository', () => {
 
     test('binds atomic password changes guarded by the verified version', async () => {
       const credential = { password: 'old-hash', auth_version: 7 };
-      const { repository, calls } = createHarness({
+      const { repository, calls, txCalls } = createHarness({
         query: (sql, params) => {
           if (sql.startsWith('SELECT')) return [credential];
           return { affectedRows: params?.[2] === 7 ? 1 : 0 };
@@ -209,9 +209,15 @@ describe('userRepository', () => {
 
       assert.deepEqual(calls, [
         { sql: 'SELECT password, auth_version FROM user WHERE id = ? LIMIT 1', params: [2] },
+      ]);
+      assert.deepEqual(txCalls, [
         {
           sql: 'UPDATE user SET password = ?, auth_version = auth_version + 1 WHERE id = ? AND auth_version = ?',
           params: ['new-hash', 2, 7],
+        },
+        {
+          sql: 'INSERT INTO audit_events (actor_id, target_id, event_type, changed_fields, request_id)\n    VALUES (?, ?, ?, ?, ?)',
+          params: [2, 2, 'user.password.changed', '["password"]', null],
         },
         {
           sql: 'UPDATE user SET password = ?, auth_version = auth_version + 1 WHERE id = ? AND auth_version = ?',
@@ -358,4 +364,35 @@ describe('userRepository', () => {
       );
     });
   });
+});
+
+test('privileged mutations record only metadata in the same transaction, never on a miss', async () => {
+  const { repository, calls, txCalls } = createHarness({
+    query: () => assert.fail('Privileged mutation escaped transaction'),
+    txQuery: (text, params) => {
+      if (text.includes('AS is_target')) return [{ is_target: 0 }];
+      if (text.startsWith('SELECT role')) return [{ role: USER_ROLE.ADMIN }];
+      if (text.startsWith('INSERT INTO audit_events')) return { affectedRows: 1 };
+      return { affectedRows: params?.includes(999) ? 0 : 1 };
+    },
+  });
+  assert.equal(
+    await repository.update(2, { password: 'fixture-hash', age: 40 }, 1, 'request-one'),
+    true,
+  );
+  assert.equal(await repository.update(999, { age: 40 }, 1), false);
+  assert.equal(await repository.delete(2, 1, 'request-two'), true);
+  assert.equal(await repository.delete(999, 1), false);
+  assert.equal(await repository.replacePassword(2, 7, 'fixture-hash', 'request-three'), true);
+  const audits = txCalls.filter((call) => call.sql.startsWith('INSERT INTO audit_events'));
+  assert.deepEqual(
+    audits.map((call) => call.params),
+    [
+      [1, 2, 'admin.user.updated', '["password","age"]', 'request-one'],
+      [1, 2, 'admin.user.deleted', '[]', 'request-two'],
+      [2, 2, 'user.password.changed', '["password"]', 'request-three'],
+    ],
+  );
+  assert.equal(calls.length, 0);
+  assert.doesNotMatch(JSON.stringify(audits), /fixture-hash/);
 });

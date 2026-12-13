@@ -21,8 +21,10 @@ const DB_COMMAND_TIMEOUT = 'DB_COMMAND_TIMEOUT';
 const SCHEMA_PROBE = sql`SELECT user.id, user.username, user.password, user.first_name, user.last_name,
     user.email, user.role, user.age, user.created_at, user.updated_at, user.auth_version,
     refresh_tokens.token_hash, refresh_tokens.family_id, refresh_tokens.user_id,
-    refresh_tokens.auth_version, refresh_tokens.expires_at, refresh_tokens.used
-   FROM user CROSS JOIN refresh_tokens LIMIT 0`;
+    refresh_tokens.auth_version, refresh_tokens.expires_at, refresh_tokens.used,
+    audit_events.id, audit_events.actor_id, audit_events.target_id, audit_events.event_type,
+    audit_events.changed_fields, audit_events.request_id, audit_events.created_at
+   FROM user CROSS JOIN refresh_tokens CROSS JOIN audit_events LIMIT 0`;
 
 const ROLE_SCHEMA_PROBE = sql`
   SELECT 1 AS ready

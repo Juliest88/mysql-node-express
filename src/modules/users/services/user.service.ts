@@ -96,25 +96,31 @@ export class UserService implements UserUseCases {
     authMetrics?.registered();
   }
 
-  async adminUpdate(actorId: UserId, id: UserId, changes: UpdateUserInput): Promise<PublicUser> {
+  async adminUpdate(
+    actorId: UserId,
+    id: UserId,
+    changes: UpdateUserInput,
+    requestId?: string,
+  ): Promise<PublicUser> {
     requireActorId(actorId);
     if (actorId === id && changes.role === USER_ROLE.MEMBER) {
       throw new DomainError('SELF_ADMIN_CHANGE', 'Administrators cannot demote themselves');
     }
 
-    return this.#persistUpdates(id, await this.#buildUpdates(changes), actorId);
+    return this.#persistUpdates(id, await this.#buildUpdates(changes), actorId, requestId);
   }
 
   async #persistUpdates(
     id: UserId,
     updates: UpdateUserInput,
     actorId?: UserId,
+    requestId?: string,
   ): Promise<PublicUser> {
     if (Object.keys(updates).length === 0) {
       throw new DomainError('INVALID_USER_UPDATE', 'No update fields provided');
     }
 
-    assertFound(await this.#deps.repository.update(id, updates, actorId));
+    assertFound(await this.#deps.repository.update(id, updates, actorId, requestId));
     return this.byId(id);
   }
 
@@ -128,7 +134,12 @@ export class UserService implements UserUseCases {
     return this.#persistUpdates(id, updates);
   }
 
-  async changePassword(id: UserId, version: number, input: ChangePasswordInput): Promise<void> {
+  async changePassword(
+    id: UserId,
+    version: number,
+    input: ChangePasswordInput,
+    requestId?: string,
+  ): Promise<void> {
     const { repository, passwords } = this.#deps;
     const snapshot = await repository.findPasswordById(id);
     if (
@@ -139,17 +150,17 @@ export class UserService implements UserUseCases {
     }
 
     const hash = await passwords.hash(input.password);
-    if (!(await repository.replacePassword(id, version, hash))) {
+    if (!(await repository.replacePassword(id, version, hash, requestId))) {
       throw new DomainError('INVALID_CREDENTIALS', 'Invalid credentials');
     }
   }
 
-  async adminRemove(actorId: UserId, id: UserId): Promise<void> {
+  async adminRemove(actorId: UserId, id: UserId, requestId?: string): Promise<void> {
     requireActorId(actorId);
     if (actorId === id) {
       throw new DomainError('SELF_ADMIN_CHANGE', 'Administrators cannot delete themselves');
     }
 
-    assertFound(await this.#deps.repository.delete(id, actorId));
+    assertFound(await this.#deps.repository.delete(id, actorId, requestId));
   }
 }

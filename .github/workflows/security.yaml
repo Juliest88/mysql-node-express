@@ -42,12 +42,17 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           git show "$BASE_SHA:src/config/openapi.json" > "$RUNNER_TEMP/openapi-base.json"
+          # Waivers must be approved separately on the protected base branch.
+          if git cat-file -e "$BASE_SHA:.github/oasdiff-approved-breaking-changes.txt" 2>/dev/null; then
+            git show "$BASE_SHA:.github/oasdiff-approved-breaking-changes.txt" > "$RUNNER_TEMP/oasdiff-waivers.txt"
+          else
+            : > "$RUNNER_TEMP/oasdiff-waivers.txt"
+          fi
 
           docker run --rm --entrypoint oasdiff \
             -v "$RUNNER_TEMP:/baseline:ro" \
             -v "$PWD/src/config:/revision:ro" \
-            -v "$PWD/.github:/policy:ro" \
             tufin/oasdiff@sha256:d4a2f32767f4e8599ebc09355e35a51dc792cd512ed9c71e1b6a99322ba3e211 \
             breaking /baseline/openapi-base.json /revision/openapi.json \
-            --err-ignore /policy/oasdiff-approved-breaking-changes.txt \
+            --err-ignore /baseline/oasdiff-waivers.txt \
             --fail-on ERR

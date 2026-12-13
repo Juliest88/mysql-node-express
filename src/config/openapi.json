@@ -1230,7 +1230,7 @@
         "operationId": "refreshSession",
         "summary": "Refresh a session",
         "tags": ["Authentication"],
-        "description": "Exchange a refresh token for a new token pair. No access token is needed. The original seven-day session deadline does not move. Reuse revokes the session; submit only one refresh at a time.",
+        "description": "Exchange a refresh token for a new token pair. No access token is needed. The original seven-day session deadline does not move. Reuse revokes the session; submit only one refresh at a time. After a 503, lost connection, or unreadable response, do not retry the old refresh token; discard the pair and authenticate again. The original rotation may have committed.",
         "requestBody": {
           "required": true,
           "content": {

@@ -39,7 +39,7 @@ const policies = {
   routes: ['middleware', 'constants'],
   middleware: ['models', 'dtos', 'constants', 'config', 'utils', 'errors'],
   db: ['config', 'utils', 'errors'],
-  infrastructure: ['config', 'utils'],
+  infrastructure: ['config', 'utils', 'constants'],
   docs: ['config'],
   config: ['constants'],
   utils: ['constants', 'errors'],
