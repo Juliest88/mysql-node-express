@@ -336,3 +336,45 @@ test('a deadlocked transaction rolls back without replaying its callback', async
   assert.equal(run.mock.callCount(), 1);
   assert.deepEqual(calls, ['begin', 'rollback', 'release']);
 });
+
+test('only pool acquisition maps mysql2 queue exhaustion and later calls recover', async () => {
+  const error = new Error('Queue limit reached.');
+  let attempts = 0;
+  let releases = 0;
+  const { db } = createDbFixture(
+    {},
+    {
+      acquire: async () => {
+        if (++attempts === 1) throw error;
+        return {
+          execute: async () => [[]],
+          release: () => releases++,
+        } as unknown as FakeConnection;
+      },
+    },
+  );
+  await assert.rejects(db.query(sql`SELECT 1`), { code: 'DB_UNAVAILABLE', cause: error });
+  assert.deepEqual(await db.query(sql`SELECT 1`), []);
+  assert.equal(attempts, 2);
+  assert.equal(releases, 1);
+  const command = createDbFixture({ execute: failWith(error) as FakeConnection['execute'] });
+  await assert.rejects(command.db.query(sql`SELECT 1`), sameError(error));
+});
+
+test('readiness requires exactly one numeric role marker and releases on invalid results', async () => {
+  for (const rows of [
+    undefined,
+    {},
+    [null],
+    [{}],
+    [{ ready: '1' }],
+    [{ ready: 0 }],
+    [{ ready: 1 }, { ready: 1 }],
+  ]) {
+    const { db, calls } = createDbFixture({
+      execute: (async () => [rows, []]) as unknown as FakeConnection['execute'],
+    });
+    await assert.rejects(db.ready(), { code: 'DB_SCHEMA_NOT_READY' });
+    assert.deepEqual(calls, ['release']);
+  }
+});

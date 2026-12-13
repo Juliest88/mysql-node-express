@@ -8,7 +8,7 @@
 
 **F-01 remains open; the proposed automatic isolation and fixed Docker paths were reverted by maintainer decision.** F-03, F-04, F-08 and F-17 are implemented and verified locally. Verify independent control of the API compatibility gate in parallel. No critical defect, production incident or successful authorization bypass was demonstrated. Keep the modular monolith and its existing transaction boundaries.
 
-The two revisions diverge from `a41c13c`. GitHub comparison and local Git show only policy and documentation changes on each side. No executable change retires an earlier finding. This pass corrects the scope of F-09, expands F-05 and F-08, separates decisions from defects and adds F-17 through F-21. The findings describe the audited revision. The F-01 status below records an attempted remediation and its subsequent rollback. F-03, F-04, F-08 and F-17 record subsequent local fixes. Other fixes remain proposals.
+The two revisions diverge from `a41c13c`. GitHub comparison and local Git show only policy and documentation changes on each side. No executable change retires an earlier finding. This pass corrects the scope of F-09, expands F-05 and F-08, separates decisions from defects and adds F-17 through F-21. The findings describe the audited revision. The F-01 status below records an attempted remediation and its subsequent rollback. F-03, F-04, F-07, F-08 and F-17 through F-21 record subsequent local fixes with verification scope below. Other fixes remain proposals.
 
 | Order | ID   | Severity            | Effort       | Evidence and action                                                     |
 | ----- | ---- | ------------------- | ------------ | ----------------------------------------------------------------------- |
@@ -20,17 +20,19 @@ The two revisions diverge from `a41c13c`. GitHub comparison and local Git show o
 | P1    | F-09 | Medium              | M            | Align documented request constraints with validation                    |
 | P1    | F-06 | Medium              | M            | Validate metadata before schema decisions                               |
 | P1    | F-05 | Medium              | L            | Verify schema postconditions after F-06                                 |
-| P1    | F-07 | Medium              | S            | Classify pool capacity failures at acquisition                          |
+| P1    | F-07 | Medium              | S            | Fixed locally. Pool saturation tested with fakes                        |
 | P1    | F-17 | Medium              | S            | Verified locally. Suppress external 4xx messages and details            |
-| P2    | F-21 | Low                 | S            | Ensure every accepted JWT lifetime works at signing time                |
-| P2    | F-18 | Low                 | S            | Verify MySQL and Redis readiness results                                |
-| P2    | F-19 | Low                 | S            | Stop cleanup on malformed driver counts                                 |
-| P2    | F-20 | Low                 | S            | Preserve migration failures during lock cleanup                         |
+| P2    | F-21 | Low                 | S            | Verified locally. Sign with validated seconds                           |
+| P2    | F-18 | Low                 | S            | Verified locally. Adapter and HTTP checks passed                        |
+| P2    | F-19 | Low                 | S            | Verified locally. Reject invalid cleanup counts                         |
+| P2    | F-20 | Low                 | S            | Verified locally. Preserve migration errors on release                  |
 | P2    | F-10 | Decision            | S to decide  | Define the update response under concurrent writes                      |
 | P2    | F-11 | Unmeasured          | M to measure | Quantify login cleanup cost before changing it                          |
 | P3    | F-12 | Low                 | S            | Align shared port names and checker                                     |
 | P3    | F-13 | Low                 | M            | Restore compile-time checks at adapter boundaries                       |
 | P3    | F-14 | Low                 | M            | Review supporting image pinning and updates                             |
+
+**Local follow-up for F-07, F-21, F-19, F-20 and F-18.** On Node 24.23.0, 115 selected tests passed across database, error middleware, configuration, auth adapters, cleanup, migration, migration configuration and Redis. The sandbox denied HTTP listeners (listen EPERM) in 13 Redis and API operations tests, including health recovery, liveness and coalescing. The passing selection excludes those tests. A subsequent unrestricted local make verify passed all 271 tests, including HTTP tests, with 100% application line, branch and function coverage. No live MySQL or Redis integration was run.
 
 P0 precedes the next affected run or deployment. P1 belongs in the next correctness cycle, P2 in targeted reliability work and P3 in planned maintenance. S means a localized change plus fixtures, M spans several callers or environments, and L requires migration and restart testing across schema variants. Estimates exclude external approval time. Close each row only with its regression and acceptance evidence.
 
@@ -155,6 +157,8 @@ The same gap extends to migration 002. `src/shared/db/migrate.ts:228–234,368�
 **Acceptance criteria.** Invalid metadata fails before dependent decisions or writes. Valid restart paths remain supported. The metadata reader contains no unchecked generic double cast.
 
 ### F-07. Pool queue exhaustion falls through to generic error handling
+
+**Local fix.** The acquisition adapter maps only mysql2’s exact uncoded queue error to DB_UNAVAILABLE. Injected failures confirmed recovery on a later call and unchanged command errors. Middleware tests confirmed the sanitized 503. Live pool contention remains untested.
 
 **P1 · Medium · Mandatory · Confirmed mapping gap by inspection**
 
@@ -341,6 +345,8 @@ No coverage policy, integration orchestration or infrastructure files changed. T
 
 ### F-18. Readiness accepts invalid dependency probe results
 
+**Local fix.** MySQL now requires a single numeric ready marker equal to 1. Redis checks raw integer replies, positive TTL within the probe window and hits 1 then 2 per key. Fake-driver tests passed for invalid markers, connection release, stalled counters, malformed results, ACL failure and recovery, and startup rejection. The successful fixture retained 14 EVALSHA calls. Subsequent local HTTP tests passed; live dependencies remain unverified.
+
 **P2 · Low · Reproduced with injected driver results.** `src/shared/db/index.ts:29–36,201–215` rejects an empty array but treats any other shape as successful. With the same fake connection, `[]` raised DB_SCHEMA_NOT_READY while `{}` and `[{ready: 0}]` resolved. This can incorrectly signal readiness if the adapter contract drifts. Normal SQL selects a literal 1. No live driver anomaly was observed. F-05 concerns actual schema coverage, while this check concerns decoding an existing signal.
 
 **Redis evidence and cost.** `src/shared/infrastructure/redis.ts:58–83` checks for rejection and discards both increment results. With the installed rate-limit-redis 6.0.2 and a fake transport returning `[1, 5000]` for every increment, ready() resolved with PONG even though no second hit advanced. The existing success fixture at `test/redis.test.ts:59–100` uses that same constant reply. A fresh successful check recorded one PING, two SCRIPT loads and 14 EVALSHA calls across seven scopes. These are command counts, not network round trips or measured latency. `src/app.ts:72–95` shares in-flight work and caches completion for 250 ms. Keep that optimization and verify the existing replies without extra commands.
@@ -351,6 +357,8 @@ No coverage policy, integration orchestration or infrastructure files changed. T
 
 ### F-19. Cleanup can report success with an invalid deletion count
 
+**Local fix.** Cleanup uses readCount and rejects counts above the batch size. Injected invalid results produced one query, one close, CLI status 1 and only a generic failure message. Zero, partial and capped full batches passed.
+
 **P2 · Low · Reproduced with a fake database.** `scripts/cleanup-refresh-tokens.ts:58–73` casts the write result and adds an unchecked affectedRows value. Returning `{}` caused 20 calls, a NaN total and limitReached true. The CLI would serialize the total as null. The batch cap still works, but the job can repeat unnecessary writes and publish unusable metrics. This violates the runtime narrowing requirement in `docs/engineering-standards.md:12–14`.
 
 **Regression tests.** Inject missing, negative, fractional and over-batch counts, then zero, partial and full batches. Count query and close calls. Verify the CLI failure exit and redaction.
@@ -359,6 +367,8 @@ No coverage policy, integration orchestration or infrastructure files changed. T
 
 ### F-20. Lock release can mask the migration failure
 
+**Local fix.** Injected work and release outcomes covered all four combinations through runMigrations. The primary error retained its identity on dual failure, with one release, one close and no replay. Secondary errors are discarded. Failed acquisition issued no release.
+
 **P2 · Low · Reproduced dual failure.** In `src/shared/db/migrate.ts:131–143`, a rejected RELEASE_LOCK in finally replaces a pending work error. With successful acquisition, a failing history-table query and a failing release, the caller saw only the release error. This hides the cause of a failed upgrade. The outer connection cleanup already preserves the primary failure (`scripts/migrate.ts:175–213`).
 
 **Regression tests.** Inject work-only, release-only, simultaneous and successful outcomes. Cover failed acquisition. Assert error identity, release count, connection disposal and safe diagnostics.
@@ -366,6 +376,8 @@ No coverage policy, integration orchestration or infrastructure files changed. T
 **Acceptance criteria.** Release once after acquisition, preserve the work error on dual failure, surface standalone release failures and keep secondary diagnostics sanitized. Never replay migration SQL as recovery.
 
 ### F-21. Startup accepts a JWT lifetime that the signer rejects
+
+**Local fix.** Configuration now supplies numeric seconds. The installed signer and verifier accepted 100- and 101-character one-hour values, seconds, minutes and development days with the expected expiration intervals. Configuration tests retained zero, overflow and production limit rejection.
 
 **P2 · Low · Reproduced configuration defect.** `src/config/index.ts:123–140,175–193` computes a safe duration in seconds but passes the original string to `src/modules/auth/infrastructure/auth.adapters.ts:78–88`. Context7 confirmed that [jsonwebtoken 9.0.3](https://github.com/auth0/node-jsonwebtoken/blob/v9.0.3/README.md) accepts numeric seconds or duration strings. The installed `jsonwebtoken/lib/timespan.js:3–13` delegates strings to `ms/index.js:50`, which rejects inputs longer than 100 characters.
 

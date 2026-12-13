@@ -1,5 +1,6 @@
 import type { QueryResult } from 'mysql2/promise';
 
+import { isRecord } from '../utils/database-results.ts';
 import { DB_SCHEMA_NOT_READY, unavailable } from './database-errors.ts';
 import { sql, type SqlStatement } from './sql.ts';
 
@@ -25,7 +26,7 @@ export async function assertSchemaReady(
 ): Promise<void> {
   await query(SCHEMA_PROBE);
   const rows = await query(ROLE_SCHEMA_PROBE);
-  if (Array.isArray(rows) && rows.length === 0) {
+  if (!Array.isArray(rows) || rows.length !== 1 || !isRecord(rows[0]) || rows[0].ready !== 1) {
     throw unavailable(DB_SCHEMA_NOT_READY, 'Database schema is not ready; run make migrate');
   }
 }

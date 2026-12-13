@@ -6,6 +6,22 @@ import { createClient } from 'redis';
 import { RATE_LIMIT_PREFIX, RATE_LIMIT_SCOPES } from '../constants/rate-limit.constants.ts';
 import type { CreateRedisOptions, RedisAdapter, RedisClientFactory } from './redis.types.ts';
 
+const PROBE_WINDOW_MS = 5_000;
+
+function validateProbeReply(reply: unknown): void {
+  // The store parses integers permissively. Check raw Lua results before conversion.
+  if (
+    !Array.isArray(reply) ||
+    reply.length !== 2 ||
+    !Number.isSafeInteger(reply[0]) ||
+    !Number.isSafeInteger(reply[1]) ||
+    reply[1] <= 0 ||
+    reply[1] > PROBE_WINDOW_MS
+  ) {
+    throw new Error('Invalid Redis readiness reply');
+  }
+}
+
 const INITIAL_RECONNECT_LIMIT = 5;
 const BASE_RECONNECT_DELAY_MS = 100;
 const MAX_RECONNECT_DELAY_MS = 5_000;
@@ -61,17 +77,22 @@ export function createRedis({
       // automatically and cannot collide with IP, account digest or numeric user keys.
       const store = new RedisStore({
         prefix: RATE_LIMIT_PREFIX,
-        sendCommand: (...args): Promise<RedisReply> =>
-          commands.sendCommand(args) as Promise<RedisReply>,
+        async sendCommand(...args): Promise<RedisReply> {
+          const reply = await commands.sendCommand(args);
+          if (args[0] === 'EVALSHA') validateProbeReply(reply);
+          return reply as RedisReply;
+        },
       });
-      await store.init({ windowMs: 5_000 } as Parameters<RedisStore['init']>[0]);
+      await store.init({ windowMs: PROBE_WINDOW_MS } as Parameters<RedisStore['init']>[0]);
       const probeId = randomUUID();
       const results = await Promise.allSettled(
         RATE_LIMIT_SCOPES.map(async (scope) => {
           const key = `${scope}:readiness:${probeId}`;
           // Exercise SET/PTTL on the first hit and INCR/PTTL on the second.
-          await store.increment(key);
-          await store.increment(key);
+          for (const expected of [1, 2]) {
+            const { totalHits } = await store.increment(key);
+            if (totalHits !== expected) throw new Error('Invalid Redis readiness counter');
+          }
         }),
       );
       for (const result of results) {

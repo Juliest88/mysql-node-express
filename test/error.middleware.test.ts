@@ -162,3 +162,8 @@ test('a database deadlock is logged without exposing the driver message', () => 
   assert.match(JSON.stringify(logs), /InfrastructureError/);
   assert.doesNotMatch(JSON.stringify(logs), /private SQL and lock details/);
 });
+
+test('pool capacity failures return a sanitized 503', () => {
+  const { response } = invoke(new InfrastructureError('DB_UNAVAILABLE', 'Queue limit reached.'));
+  assert.deepEqual(response.body, { type: 'error', status: 503, message: 'Service unavailable' });
+});

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import type { ResultSetHeader } from 'mysql2/promise';
 
-import { runRefreshTokenCleanup } from '../scripts/cleanup-refresh-tokens.ts';
+import { runCleanupCli, runRefreshTokenCleanup } from '../scripts/cleanup-refresh-tokens.ts';
 import { loadDatabaseConfig } from '../src/config/index.ts';
 
 function fixture(...affectedRowCounts: number[]) {
@@ -125,4 +125,46 @@ test('CLI uses database-only config and exits nonzero without production TLS', (
   assert.equal(result.status, 1);
   assert.match(result.stderr, /DB_TLS_CA is required in production/);
   assert.equal(result.stdout, '');
+});
+
+test('invalid delete counts stop cleanup immediately and fail the CLI safely', async () => {
+  for (const result of [
+    {},
+    ...[-1, 0.5, 1001, 'private'].map((affectedRows) => ({ affectedRows })),
+  ]) {
+    let queries = 0;
+    let closes = 0;
+    const output: string[] = [];
+    const status = await runCleanupCli(
+      [],
+      () => ({
+        async query() {
+          queries++;
+          return result as ResultSetHeader;
+        },
+        async close() {
+          closes++;
+        },
+      }),
+      { log: (line) => output.push(line), error: (line) => output.push(line) },
+    );
+    assert.equal(status, 1);
+    assert.deepEqual(output, ['Refresh token cleanup failed: Operation failed']);
+    assert.equal(queries, 1);
+    assert.equal(closes, 1);
+  }
+});
+
+test('zero deletes reports completion', async () => {
+  const { openDatabase, countClosed, calls } = fixture(0);
+  const output: string[] = [];
+  assert.equal(
+    await runCleanupCli([], openDatabase, { log: (line) => output.push(line), error: assert.fail }),
+    0,
+  );
+  assert.deepEqual(output, [
+    JSON.stringify({ job: 'refresh-token-cleanup', deleted: 0, batches: 1, limitReached: false }),
+  ]);
+  assert.equal(countClosed(), 1);
+  assert.equal(calls.length, 1);
 });

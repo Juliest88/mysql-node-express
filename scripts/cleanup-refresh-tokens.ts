@@ -1,10 +1,9 @@
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import type { ResultSetHeader } from 'mysql2/promise';
-
 import { ConfigError, loadDatabaseConfig } from '../src/config/index.ts';
 import { createDatabase } from '../src/shared/db/index.ts';
+import { readCount } from '../src/shared/utils/database-results.ts';
 
 type CleanupDatabase = Pick<ReturnType<typeof createDatabase>, 'query' | 'close'>;
 
@@ -60,7 +59,8 @@ export async function runRefreshTokenCleanup(
   try {
     while (batches < maxBatches) {
       // Commit each statement independently to release locks before the next batch.
-      const { affectedRows } = (await database.query(statement)) as ResultSetHeader;
+      const affectedRows = readCount(await database.query(statement), 'affectedRows');
+      if (affectedRows > batchSize) throw new TypeError('Delete count exceeds batch size');
       batches += 1;
       deleted += affectedRows;
       if (affectedRows < batchSize) return { deleted, batches, limitReached: false };
@@ -79,12 +79,21 @@ function safeError(error: unknown): string {
     : 'Operation failed';
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+export async function runCleanupCli(
+  args: string[],
+  openDatabase = openCleanupDatabase,
+  output: { log(line: string): void; error(line: string): void } = console,
+) {
   try {
-    const report = await runRefreshTokenCleanup(process.argv.slice(2));
-    console.log(JSON.stringify({ job: 'refresh-token-cleanup', ...report }));
+    const report = await runRefreshTokenCleanup(args, openDatabase);
+    output.log(JSON.stringify({ job: 'refresh-token-cleanup', ...report }));
+    return 0;
   } catch (error) {
-    console.error(`Refresh token cleanup failed: ${safeError(error)}`);
-    process.exitCode = 1;
+    output.error(`Refresh token cleanup failed: ${safeError(error)}`);
+    return 1;
   }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = await runCleanupCli(process.argv.slice(2));
 }

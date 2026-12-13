@@ -76,11 +76,15 @@ async function withMigrationLock(
     throw new Error('Migration lock unavailable');
   }
 
+  const release = async () => connection.execute('SELECT RELEASE_LOCK(?)', [lock]);
   try {
     await work();
-  } finally {
-    await connection.execute('SELECT RELEASE_LOCK(?)', [lock]);
+  } catch (error) {
+    // Keep secondary driver details out of the primary failure.
+    await release().catch(() => {});
+    throw error;
   }
+  await release();
 }
 
 async function applyMigration(connection: DbConnection, migration: Migration) {

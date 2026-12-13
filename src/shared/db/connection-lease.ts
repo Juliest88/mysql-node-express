@@ -21,6 +21,14 @@ export async function acquireConnection(pool: Pool, timeoutMs: number) {
     if (getErrorCode(error) === DB_ACQUIRE_TIMEOUT) {
       void pending.then((connection) => connection.release()).catch(() => {});
     }
+    // mysql2 reports a full pool queue without a driver code.
+    if (
+      error instanceof Error &&
+      getErrorCode(error) === undefined &&
+      error.message === 'Queue limit reached.'
+    ) {
+      throw unavailable('DB_UNAVAILABLE', 'Database unavailable', error);
+    }
     throw error;
   }
 }

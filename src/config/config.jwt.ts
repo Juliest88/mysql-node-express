@@ -1,5 +1,3 @@
-import type { SignOptions } from 'jsonwebtoken';
-
 import {
   DEFAULT_JWT_AUDIENCE,
   DEFAULT_JWT_ISSUER,
@@ -47,7 +45,7 @@ function readJwtExpiration(read: EnvReader, production: boolean) {
     throw new ConfigError('JWT_EXPIRES_IN cannot exceed one hour in production');
   }
 
-  return expiresIn as SignOptions['expiresIn'];
+  return seconds;
 }
 
 function readJwtScope(read: EnvReader, key: 'JWT_ISSUER' | 'JWT_AUDIENCE', fallback: string) {

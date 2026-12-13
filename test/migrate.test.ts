@@ -8,6 +8,7 @@ import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
+import { runMigrations } from '../scripts/migrate.ts';
 import { migrate } from '../src/shared/db/migrate.ts';
 
 type MigrationConnection = Parameters<typeof migrate>[0];
@@ -208,6 +209,7 @@ test('migration rejects invalid locks without modifying the schema', async () =>
   };
 
   await assert.rejects(migrate(connection, TEST_DB), /lock unavailable/);
+  assert.deepEqual(statements, []);
 });
 
 test('migration rejects missing columns and unsafe unique indexes and releases lock', async () => {
@@ -495,4 +497,44 @@ test('migration refuses a symlink in the migration directory before executing it
   );
   assert.ok(!statements.includes('SELECT 123'));
   assert.equal(history.length, 0);
+});
+
+test('migration preserves the primary error and releases the lock once without replay', async () => {
+  for (const failWork of [true, false]) {
+    for (const failRelease of [true, false]) {
+      const { connection, rawConnection } = createMigrationFixture();
+      const workError = new Error('work failed');
+      const releaseError = new Error('private release details');
+      const query = rawConnection.query;
+      let releases = 0;
+      let starts = 0;
+      rawConnection.query = async (statement, params) => {
+        if (statement.includes('RELEASE_LOCK')) {
+          releases++;
+          if (failRelease) throw releaseError;
+        }
+        if (statement.includes('CREATE TABLE') && statement.includes('schema_migrations')) {
+          starts++;
+          if (failWork) throw workError;
+        }
+        return query(statement, params);
+      };
+      let closed = 0;
+      const run = runMigrations({
+        env: { DB_HOST: 'fixture.invalid', DB_DATABASE: TEST_DB, DB_USER: 'fixture' },
+        connect: async () =>
+          Object.assign(connection, {
+            async end() {
+              closed++;
+            },
+          }),
+      });
+      if (failWork || failRelease) {
+        await assert.rejects(run, (error) => error === (failWork ? workError : releaseError));
+      } else await run;
+      assert.equal(closed, 1);
+      assert.equal(starts, 1);
+      assert.equal(releases, 1);
+    }
+  }
 });
