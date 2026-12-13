@@ -9,17 +9,23 @@ import type { PublicUser } from '../src/modules/users/models/user.types.ts';
 import { createUserRepository } from '../src/modules/users/repositories/user.repository.ts';
 import type { UserRepository } from '../src/modules/users/services/user.ports.ts';
 import { UserService } from '../src/modules/users/services/user.service.ts';
-import type { UserPage } from '../src/modules/users/services/user.types.ts';
+import { MEMBER_USER } from './helpers/api-fixture.ts';
 
-type UserRow = Record<string, unknown>;
+type UserRow = PublicUser & Record<string, unknown>;
 
 const createUserServiceWithRow = (row: UserRow): UserService => {
-  const findRow = async () => row as unknown as Awaited<ReturnType<UserRepository['findById']>>;
-  const repository = {
-    list: async () => [row] as unknown as Awaited<ReturnType<UserRepository['list']>>,
+  const findRow = async () => row;
+  const unexpected = async (): Promise<never> => assert.fail('Unexpected repository call');
+  const repository: UserRepository = {
+    list: async () => [row],
     findById: findRow,
     findByUsername: findRow,
-  } as unknown as UserRepository;
+    create: unexpected,
+    update: unexpected,
+    delete: unexpected,
+    findPasswordById: unexpected,
+    replacePassword: unexpected,
+  };
 
   return new UserService({
     repository,
@@ -32,6 +38,7 @@ const createUserServiceWithRow = (row: UserRow): UserService => {
 
 test('public DTO never leaks credentials or newly added private fields', () => {
   const row: UserRow = {
+    ...MEMBER_USER,
     id: 1,
     username: 'alice',
     password: 'hash',
@@ -39,8 +46,9 @@ test('public DTO never leaks credentials or newly added private fields', () => {
     future_field: 'private',
   };
 
-  assert.deepEqual(toPublicUser(row), { id: 1, username: 'alice' });
-  assert.deepEqual(toUserSession(row as unknown as PublicUser, 'jwt'), {
+  assert.deepEqual(toPublicUser(row), { ...MEMBER_USER, id: 1, username: 'alice' });
+  assert.deepEqual(toUserSession(row, 'jwt'), {
+    ...MEMBER_USER,
     id: 1,
     username: 'alice',
     token: 'jwt',
@@ -70,9 +78,10 @@ test('repository rejects unrecognized roles before executing SQL', async () => {
 });
 
 test('service protects list and lookup output against unexpected columns', async () => {
-  const service = createUserServiceWithRow({ id: 1, password: 'hash', internal: 'private' });
+  const expected = { ...MEMBER_USER, id: 1 };
+  const service = createUserServiceWithRow({ ...expected, password: 'hash', internal: 'private' });
 
-  assert.deepEqual(await service.list({} as unknown as UserPage), [{ id: 1 }]);
-  assert.deepEqual(await service.byId(1), { id: 1 });
-  assert.deepEqual(await service.byUsername('alice'), { id: 1 });
+  assert.deepEqual(await service.list({ limit: 100, after: 0 }), [expected]);
+  assert.deepEqual(await service.byId(1), expected);
+  assert.deepEqual(await service.byUsername('alice'), expected);
 });

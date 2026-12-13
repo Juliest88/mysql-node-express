@@ -15,14 +15,16 @@ export interface StartTestServerOptions {
   trustProxy?: MainConfig['trustProxy'];
 }
 
-const createFakeDatabase = (): MainDatabase => ({
+export const createFakeDatabase = (): MainDatabase => ({
   ready: async () => {},
   query: async () => [],
   withTransaction: async () => assert.fail('Unexpected database transaction'),
   close: async () => {},
 });
 
-const createTestConfig = ({ trustProxy }: Pick<MainConfig, 'trustProxy'>): MainConfig => ({
+export const createTestConfig = ({
+  trustProxy,
+}: Pick<MainConfig, 'trustProxy'> = {}): MainConfig => ({
   port: 0,
   db: {},
   bcryptRounds: 4,
