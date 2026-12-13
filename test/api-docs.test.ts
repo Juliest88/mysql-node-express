@@ -70,8 +70,16 @@ test('OpenAPI documents the same profile limits as user validation for every wri
         `${operation}.${field}: maxLength`,
       );
     }
-    assert.equal(properties.age.minimum, USER_PROFILE_LIMITS.age.min, `${operation}.age: minimum`);
-    assert.equal(properties.age.maximum, USER_PROFILE_LIMITS.age.max, `${operation}.age: maximum`);
+    assert.ok('anyOf' in properties.age, `${operation}.age: integer and integer string`);
+    const alternatives = properties.age.anyOf;
+    assert.ok(Array.isArray(alternatives));
+    assert.deepEqual(alternatives[0], {
+      type: 'integer',
+      minimum: USER_PROFILE_LIMITS.age.min,
+      maximum: USER_PROFILE_LIMITS.age.max,
+    });
+    assert.equal(alternatives.length, 2);
+    assert.equal(alternatives[1]?.type, 'string');
   }
 });
 
@@ -157,4 +165,86 @@ test('documented request boundaries match the existing routes', async () => {
     .expect(400);
   await withBearer(api.get(`${USERS_BASE}?after=4294967295`)).expect(200);
   await withBearer(api.get(`${USERS_BASE}?after=4294967296`)).expect(400);
+});
+
+test('OpenAPI age string constraints match registration and both update routes', async () => {
+  const cases = [
+    ['0', true],
+    ['150', true],
+    ['+025', true],
+    ['-00', true],
+    ['000150', true],
+    ['-1', false],
+    ['151', false],
+    ['0151', false],
+    ['1.5', false],
+    ['1e2', false],
+    ['', false],
+    [' 25 ', false],
+    ['+', false],
+    ['25\n', false],
+  ] as const;
+  const paths = [
+    spec.paths['/api/v1/users'].post,
+    spec.paths['/api/v1/users/id/{id}'].patch,
+    spec.paths['/api/v1/users/me'].patch,
+  ];
+  for (const operation of paths) {
+    const age = operation.requestBody.content['application/json'].schema.properties.age;
+    assert.ok('anyOf' in age);
+    const alternatives = age.anyOf;
+    assert.ok(Array.isArray(alternatives));
+    const stringRule = alternatives.find((item) => item.type === 'string');
+    assert.ok(stringRule && 'pattern' in stringRule && typeof stringRule.pattern === 'string');
+    const pattern = new RegExp(stringRule.pattern);
+    for (const [value, valid] of cases)
+      assert.equal(pattern.test(value), valid, JSON.stringify(value));
+  }
+  for (const [age, valid] of cases) {
+    const api = request(createTestApp());
+    await api
+      .post(USERS_BASE)
+      .send({ ...VALID_REGISTRATION, age })
+      .expect(valid ? 202 : 400);
+    await withBearer(api.patch(`${USERS_BASE}/id/2`))
+      .send({ age })
+      .expect(valid ? 200 : 400);
+    await withBearer(api.patch(`${USERS_BASE}/me`), 'member')
+      .send({ age })
+      .expect(valid ? 200 : 400);
+  }
+});
+
+test('OpenAPI expresses safe raw input bounds and normalized validation rules', () => {
+  const registration =
+    spec.paths['/api/v1/users'].post.requestBody.content['application/json'].schema;
+  const admin =
+    spec.paths['/api/v1/users/id/{id}'].patch.requestBody.content['application/json'].schema;
+  const login =
+    spec.paths['/api/v1/users/login'].post.requestBody.content['application/json'].schema;
+  const change =
+    spec.paths['/api/v1/users/me/password'].patch.requestBody.content['application/json'].schema;
+  for (const schema of [registration, admin]) {
+    assert.equal(schema.properties.username.minLength, 3);
+    assert.deepEqual(schema.properties.username['x-normalized-length'], { min: 3, max: 25 });
+    assert.equal(schema.properties.email['x-normalized-length'].max, 254);
+    assert.equal(schema.properties.password.maxLength, 72);
+    assert.equal(schema.properties.password['x-max-utf8-bytes'], 72);
+    assert.equal(schema.properties.confirm_password.maxLength, 72);
+  }
+  assert.equal(login.properties.email['x-normalized-length'].max, 254);
+  assert.equal(login.properties.password.minLength, 1);
+  assert.equal(login.properties.password.maxLength, 72);
+  assert.equal(login.properties.password['x-max-utf8-bytes'], 72);
+  assert.equal(change.properties.current_password.maxLength, 72);
+  assert.equal(change.properties.password.maxLength, 72);
+  assert.equal(change.properties.confirm_password.maxLength, 72);
+  assert.equal(admin.minProperties, 1);
+  assert.deepEqual(admin.anyOf, [
+    { required: ['password', 'confirm_password'] },
+    { not: { anyOf: [{ required: ['password'] }, { required: ['confirm_password'] }] } },
+  ]);
+  const cursor = spec.paths['/api/v1/users'].get.parameters.find((p) => p.name === 'after');
+  assert.ok(cursor && 'maximum' in cursor.schema);
+  assert.equal(cursor.schema.maximum, 4294967295);
 });
