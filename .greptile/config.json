@@ -1,0 +1,11 @@
+{
+  "strictness": 1,
+  "commentTypes": ["syntax", "logic", "style", "info"],
+  "triggerOnUpdates": true,
+  "shouldUpdateDescription": false,
+  "fixWithAI": true,
+  "autoApprove": {
+    "enabled": false
+  },
+  "instructions": "Review changed code against the linked repository standards. Prioritize concrete architectural and maintainability improvements, distinguish mandatory violations from recommendations, and avoid speculative or duplicate findings."
+}

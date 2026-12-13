@@ -538,14 +538,20 @@ signals, not the authoritative audit record.
 The CI gate reads waiver policy from the default branch, independently of
 feature-branch history. For PRs targeting the default branch it uses the PR
 base SHA; for pushes to the default branch it uses the previous tip. For
-other branches it uses the remote default-branch tip. Independent approval
+other branches it uses the remote default-branch tip. The baseline script rejects
+unsupported events, malformed event inputs, and missing commit history rather than
+falling back to an untrusted policy. Independent approval
 requires enforced default-branch protection and independent code owners. Merge a policy-only PR containing narrowly scoped waivers before
 submitting the API change; remove obsolete waivers in a later policy-only PR.
 For PR #84, the existing password-policy waiver needs this bootstrap step.
 Enable required reviews from code owners, stale-approval dismissal, required
 status checks, and no bypass on the main branch. CODEOWNERS is not sufficient
 without enforced settings and an independent reviewer with write access; add
-that reviewer to the policy owners. The workflow itself must also be protected.
+that reviewer to the policy owners. Protect both the workflow and its
+`scripts/api-compatibility-baseline.sh` helper with the same independent review
+requirement. GitHub uses CODEOWNERS from the PR base branch, so the ownership
+rule must be present on the protected default branch before it can enforce
+review of subsequent changes to the helper.
 
 ### Runtime container
 
@@ -554,3 +560,9 @@ image on Debian 13. npm and build tools stay in the build stages. The final
 container intentionally has no shell or package manager. Operational commands
 must use Node directly, and the healthcheck uses exec form. Keep both build
 and runtime base digests updated.
+
+## Engineering review standards
+
+[AGENTS.md](AGENTS.md) indexes the shared engineering and review standards.
+The version-controlled [.greptile configuration](.greptile/config.json) uses
+the same documents for PR reviews; no automatic approval is enabled.
