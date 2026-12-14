@@ -8,7 +8,7 @@ import { createUserController } from '../modules/users/controllers/user.controll
 import { createUserRouter } from '../modules/users/routes/user.route.ts';
 import { USERS_PATH } from '../shared/constants/http.constants.ts';
 import { noStore } from '../shared/middleware/no-store.ts';
-import { observeRouterMount } from '../shared/middleware/observability.ts';
+import { observeRouterMount } from '../shared/middleware/observability/observability.middleware.ts';
 
 /**
  * Wires up the user service, controller, and routes.
