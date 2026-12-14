@@ -10,6 +10,7 @@ import request from 'supertest';
 import { main, registerShutdownHandlers } from '../src/server.ts';
 import { createRedis } from '../src/shared/infrastructure/redis.ts';
 import { createRateLimiter } from '../src/shared/middleware/rate-limit.ts';
+import { createDependencyMetrics } from '../src/shared/utils/dependency-metrics.utils.ts';
 import { createTestApp } from './helpers/api-fixture.ts';
 import { createApp } from './helpers/create-app.ts';
 import {
@@ -367,4 +368,35 @@ test('invalid Redis probes return safe health failures and recover after cache e
   await request(app).get('/health').expect(503);
   await new Promise((resolve) => setTimeout(resolve, 300));
   await request(app).get('/health').expect(200);
+});
+
+test('Redis metrics count successful and rejected commands without exposing arguments', async () => {
+  const metrics = createDependencyMetrics();
+  const failure = new Error('private-redis-error');
+  const client = Object.assign(new EventEmitter(), {
+    isOpen: false,
+    connect: async () => {},
+    destroy: () => {},
+    withCommandOptions: () => ({
+      ping: async () => 'PONG',
+      sendCommand: async (args: string[]) => {
+        if (args[0] === 'FAIL') throw failure;
+        return 'OK';
+      },
+    }),
+  });
+  const redis = createRedis({
+    url: 'redis://localhost:6379',
+    logger: { error() {} },
+    clientFactory: () => client,
+    metrics,
+  });
+  assert.equal(await redis.sendCommand(['GET', 'private-redis-key']), 'OK');
+  await assert.rejects(redis.sendCommand(['FAIL']), (error) => error === failure);
+  const report = metrics.render();
+  assert.ok(
+    report.includes('dependency_operation_duration_seconds_count{operation="redis_command"} 2'),
+  );
+  assert.ok(report.includes('dependency_operation_failures_total{operation="redis_command"} 1'));
+  assert.doesNotMatch(report, /private-redis/);
 });

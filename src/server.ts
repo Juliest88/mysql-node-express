@@ -13,6 +13,7 @@ import { closeDependencies, registerShutdownHandlers } from './bootstrap/shutdow
 import { ConfigError, loadConfig, readNodeEnv } from './config/index.ts';
 import { createDatabase, DB_SCHEMA_NOT_READY } from './shared/db/index.ts';
 import { createRedis } from './shared/infrastructure/redis.ts';
+import { createDependencyMetrics } from './shared/utils/dependency-metrics.utils.ts';
 import { safeErrorDiagnostics } from './shared/utils/error-diagnostics.utils.ts';
 import logger from './shared/utils/logger.utils.ts';
 
@@ -20,6 +21,7 @@ export { registerShutdownHandlers, startHttpServer };
 
 interface MainOptions {
   config?: AppConfig;
+  metrics?: ReturnType<typeof createDependencyMetrics>;
   database?: DatabaseClient;
   registerShutdown?: (options: ShutdownOptions) => () => void;
   redis?: ManagedRedisClient;
@@ -35,17 +37,18 @@ const STARTUP_ACTIONS: Partial<Record<string, string>> = {
  */
 export async function main({
   config = loadConfig(),
-  database = createDatabase(config.db, { timeoutMs: config.dbOperationTimeoutMs }),
+  metrics = createDependencyMetrics(),
+  database = createDatabase(config.db, { timeoutMs: config.dbOperationTimeoutMs, metrics }),
   registerShutdown = registerShutdownHandlers,
   redis = undefined,
   redisFactory = createRedis,
 }: MainOptions = {}): Promise<Server> {
   try {
-    redis ??= config.redisUrl ? redisFactory({ url: config.redisUrl, logger }) : undefined;
+    redis ??= config.redisUrl ? redisFactory({ url: config.redisUrl, logger, metrics }) : undefined;
     await redis?.connect();
     await checkReadiness(database, redis);
 
-    const app = await buildApp(config, database, redis);
+    const app = await buildApp(config, database, redis, metrics);
     const server = await startHttpServer(app, config.port);
     logger.info(`Server running on port ${config.port}`);
 
