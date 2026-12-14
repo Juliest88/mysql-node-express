@@ -7,7 +7,7 @@ import {
 } from '../../../shared/db/sql.ts';
 import { InfrastructureError } from '../../../shared/errors/infrastructure-error.ts';
 import { DomainError } from '../../../shared/models/domain-error.ts';
-import { isRecord, readCount, readRows } from '../../../shared/utils/database-results.ts';
+import { readCount, readRows } from '../../../shared/utils/database-results.ts';
 import type { AuthUserReader, CredentialReader } from '../../auth/services/auth.ports.ts';
 import type { AuthUserRecord, UserCredentialsRecord } from '../../auth/services/auth.types.ts';
 import { isUserRole, USER_ROLE } from '../constants/user-role.constants.ts';
@@ -15,16 +15,12 @@ import { registrationRole, USER_MUTABLE_FIELDS, USER_PUBLIC_FIELDS } from '../mo
 import type { CreateUserInput, PublicUser, UpdateUserInput } from '../models/user.types.ts';
 import type { UserRepository } from '../services/user.ports.ts';
 import type { PasswordSnapshot, UserId, UserPage } from '../services/user.types.ts';
+import { withAdminGuard } from './admin-guard.repository.ts';
+import type { QueryFn, UserDatabase } from './user.repository.ports.ts';
 import { authRow, credentialsRow, passwordRow, publicRow } from './user.rows.ts';
-
-type QueryFn = (statement: SqlStatement) => Promise<unknown>;
+import { mutateWithAdminAudit, recordAudit } from './user-audit.repository.ts';
 
 type UpdateEntry = [string, SqlValue];
-
-type UserDatabase = {
-  query: QueryFn;
-  withTransaction: <T>(work: (transaction: { query: QueryFn }) => Promise<T>) => Promise<T>;
-};
 
 const UNIQUE_CONFLICTS = [
   ['uq_user_email', 'Email is already registered'],
@@ -60,52 +56,6 @@ function validateUpdates(
  */
 function invalidatesExistingTokens(entries: UpdateEntry[]): boolean {
   return entries.some(([key]) => key === 'password' || key === 'email' || key === 'role');
-}
-
-async function protectedMutation(
-  database: UserDatabase,
-  id: UserId,
-  mutate: (query: QueryFn) => Promise<boolean>,
-  actorId?: UserId,
-  protectLastAdmin = true,
-): Promise<boolean> {
-  return database.withTransaction(async ({ query }) => {
-    // A locking read observes committed changes even with REPEATABLE READ. Taking
-    // admin locks in ID order via the role index, before touching the target, serializes removals.
-    const administrators = readRows(
-      await query(
-        sql`SELECT id = ${id} AS is_target FROM user WHERE role = ${USER_ROLE.ADMIN} ORDER BY id LIMIT 2 FOR UPDATE`,
-      ),
-      (row): row is { is_target: number } =>
-        isRecord(row) && (row.is_target === 0 || row.is_target === 1),
-    );
-    if (actorId !== undefined) {
-      const [actor] = readRows(
-        await query(sql`SELECT role FROM user WHERE id = ${actorId} FOR UPDATE`),
-        (row): row is { role: typeof USER_ROLE.ADMIN | typeof USER_ROLE.MEMBER } =>
-          isRecord(row) && isUserRole(row.role),
-      );
-      if (actor?.role !== USER_ROLE.ADMIN) {
-        throw new DomainError('ADMIN_REQUIRED', 'Forbidden');
-      }
-    }
-    if (protectLastAdmin && administrators.length === 1 && administrators[0]?.is_target === 1) {
-      throw new DomainError('LAST_ADMIN', 'Cannot remove the last administrator');
-    }
-    return mutate(query);
-  });
-}
-
-async function recordAudit(
-  query: QueryFn,
-  actorId: UserId,
-  targetId: UserId,
-  event: 'admin.user.updated' | 'admin.user.deleted' | 'user.password.changed',
-  fields: readonly string[],
-  requestId?: string,
-): Promise<void> {
-  await query(sql`INSERT INTO audit_events (actor_id, target_id, event_type, changed_fields, request_id)
-    VALUES (${actorId}, ${targetId}, ${event}, ${JSON.stringify(fields)}, ${requestId ?? null})`);
 }
 
 async function translateUserConflict<T>(operation: () => Promise<T>): Promise<T> {
@@ -229,42 +179,43 @@ export function createUserRepository(
         assignments.push(sql`auth_version = auth_version + 1`);
       }
 
-      const mutate = async (execute: QueryFn) => {
-        const result = await execute(sql`UPDATE user SET ${sqlList(assignments)} WHERE id = ${id}`);
-        const changed = readCount(result, 'affectedRows') > 0;
-        if (changed && actorId !== undefined) {
-          await recordAudit(
-            execute,
+      const mutate = (execute: QueryFn) =>
+        mutateWithAdminAudit(
+          execute,
+          sql`UPDATE user SET ${sqlList(assignments)} WHERE id = ${id}`,
+          {
             actorId,
-            id,
-            'admin.user.updated',
-            entries.map(([key]) => key),
+            targetId: id,
+            event: 'admin.user.updated',
+            fields: () => entries.map(([key]) => key),
             requestId,
-          );
-        }
-        return changed;
-      };
+          },
+        );
 
       const protectsAdmin = updates.role !== undefined && updates.role !== USER_ROLE.ADMIN;
       return translateUserConflict(() =>
         actorId !== undefined || protectsAdmin
-          ? protectedMutation(database, id, mutate, actorId, protectsAdmin)
+          ? withAdminGuard(
+              database,
+              { targetId: id, actorId, protectLastAdmin: protectsAdmin },
+              mutate,
+            )
           : mutate(query),
       );
     },
 
     delete(id: UserId, actorId?: UserId, requestId?: string): Promise<boolean> {
-      return protectedMutation(
+      return withAdminGuard(
         database,
-        id,
-        async (execute) => {
-          const result = await execute(sql`DELETE FROM user WHERE id = ${id}`);
-          const changed = readCount(result, 'affectedRows') > 0;
-          if (changed && actorId !== undefined)
-            await recordAudit(execute, actorId, id, 'admin.user.deleted', [], requestId);
-          return changed;
-        },
-        actorId,
+        { targetId: id, actorId, protectLastAdmin: true },
+        (execute) =>
+          mutateWithAdminAudit(execute, sql`DELETE FROM user WHERE id = ${id}`, {
+            actorId,
+            targetId: id,
+            event: 'admin.user.deleted',
+            fields: () => [],
+            requestId,
+          }),
       );
     },
   };

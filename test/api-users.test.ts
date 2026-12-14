@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import express from 'express';
 import supertest from 'supertest';
 
 import { createUserController } from '../src/modules/users/controllers/user.controller.ts';
+import { validateId } from '../src/modules/users/middleware/validators/user-validator.middleware.ts';
 import type { PublicUser } from '../src/modules/users/models/user.types.ts';
 import type { UserUseCases } from '../src/modules/users/services/user.ports.ts';
 import { UserService } from '../src/modules/users/services/user.service.ts';
@@ -78,10 +80,24 @@ test('pagination keeps the array contract and advertises only a real next page',
   assert.equal(last.headers.link, undefined);
 });
 
-test('security audit events contain actor and target IDs but never credential values', async () => {
+test('security audit events correlate mutations with request IDs without credential values', async () => {
   const events: unknown[] = [];
+  const requestIds: Array<string | undefined> = [];
   const app = createTestApp(
-    {},
+    {
+      update: async (_id, _updates, _actorId, requestId) => {
+        requestIds.push(requestId);
+        return true;
+      },
+      delete: async (_id, _actorId, requestId) => {
+        requestIds.push(requestId);
+        return true;
+      },
+      replacePassword: async (_id, _version, _hash, requestId) => {
+        requestIds.push(requestId);
+        return true;
+      },
+    },
     {
       logger: {
         info(message, details) {
@@ -94,15 +110,27 @@ test('security audit events contain actor and target IDs but never credential va
   );
   const api = supertest(app);
   const password = 'new-fixture-password';
-  await withBearer(api.patch(`${USERS_BASE}/id/2`))
+  const updated = await withBearer(api.patch(`${USERS_BASE}/id/2`))
     .send({ password, confirm_password: password })
     .expect(200);
-  await withBearer(api.delete(`${USERS_BASE}/id/2`)).expect(204);
-  assert.equal(events.length, 2);
-  assert.match(JSON.stringify(events), /"actorId":1,"targetId":2/);
-  assert.match(JSON.stringify(events), /admin.user.updated/);
-  assert.match(JSON.stringify(events), /admin.user.deleted/);
-  assert.doesNotMatch(JSON.stringify(events), /new-fixture-password/);
+  const deleted = await withBearer(api.delete(`${USERS_BASE}/id/2`)).expect(204);
+  const changed = await withBearer(api.patch(`${USERS_BASE}/me/password`), 'member')
+    .send({ current_password: 'fixture-password123', password, confirm_password: password })
+    .expect(204);
+  const ids = [updated, deleted, changed].map(({ headers }) => headers['x-request-id']);
+  for (const id of ids) assert.match(id ?? '', /^[0-9a-f-]{36}$/);
+  assert.deepEqual(requestIds, ids);
+  assert.deepEqual(events, [
+    {
+      event: 'admin.user.updated',
+      actorId: 1,
+      targetId: 2,
+      fields: ['password'],
+      requestId: ids[0],
+    },
+    { event: 'admin.user.deleted', actorId: 1, targetId: 2, requestId: ids[1] },
+    { event: 'user.password.changed', actorId: 2, targetId: 2, requestId: ids[2] },
+  ]);
 });
 
 test('admin mutations and lookups return documented status codes', async () => {
@@ -366,4 +394,41 @@ test('self-service controllers require authenticated account state independently
     );
   await assert.rejects(invoke(controller.updateProfile), { status: 401 });
   await assert.rejects(invoke(controller.changePassword), { status: 401 });
+});
+
+test('controller ignores missing or non-string request IDs at the audit boundary', async () => {
+  const events: unknown[] = [];
+  const service = {
+    async adminRemove(actorId: number, id: number, requestId?: string) {
+      assert.equal(actorId, ADMIN_USER.id);
+      assert.equal(requestId, undefined);
+      assert.equal(id, MEMBER_USER.id);
+    },
+  } as UserUseCases;
+  const controller = createUserController(service, {
+    info(message, details) {
+      assert.equal(message, 'Security audit');
+      events.push(details);
+    },
+  });
+  for (const header of [undefined, 123, ['invalid']]) {
+    const app = express();
+    app.delete('/users/:id', validateId, async (req, res) => {
+      if (header !== undefined) res.setHeader('X-Request-ID', header);
+      await controller.remove(
+        Object.assign(req, { currentUser: { ...ADMIN_USER, auth_version: 1 } }),
+        res,
+      );
+    });
+    await supertest(app).delete(`/users/${MEMBER_USER.id}`).expect(204);
+  }
+  assert.deepEqual(
+    events,
+    Array.from({ length: 3 }, () => ({
+      event: 'admin.user.deleted',
+      actorId: 1,
+      targetId: 2,
+      requestId: undefined,
+    })),
+  );
 });

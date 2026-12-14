@@ -3,7 +3,7 @@ import { sql } from '../../../shared/db/sql.ts';
 import { InfrastructureError } from '../../../shared/errors/infrastructure-error.ts';
 import { readCount } from '../../../shared/utils/database-results.ts';
 import type { RefreshRepository } from '../services/refresh-token.ports.ts';
-import type { NewRefreshSession } from '../services/refresh-token.types.ts';
+import type { NewRefreshSession, RotatedRefreshSession } from '../services/refresh-token.types.ts';
 import {
   familyRow,
   first,
@@ -14,6 +14,37 @@ import {
 } from './refresh-token.rows.ts';
 
 type Database = ReturnType<typeof createDatabase>;
+
+/** Reconcile only the exact replacement after an ambiguous commit, never replay rotation. */
+async function reconcileRotation(
+  database: Pick<Database, 'query'>,
+  hash: Buffer,
+  replacementHash: Buffer,
+): Promise<RotatedRefreshSession | undefined> {
+  const recovered = await database
+    .query(
+      sql`
+          SELECT replacement.user_id, replacement.auth_version
+          FROM refresh_tokens AS replacement
+          JOIN refresh_tokens AS original ON original.family_id = replacement.family_id
+            AND original.user_id = replacement.user_id
+            AND original.auth_version = replacement.auth_version
+          JOIN user ON user.id = replacement.user_id AND user.auth_version = replacement.auth_version
+          WHERE replacement.token_hash = ${replacementHash} AND original.token_hash = ${hash}
+            AND original.used = 1 AND replacement.used = 0
+            AND original.expires_at > UTC_TIMESTAMP(6)
+            AND replacement.expires_at > UTC_TIMESTAMP(6)
+        `,
+    )
+    .then((rows) =>
+      first(
+        rows,
+        (row): row is { user_id: number; auth_version: number } => ownerRow(row) && versionRow(row),
+      ),
+    )
+    .catch(() => undefined);
+  return recovered && { userId: recovered.user_id, authVersion: recovered.auth_version };
+}
 
 export function createRefreshTokenRepository(
   database: Pick<Database, 'query' | 'withTransaction'>,
@@ -142,31 +173,9 @@ export function createRefreshTokenRepository(
           });
           return null;
         }
-        const recovered = await database
-          .query(
-            sql`
-          SELECT replacement.user_id, replacement.auth_version
-          FROM refresh_tokens AS replacement
-          JOIN refresh_tokens AS original ON original.family_id = replacement.family_id
-            AND original.user_id = replacement.user_id
-            AND original.auth_version = replacement.auth_version
-          JOIN user ON user.id = replacement.user_id AND user.auth_version = replacement.auth_version
-          WHERE replacement.token_hash = ${replacementHash} AND original.token_hash = ${hash}
-            AND original.used = 1 AND replacement.used = 0
-            AND original.expires_at > UTC_TIMESTAMP(6)
-            AND replacement.expires_at > UTC_TIMESTAMP(6)
-        `,
-          )
-          .then((rows) =>
-            first(
-              rows,
-              (row): row is { user_id: number; auth_version: number } =>
-                ownerRow(row) && versionRow(row),
-            ),
-          )
-          .catch(() => undefined);
+        const recovered = await reconcileRotation(database, hash, replacementHash);
         if (!recovered) throw error;
-        return { userId: recovered.user_id, authVersion: recovered.auth_version };
+        return recovered;
       }
     },
   };

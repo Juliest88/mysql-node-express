@@ -74,13 +74,14 @@ function legacySubject(payload: JwtPayload): unknown {
   return payload.user_id ?? payload.id;
 }
 
-function validateIdentity(payload: JwtPayload, legacy: boolean): TokenClaims {
-  const subject = legacy
-    ? canonicalSubject(legacySubject(payload))
-    : typeof payload.sub === 'string'
-      ? canonicalSubject(payload.sub)
-      : undefined;
+function tokenSubject(payload: JwtPayload, legacy: boolean): string | undefined {
+  if (legacy) return canonicalSubject(legacySubject(payload));
+  if (typeof payload.sub !== 'string') return undefined;
+  return canonicalSubject(payload.sub);
+}
 
+function validateIdentity(payload: JwtPayload, legacy: boolean): TokenClaims {
+  const subject = tokenSubject(payload, legacy);
   const version: unknown = legacy && payload.av === undefined ? 1 : payload.av;
   if (!subject || !matchesIdentityAliases(payload, subject) || !isAuthVersion(version)) {
     throw new jwt.JsonWebTokenError('Invalid token identity');
