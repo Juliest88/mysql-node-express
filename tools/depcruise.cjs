@@ -144,10 +144,10 @@ module.exports = {
       from: {
         path: '^src/',
         pathNot:
-          '^src/shared/db/migrate\\.(ts|execute\\.ts|handlers\\.ts|history\\.ts|schema\\.ts)$',
+          '^src/shared/db/migrate\\.(ts|execute\\.ts|handlers\\.ts|history\\.ts|rows\\.ts|schema\\.ts|verify\\.ts)$',
       },
       to: {
-        path: '^src/shared/db/migrate\\.(ts|execute\\.ts|handlers\\.ts|history\\.ts|schema\\.ts)$',
+        path: '^src/shared/db/migrate\\.(ts|execute\\.ts|handlers\\.ts|history\\.ts|rows\\.ts|schema\\.ts|verify\\.ts)$',
       },
     },
     {

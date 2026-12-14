@@ -10,13 +10,14 @@ import {
   type RoleColumnShape,
   validateUserBaseline,
 } from './migrate.schema.ts';
+import {
+  validateAuditSchema,
+  validateAuthVersion,
+  validateRefreshSchema,
+} from './migrate.verify.ts';
 import { sql } from './sql.ts';
 
 type MigrationHandler = (connection: DbConnection, sql: string) => Promise<void>;
-
-export const AUTH_VERSION_MIGRATION = '002-auth-version';
-export const FINAL_ROLE_MIGRATION = '006-contract-user-role';
-export const ROLE_INDEX_MIGRATION = '007-index-user-role';
 
 const LEGACY_ROLE_COLUMN = { type: "enum('Admin','SuperUser')", defaultValue: 'SuperUser' };
 const EXPANDED_ROLE_COLUMN = {
@@ -31,23 +32,6 @@ const TIMESTAMP_COLUMN_STATEMENTS = Object.freeze({
 });
 
 export const TIMESTAMP_COLUMN_NAMES = Object.keys(TIMESTAMP_COLUMN_STATEMENTS);
-
-/** Migrations that need more than running their SQL file. */
-export const MIGRATION_HANDLERS: Partial<Record<string, MigrationHandler>> = {
-  '001-users': applyUsersBaseline,
-  [AUTH_VERSION_MIGRATION]: applyAuthVersionMigration,
-  '004-expand-user-role': (connection, sql) =>
-    applyRoleColumnMigration(connection, sql, LEGACY_ROLE_COLUMN, EXPANDED_ROLE_COLUMN),
-  [FINAL_ROLE_MIGRATION]: (connection, sql) =>
-    applyRoleColumnMigration(
-      connection,
-      sql,
-      EXPANDED_ROLE_COLUMN,
-      FINAL_ROLE_COLUMN,
-      assertRoleContractionSafe,
-    ),
-  [ROLE_INDEX_MIGRATION]: applyRoleIndexMigration,
-};
 
 async function applyUsersBaseline(connection: DbConnection, sql: string) {
   let columns = await getUserColumns(connection);
@@ -123,3 +107,54 @@ async function assertRoleContractionSafe(connection: DbConnection) {
     throw new Error('Strict SQL mode required to narrow the user role column');
   }
 }
+
+async function assertFinalRoleColumn(connection: DbConnection) {
+  if (!matchesRoleColumn(await getRoleColumn(connection), FINAL_ROLE_COLUMN)) {
+    throw new Error('User schema Member role missing');
+  }
+}
+
+async function assertRoleIndex(connection: DbConnection) {
+  if (!matchesRoleIndex(await getRoleIndex(connection))) {
+    throw new Error('User schema role index missing or invalid');
+  }
+}
+
+/** Everything a migration needs beyond running its SQL file. */
+type MigrationRules = {
+  /** Replaces plain execution of the SQL file. */
+  apply?: MigrationHandler;
+  /** Columns the final schema must have; checked before any verify. */
+  requiredColumns?: readonly string[];
+  /** Runs before recording the migration and again on the final schema. */
+  verify?: (connection: DbConnection) => Promise<void>;
+  /** Runs on the final schema only, after every verify. */
+  verifyFinal?: (connection: DbConnection) => Promise<void>;
+};
+
+export const MIGRATION_REGISTRY: Partial<Record<string, MigrationRules>> = {
+  '001-users': { apply: applyUsersBaseline },
+  '002-auth-version': {
+    apply: applyAuthVersionMigration,
+    requiredColumns: ['auth_version'],
+    verify: validateAuthVersion,
+  },
+  '003-refresh-tokens': { verify: validateRefreshSchema },
+  '004-expand-user-role': {
+    apply: (connection, sql) =>
+      applyRoleColumnMigration(connection, sql, LEGACY_ROLE_COLUMN, EXPANDED_ROLE_COLUMN),
+  },
+  '006-contract-user-role': {
+    apply: (connection, sql) =>
+      applyRoleColumnMigration(
+        connection,
+        sql,
+        EXPANDED_ROLE_COLUMN,
+        FINAL_ROLE_COLUMN,
+        assertRoleContractionSafe,
+      ),
+    verifyFinal: assertFinalRoleColumn,
+  },
+  '007-index-user-role': { apply: applyRoleIndexMigration, verifyFinal: assertRoleIndex },
+  '008-audit-events': { verify: validateAuditSchema },
+};
