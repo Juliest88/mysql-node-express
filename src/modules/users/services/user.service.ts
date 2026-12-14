@@ -126,11 +126,12 @@ export class UserService implements UserUseCases {
 
   async updateProfile(id: UserId, changes: UpdateProfileInput): Promise<PublicUser> {
     // Keep the self-service allowlist enforced outside the HTTP adapter, too.
-    const updates = Object.fromEntries(
-      USER_PROFILE_FIELDS.filter(
-        (field) => Object.hasOwn(changes, field) && changes[field] !== undefined,
-      ).map((field) => [field, changes[field]]),
-    );
+    const updates: UpdateProfileInput = {};
+    for (const field of USER_PROFILE_FIELDS) {
+      if (!Object.hasOwn(changes, field)) continue;
+      const value = changes[field];
+      if (value !== undefined) Object.assign(updates, { [field]: value });
+    }
     return this.#persistUpdates(id, updates);
   }
 

@@ -15,10 +15,6 @@ import {
   USER_PROFILE_FIELDS,
 } from '../../models/user.model.ts';
 
-type FieldRulesOptions = {
-  partial: boolean;
-};
-
 const CONSTRAINTS = {
   username: { min: 3, max: 25 },
   password: { min: 15 },
@@ -75,15 +71,16 @@ function ageRule(): ValidationChain {
     .toInt();
 }
 
-/**
- * Builds field-level validation chains shared between user creation and partial updates.
- */
-function buildUserFieldRules({ partial }: FieldRulesOptions): ValidationChain[] {
-  const field = (name: string) =>
-    partial
-      ? body(name).optional()
-      : body(name).exists({ values: 'null' }).withMessage(`${name} is required`).bail();
+function requiredBodyField(name: string): ValidationChain {
+  return body(name).exists({ values: 'null' }).withMessage(`${name} is required`).bail();
+}
 
+function optionalBodyField(name: string): ValidationChain {
+  return body(name).optional();
+}
+
+/** Builds shared rules with explicit required or optional field selection. */
+function buildUserFieldRules(field: (name: string) => ValidationChain): ValidationChain[] {
   return [
     field('username')
       .isString()
@@ -106,12 +103,12 @@ function buildUserFieldRules({ partial }: FieldRulesOptions): ValidationChain[] 
 
 export const createUserSchema: ValidationChain[] = [
   requireAllowedKeys(CREATE_FIELDS),
-  ...buildUserFieldRules({ partial: false }),
+  ...buildUserFieldRules(requiredBodyField),
 ];
 
 export const updateUserSchema: ValidationChain[] = [
   requireAllowedKeys(UPDATE_FIELDS),
-  ...buildUserFieldRules({ partial: true }),
+  ...buildUserFieldRules(optionalBodyField),
   body('role')
     .optional()
     .isString()
@@ -124,7 +121,7 @@ export const updateUserSchema: ValidationChain[] = [
 
 export const updateProfileSchema: ValidationChain[] = [
   requireAllowedKeys(USER_PROFILE_FIELDS),
-  ...nameRules((name) => body(name).optional()),
+  ...nameRules(optionalBodyField),
   ageRule(),
 ];
 
