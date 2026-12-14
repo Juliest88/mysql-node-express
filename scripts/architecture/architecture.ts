@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { compareLexical } from '../utils/sort.utils.ts';
 import {
   CROSS_LAYER_TYPES,
   FORBIDDEN_PACKAGES,
@@ -15,9 +16,6 @@ const require = createRequire(new URL('../../tools/package.json', import.meta.ur
 const SOURCE_ROOT = new URL('../../src/', import.meta.url);
 
 const SOURCE_EXTENSIONS = Object.freeze(['.ts']);
-
-// Keep diagnostics and traversal deterministic across locales.
-const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 type DependencyGraph = Map<string, string[]>;
 
@@ -204,7 +202,7 @@ function validateDependencies(
 function createFrame(graph: ReadonlyMap<string, readonly string[]>, file: string): TraversalFrame {
   return {
     file,
-    dependencies: [...(graph.get(file) ?? [])].sort(compareCodeUnits).values(),
+    dependencies: [...(graph.get(file) ?? [])].sort(compareLexical).values(),
   };
 }
 
@@ -257,7 +255,7 @@ function traverseGraph(
 function validateCycles(graph: ReadonlyMap<string, readonly string[]>, issues: string[]): void {
   const visited = new Set<string>();
 
-  for (const file of [...graph.keys()].sort(compareCodeUnits)) {
+  for (const file of [...graph.keys()].sort(compareLexical)) {
     if (!visited.has(file)) {
       traverseGraph(graph, file, visited, issues);
     }
@@ -276,7 +274,7 @@ export function checkGraph(
   validateDependencies(graph, rules, issues);
   validateCycles(graph, issues);
 
-  return [...new Set(issues)].sort(compareCodeUnits);
+  return [...new Set(issues)].sort(compareLexical);
 }
 
 /**
@@ -350,8 +348,8 @@ function collectImports(ts: TsApi, source: string, file: string): CollectedImpor
   }
 
   return {
-    imports: [...imports].sort(compareCodeUnits),
-    typeImports: [...typeImports].sort(compareCodeUnits),
+    imports: [...imports].sort(compareLexical),
+    typeImports: [...typeImports].sort(compareLexical),
     issues,
   };
 }
@@ -432,7 +430,7 @@ function discoverFiles(root: string): string[] {
   })
     .filter((entry) => entry.isFile() && isSourceFile(entry.name))
     .map((entry) => join(entry.parentPath, entry.name))
-    .sort(compareCodeUnits);
+    .sort(compareLexical);
 }
 
 function readModule(ts: TsApi, root: string, file: string, issues: string[]) {
@@ -447,7 +445,7 @@ function readModule(ts: TsApi, root: string, file: string, issues: string[]) {
       .map((specifier) => resolveImport(root, file, specifier, issues))
       .filter((target): target is string => target !== undefined);
 
-    return [...new Set(targets)].sort(compareCodeUnits);
+    return [...new Set(targets)].sort(compareLexical);
   };
 
   return {
@@ -475,7 +473,7 @@ export function readGraph(root: string): GraphReadResult {
   return {
     graph,
     typeGraph,
-    issues: [...new Set(issues)].sort(compareCodeUnits),
+    issues: [...new Set(issues)].sort(compareLexical),
   };
 }
 
@@ -484,7 +482,7 @@ export function checkSourceArchitecture({ graph, typeGraph, issues }: GraphReadR
 
   validateDependencies(typeGraph, LAYER_POLICIES, violations, CROSS_LAYER_TYPES);
 
-  return [...new Set(violations)].sort(compareCodeUnits);
+  return [...new Set(violations)].sort(compareLexical);
 }
 
 /**
