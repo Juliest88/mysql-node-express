@@ -65,3 +65,19 @@ test('authenticated metrics include dependency observations from the composition
     .expect(200);
   assert.doesNotMatch(response.text, /dependency_operation_duration_seconds/);
 });
+
+test('dependency failures are counted once and preserve the original error', async () => {
+  const metrics = createDependencyMetrics();
+  const failure = new Error('offline');
+  const fail = (): never => {
+    throw failure;
+  };
+  for (const work of [fail, () => Promise.reject(failure)]) {
+    await assert.rejects(metrics.observe('redis_command', work), (error) => error === failure);
+  }
+  const lines = metrics.render().split('\n');
+  assert.ok(
+    lines.includes('dependency_operation_duration_seconds_count{operation="redis_command"} 2'),
+  );
+  assert.ok(lines.includes('dependency_operation_failures_total{operation="redis_command"} 2'));
+});

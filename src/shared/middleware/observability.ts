@@ -83,12 +83,16 @@ function createRequestMetrics(): RequestMetrics {
     active: () => inFlight,
     record(labels, duration): void {
       inFlight--;
-      const entry = counts.get(labels) ?? {
-        count: 0,
-        sum: 0,
-        buckets: BUCKETS.map((limit) => ({ limit, count: 0 })),
-      };
+      let entry = counts.get(labels);
+      if (!entry) {
+        entry = {
+          count: 0,
+          sum: 0,
+          buckets: BUCKETS.map((limit) => ({ limit, count: 0 })),
+        };
 
+        counts.set(labels, entry);
+      }
       entry.count++;
       entry.sum += duration;
       for (const bucket of entry.buckets) {
@@ -96,8 +100,6 @@ function createRequestMetrics(): RequestMetrics {
           bucket.count++;
         }
       }
-
-      counts.set(labels, entry);
     },
 
     entries() {

@@ -71,6 +71,11 @@ export function loadRedisUrl(read: EnvReader, production: boolean) {
     );
   }
 
+  validateRedisEndpoint(value, production);
+  return value;
+}
+
+function validateRedisEndpoint(value: string, production: boolean): void {
   const url = parseUrl(value, 'REDIS_URL must be a valid Redis URL');
 
   if (!['redis:', 'rediss:'].includes(url.protocol) || !url.hostname) {
@@ -82,8 +87,6 @@ export function loadRedisUrl(read: EnvReader, production: boolean) {
   if (production && !url.password) {
     throw new ConfigError('Redis authentication is required in production');
   }
-
-  return value;
 }
 
 /**

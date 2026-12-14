@@ -223,6 +223,14 @@ test('database maps driver failures to generic application codes', async () => {
   }
 });
 
+test('database preserves unknown errors with inherited codes', async () => {
+  for (const code of ['constructor', 'toString', '__proto__']) {
+    const error = createSqlError(code, 'unexpected driver error');
+    const { db } = createDbFixture({ execute: failWith(error) });
+    await assert.rejects(db.query(sql`SELECT 1`), sameError(error));
+  }
+});
+
 test('database preserves unknown failures', async () => {
   const unknownError = new Error('unknown database failure');
   const { db, calls } = createDbFixture({
