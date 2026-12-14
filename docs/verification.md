@@ -1,5 +1,17 @@
 # Verification record
 
+## v4.0.0 release candidate — December 14, 2026
+
+GitHub CI and Security workflows passed on merged main commit
+[`08df80b`](https://github.com/Juliest88/mysql-node-express/commit/08df80b474528b45df3c6e05d440cda1278a1e10).
+The native-sort refactor passed 296 local tests with 100% application coverage,
+architecture and OpenAPI parity, naming, duplicate and dead-code checks.
+The preceding CI-hardening branch also passed clean installs with lifecycle
+scripts disabled, 19 real MySQL/Redis integration tests, schema upgrade,
+Docker build and container smoke locally. These records do not establish
+production TLS behavior or resolve the deferred risks in
+[technical debt](technical-debt.md).
+
 ## Script organization — December 14, 2026
 
 Local verification of [`1ba7c8a`](https://github.com/Juliest88/mysql-node-express/commit/1ba7c8a)
