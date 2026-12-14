@@ -10,27 +10,27 @@
 
 The two revisions diverge from `a41c13c`. GitHub comparison and local Git show only policy and documentation changes on each side. No executable change retires an earlier finding. This pass corrects the scope of F-09, expands F-05 and F-08, separates decisions from defects and adds F-17 through F-21. The findings describe the audited revision. The F-01 status below records an attempted remediation and its subsequent rollback. F-03, F-04, F-07, F-08 and F-17 through F-21 record subsequent local fixes with verification scope below. Other fixes remain proposals.
 
-| Order | ID   | Severity            | Effort       | Evidence and action                                                     |
-| ----- | ---- | ------------------- | ------------ | ----------------------------------------------------------------------- |
-| P0    | F-01 | High                | M            | Open. Reassess a minimal integration target guard                       |
-| P0    | F-03 | High                | S            | Verified locally. Enforce separate production migration credentials     |
-| P0    | F-02 | High if unprotected | S to verify  | GitHub reports main unprotected; independent enforcement pending        |
-| P1    | F-08 | Medium              | M            | Verified locally. Load migration settings from one database environment |
-| P1    | F-04 | Medium              | S            | Verified locally. Reject invalid roles before admin updates             |
-| P1    | F-09 | Medium              | M            | Contract alignment implemented; policy merged in #94; CI pending        |
-| P1    | F-06 | Medium              | M            | Verified locally. Validate metadata before schema decisions             |
-| P1    | F-05 | Medium              | L            | Verified locally. Schema postconditions and integration checks passed   |
-| P1    | F-07 | Medium              | S            | Fixed locally. Pool saturation tested with fakes                        |
-| P1    | F-17 | Medium              | S            | Verified locally. Suppress external 4xx messages and details            |
-| P2    | F-21 | Low                 | S            | Verified locally. Sign with validated seconds                           |
-| P2    | F-18 | Low                 | S            | Verified locally. Adapter and HTTP checks passed                        |
-| P2    | F-19 | Low                 | S            | Verified locally. Reject invalid cleanup counts                         |
-| P2    | F-20 | Low                 | S            | Verified locally. Preserve migration errors on release                  |
-| P2    | F-10 | Decision            | S to decide  | Define the update response under concurrent writes                      |
-| P2    | F-11 | Unmeasured          | M to measure | Quantify login cleanup cost before changing it                          |
-| P3    | F-12 | Low                 | S            | Verified locally. Align shared port names and checker                   |
-| P3    | F-13 | Low                 | M            | Targeted adapter criteria met; explicit boundary fixtures retained      |
-| P3    | F-14 | Low                 | M            | Pinned images and monitoring verified; update discovery pending         |
+| Order | ID   | Severity            | Effort      | Evidence and action                                                     |
+| ----- | ---- | ------------------- | ----------- | ----------------------------------------------------------------------- |
+| P0    | F-01 | High                | M           | Open. Maintainer deferred additional safeguards; residual risk remains  |
+| P0    | F-03 | High                | S           | Verified locally. Enforce separate production migration credentials     |
+| P0    | F-02 | High if unprotected | S to verify | GitHub reports main unprotected; independent enforcement pending        |
+| P1    | F-08 | Medium              | M           | Verified locally. Load migration settings from one database environment |
+| P1    | F-04 | Medium              | S           | Verified locally. Reject invalid roles before admin updates             |
+| P1    | F-09 | Medium              | M           | Contract merged in #93; temporary waiver removal pending in #97         |
+| P1    | F-06 | Medium              | M           | Verified locally. Validate metadata before schema decisions             |
+| P1    | F-05 | Medium              | L           | Verified locally. Schema postconditions and integration checks passed   |
+| P1    | F-07 | Medium              | S           | Fixed locally. Pool saturation tested with fakes                        |
+| P1    | F-17 | Medium              | S           | Verified locally. Suppress external 4xx messages and details            |
+| P2    | F-21 | Low                 | S           | Verified locally. Sign with validated seconds                           |
+| P2    | F-18 | Low                 | S           | Verified locally. Adapter and HTTP checks passed                        |
+| P2    | F-19 | Low                 | S           | Verified locally. Reject invalid cleanup counts                         |
+| P2    | F-20 | Low                 | S           | Verified locally. Preserve migration errors on release                  |
+| P2    | F-10 | Decision            | S to decide | Define the update response under concurrent writes                      |
+| P2    | F-11 | Measured            | None now    | Measured locally; retain current implementation; load testing deferred  |
+| P3    | F-12 | Low                 | S           | Verified locally. Align shared port names and checker                   |
+| P3    | F-13 | Low                 | M           | Targeted adapter criteria met; explicit boundary fixtures retained      |
+| P3    | F-14 | Low                 | M           | Pinned images and monitoring verified; update discovery pending         |
 
 **Local follow-up for F-07, F-21, F-19, F-20 and F-18.** On Node 24.23.0, 115 selected tests passed across database, error middleware, configuration, auth adapters, cleanup, migration, migration configuration and Redis. The sandbox denied HTTP listeners (listen EPERM) in 13 Redis and API operations tests, including health recovery, liveness and coalescing. The passing selection excludes those tests. A subsequent unrestricted local make verify passed all 271 tests, including HTTP tests, with 100% application line, branch and function coverage. No live MySQL or Redis integration was run.
 
@@ -55,6 +55,8 @@ Reviewed AGENTS.md, all nine companion documents under docs/, the original repor
 **P0 · High · Open; attempted remediation reverted.** The original commands loaded application settings. Each suite selected its own endpoints, the cleanup suite sometimes skipped, and the schema and smoke commands relied on partial checks. An unexpected target could receive account, migration, quota or cleanup writes. No incident was established.
 
 **Maintainer decision (13 December 2026).** Restore the pre-existing integration workflow and standard Docker executable lookup. The automatic Compose provisioning, credential and port generation, and hard-coded macOS/Linux Docker installation paths added complexity and restricted supported installations beyond the intended review scope. Do not treat a static-analysis warning alone as justification for hard-coded paths. Keep integration runs on explicitly selected disposable local MySQL and Redis services; never use production credentials or data. Reassess the original target-safety finding separately and propose a minimal, portable safeguard with regression evidence before changing the workflow again.
+
+**Maintainer follow-up (14 December 2026).** Additional integration target guards were considered and deferred to avoid complexity. Existing partial loopback/schema checks do not protect every test entry point. The requirement to use explicitly selected disposable services remains; this finding is not resolved.
 
 **Historical implementation (reverted; not current behavior).** `scripts/integration-config.ts` validates the explicit opt-in, test mode, local Docker context, generated Compose project and both live loopback mappings. `scripts/run-integration.ts` isolates credentials, project volume, network and temporary key, and attempts scoped teardown on failure. No application or deployment migration policy changed.
 
@@ -256,7 +258,7 @@ The self-profile schema already has `minProperties: 1` at `src/config/openapi.js
 
 ### F-11. Login performs unbounded account-level expiration cleanup
 
-**P2 · Unmeasured · Performance hypothesis**
+**P2 · Measured locally · No immediate code change recommended; full-load acceptance remains open.**
 
 **References.** `src/modules/auth/repositories/refresh-token.repository.ts:22–35`, `src/modules/auth/services/auth.service.ts:23–26`, `src/shared/db/migrations/003-refresh-tokens.sql:9–12`, `scripts/cleanup-refresh-tokens.ts:49–70`.
 
@@ -271,6 +273,20 @@ The self-profile schema already has `minProperties: 1` at `src/config/openapi.js
 **Regression tests.** Compare zero, typical and large expired histories. Exercise concurrent cleanup and rotation. Check live sessions, consumed-token evidence and the original family deadline.
 
 **Acceptance criteria.** Record comparable latency percentiles, errors, rows affected and lock behavior. Retain the current approach if measurements support it. Any change must keep authentication invariants intact and demonstrate bounded cleanup work.
+
+**Follow-up measurement (14 December 2026; main 91a6227, unchanged refresh-token repository and schema).** A disposable MySQL 8.4 instance on the local Mac ran the existing account-scoped DELETE statement through mysql2 with a trusted server key. The fixture retained 100,000 expired rows for another account and ten unexpired rows for the measured account. Each scenario reseeded the measured account, discarded one warm-up, and timed ten sequential executions, including the client round trip, but not fixture insertion or login. EXPLAIN for the zero-expired-row scenario selected a range scan on ix_refresh_user_expiration. Every measured deletion affected exactly the seeded expired-row count; no errors occurred in the successful measurement run.
+
+| Expired rows for the account | P50 (ms) | P95 (ms) |
+| ---------------------------- | -------- | -------- |
+| 0                            | 0.55     | 0.80     |
+| 100                          | 2.19     | 3.43     |
+| 1,000                        | 7.94     | 11.60    |
+| 10,000                       | 66.10    | 128.39   |
+| 50,000                       | 252.11   | 341.02   |
+
+All ten unexpired rows and all 100,000 other-account rows remained. With ten samples, the nearest-rank P95 is the maximum observed sample, not a robust tail estimate. The first connection attempt failed because the trusted server public key was missing; the successful run used the copied key without relaxing authentication. No production data, full HTTP login latency, concurrent cleanup/rotation, lock waits, or representative production account-history distribution was measured.
+
+**Decision.** Retain the existing account-scoped cleanup and indexes for now. The cost grows with expired rows per account, not simply total user count. Routine maintenance already has a bounded cleanup command. No new infrastructure or implementation change is justified by this local microbenchmark alone. Reopen performance work if observed account histories or login latency warrant concurrent end-to-end testing; do not claim the original full-load acceptance criteria have been met.
 
 ## Low-severity standards and maintenance findings
 
