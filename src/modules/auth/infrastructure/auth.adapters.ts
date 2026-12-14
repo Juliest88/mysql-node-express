@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import type { JwtPayload } from 'jsonwebtoken';
 import jwt from 'jsonwebtoken';
 
@@ -11,7 +11,7 @@ import type { TokenClaims } from '../services/auth.types.ts';
 import type { JwtOptions } from './auth.adapters.types.ts';
 
 /**
- * Creates a bcrypt password hashing and constant-time comparison service.
+ * Creates a bcrypt password hashing and password comparison service.
  */
 export async function createPasswordService(rounds: number): Promise<PasswordHasher> {
   // Compared against when there is no stored hash, to keep login timing uniform.

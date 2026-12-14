@@ -173,15 +173,15 @@ const CROSS_LAYER_TYPES: Readonly<Record<string, readonly string[]>> = {
 };
 
 const FORBIDDEN_PACKAGES: Rules = freezePolicies({
-  constants: ['express', 'mysql2', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
+  constants: ['express', 'mysql2', 'bcrypt', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
 
-  models: ['express', 'mysql2', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
+  models: ['express', 'mysql2', 'bcrypt', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
 
-  dtos: ['express', 'mysql2', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
+  dtos: ['express', 'mysql2', 'bcrypt', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
 
-  services: ['express', 'mysql2', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
+  services: ['express', 'mysql2', 'bcrypt', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
 
-  controllers: ['mysql2', 'bcryptjs', 'jsonwebtoken'],
+  controllers: ['mysql2', 'bcrypt', 'bcryptjs', 'jsonwebtoken'],
 });
 
 function loadTypeScript(): TsApi {
