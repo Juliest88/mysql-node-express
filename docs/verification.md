@@ -1,5 +1,27 @@
 # Verification record
 
+## Script organization — December 14, 2026
+
+Local verification of [`1ba7c8a`](https://github.com/Juliest88/mysql-node-express/commit/1ba7c8a)
+on `refactor/scripts-organization`:
+
+| Check                                                    | Result              |
+| -------------------------------------------------------- | ------------------- |
+| Unit/API and tooling regression tests                    | 296/296 passed      |
+| Real MySQL and Redis integration                         | 19/19 passed        |
+| Application line / branch / function coverage            | 100% / 100% / 100%  |
+| TypeScript, ESLint, Prettier and architecture checks     | Passed              |
+| Architecture parity, Knip, duplication and naming checks | Passed              |
+| OpenAPI lint                                             | Valid, two warnings |
+| Disposable schema upgrade and migration                  | Passed              |
+| Docker build and container smoke                         | Passed              |
+
+The disposable Compose stack was removed after verification. Smoke coverage
+included readiness, authentication lifecycle, self-service and the relocated
+cleanup CLI. These results do not establish production TLS behavior or remote
+security scanner status. Coverage refers to application source, not every
+operational script. Historical records below retain their original scope.
+
 ## TypeScript development branch — compatibility policy and review standards
 
 Local verification on December 13, 2026 at commit

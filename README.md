@@ -69,12 +69,13 @@ The following diagram shows runtime collaborators, not direct JavaScript imports
 flowchart TD
     Client[HTTP client] --> App[Express application]
     Server[server.ts] -. creates .-> App
-    Server -. creates adapters .-> Repo[User repository]
+    Server -. delegates .-> Bootstrap[bootstrap/build-app.ts]
+    Bootstrap -. creates adapters .-> Repo[User repository]
     Server -. creates .-> DB[Database adapter / pool]
-    Server -. creates .-> Passwords[Password adapter]
-    Server -. creates .-> Tokens[JWT adapter]
-    Server -. creates .-> Sessions[Refresh token service]
-    Server -. wires .-> Compose[composition.ts]
+    Bootstrap -. creates .-> Passwords[Password adapter]
+    Bootstrap -. creates .-> Tokens[JWT adapter]
+    Bootstrap -. creates .-> Sessions[Refresh token service]
+    Bootstrap -. wires .-> Compose[composition.ts]
     Compose -. injects .-> UserService[UserService]
     Compose -. injects .-> AuthService[AuthService]
     App --> Middleware[Security / validation / observability]
@@ -83,7 +84,7 @@ flowchart TD
     UserRoutes --> Auth[Authentication / authorization]
     Auth --> Tokens
     Auth --> Repo
-    Middleware --> RateLimit[Rate-limit store]
+    Middleware --> RateLimit[Rate-limit middleware / store]
     RateLimit --> Redis[(Redis in Redis mode)]
     UserRoutes --> UserController[User controller]
     UserController --> UserService
@@ -98,6 +99,10 @@ flowchart TD
     Sessions --> Tokens
     Sessions --> RefreshRepo[Refresh token repository]
     RefreshRepo --> DB
+    Repo --> AdminGuard[Admin guard]
+    Repo --> Audit[Transactional audit]
+    AdminGuard --> DB
+    Audit --> DB
     Repo --> DB
     DB --> MySQL[(MySQL)]
 ```
@@ -141,7 +146,7 @@ sequenceDiagram
         S->>T: Sign user ID and credential version
         T-->>S: Access JWT
         S->>F: Issue refresh token
-        F->>DB: Store token hash and absolute expiry via repository
+        F->>DB: Clean up expired account tokens and store new token hash via repository
         F-->>S: Refresh token
         S-->>C: Public user and token pair
         C-->>Client: 200 JSON
@@ -168,12 +173,16 @@ src/
   shared/
     db/          Connection pool, migration runner and SQL files
     infrastructure/ Redis adapter
-    middleware/  Common HTTP middleware and validation rules
+    middleware/  Explicit public entry point and shared HTTP middleware
+      observability/  Request tracking, metrics collection and Prometheus rendering
+      rate-limit/     Rate limiter and Redis store contracts
     models/      Shared domain errors
     ports/       Cross-feature contracts
     errors/      Infrastructure errors
     constants/   Shared protocol and rate-limit constants
     utils/       Logging and HTTP error utilities
+  bootstrap/     Adapter assembly, HTTP lifecycle and shutdown
+  http/          Probes, rate-limit wiring and route mounting
   config/        Environment settings and OpenAPI
   docs/          API documentation mounting
   app.ts         Express application factory
@@ -182,6 +191,14 @@ src/
 test/            Unit, API and lifecycle tests
 integration/     Real MySQL and Redis tests
 scripts/         Operational and quality tools
+  api/           OpenAPI preflight and compatibility checks
+  architecture/  Dependency and naming checks
+  coverage/      Coverage runner, analysis, policy and HTML report
+  database/      Migrations, schema upgrade, cleanup and query plans
+  deployment/    Runtime asset copying and container smoke checks
+  monitoring/    Local monitoring provisioning
+  performance/   HTTP benchmark
+  setup.ts       Local environment setup
 tools/           Locked analysis-tool dependencies
 monitoring/      Prometheus and Grafana configuration
 bruno/           Example API requests
@@ -189,6 +206,16 @@ docs/            Architecture, engineering standards and verification
 .github/         CI, security, Dependabot and CODEOWNERS
 .greptile/       Repository-aware review configuration
 ```
+
+Shared middleware exposes named runtime exports through
+`src/shared/middleware/index.ts`. Observability and rate limiting keep their
+implementation files and explicit submodule entry points together; type-only
+contracts remain separate. User persistence keeps administrator guards and
+transactional audit operations beside the main repository.
+
+The scripts are grouped by responsibility. Prefer the existing Make and npm
+commands over direct source paths; their names and arguments are unchanged.
+See [tooling layout](tools/README.md#script-layout) for the entry points.
 
 ## API reference
 
@@ -528,8 +555,19 @@ The SQL diagnostics inspect required indexes and execution plans for pagination 
 flowchart LR
     Client[HTTP client] --> API[Express API]
     API --> DB[(MySQL)]
-    API --> Logs[Winston logs]
-    Prometheus[Prometheus] -->|Authenticated scrape| API
+    API --> Redis[(Redis)]
+    API --> HTTPMetrics[HTTP request tracking]
+    HTTPMetrics --> Logs[Winston logs]
+    HTTPMetrics --> Collector[Request histograms and in-flight count]
+    API --> AuthMetrics[Auth counters]
+    Collector --> Renderer[Prometheus renderer]
+    AuthMetrics --> Renderer
+    Process[Process metrics] --> Renderer
+    DB --> DependencyMetrics[Dependency metrics]
+    Redis --> DependencyMetrics
+    Renderer --> Endpoint[Protected /metrics]
+    DependencyMetrics --> Endpoint
+    Prometheus[Prometheus] -->|Authenticated scrape| Endpoint
     Grafana[Grafana] -->|Queries| Prometheus
 ```
 
