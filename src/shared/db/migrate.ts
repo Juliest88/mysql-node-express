@@ -1,12 +1,6 @@
 import { isRecord } from '../utils/database-results.ts';
 import { type DbConnection, executeMigrationSql, queryRows } from './migrate.execute.ts';
-import {
-  AUTH_VERSION_MIGRATION,
-  FINAL_ROLE_MIGRATION,
-  MIGRATION_HANDLERS,
-  ROLE_INDEX_MIGRATION,
-  TIMESTAMP_COLUMN_NAMES,
-} from './migrate.handlers.ts';
+import { MIGRATION_REGISTRY, TIMESTAMP_COLUMN_NAMES } from './migrate.handlers.ts';
 import {
   ensureHistoryTable,
   loadHistory,
@@ -15,18 +9,7 @@ import {
   recordMigration,
   validateHistory,
 } from './migrate.history.ts';
-import {
-  FINAL_ROLE_COLUMN,
-  getRoleColumn,
-  getRoleIndex,
-  getUserColumns,
-  matchesRoleColumn,
-  matchesRoleIndex,
-  validateAuditSchema,
-  validateAuthVersion,
-  validateRefreshSchema,
-  validateUserBaseline,
-} from './migrate.schema.ts';
+import { getUserColumns, validateUserBaseline } from './migrate.schema.ts';
 import { sql } from './sql.ts';
 
 type LockRow = { acquired: 0 | 1 | null };
@@ -98,14 +81,10 @@ async function withMigrationLock(
 
 async function applyMigration(connection: DbConnection, migration: Migration) {
   const { version, sql } = migration;
-  const handler = MIGRATION_HANDLERS[version];
-  if (handler) {
-    await handler(connection, sql);
-  } else {
-    await executeMigrationSql(connection, sql);
-  }
+  const rules = MIGRATION_REGISTRY[version];
 
-  await validateMigrationSchema(connection, version);
+  await (rules?.apply ?? executeMigrationSql)(connection, sql);
+  await rules?.verify?.(connection);
   await recordMigration(connection, migration);
 }
 
@@ -117,31 +96,13 @@ async function validateFinalSchema(connection: DbConnection, migrations: Migrati
     throw new Error('User schema timestamps missing');
   }
 
-  const requiresAuthVersion = migrations.some(({ version }) => version === AUTH_VERSION_MIGRATION);
-  if (requiresAuthVersion && !columns.has('auth_version')) {
-    throw new Error('User schema auth_version missing');
-  }
+  // Separate passes keep the order of failures: columns, definitions, then final state.
+  const shipped = migrations.map(({ version }) => MIGRATION_REGISTRY[version] ?? {});
+  const missing = shipped
+    .flatMap(({ requiredColumns = [] }) => requiredColumns)
+    .find((column) => !columns.has(column));
+  if (missing) throw new Error(`User schema ${missing} missing`);
 
-  for (const { version } of migrations) await validateMigrationSchema(connection, version);
-
-  const requiresFinalRole = migrations.some(({ version }) => version === FINAL_ROLE_MIGRATION);
-  if (requiresFinalRole && !matchesRoleColumn(await getRoleColumn(connection), FINAL_ROLE_COLUMN)) {
-    throw new Error('User schema Member role missing');
-  }
-
-  const requiresRoleIndex = migrations.some(({ version }) => version === ROLE_INDEX_MIGRATION);
-  if (requiresRoleIndex && !matchesRoleIndex(await getRoleIndex(connection))) {
-    throw new Error('User schema role index missing or invalid');
-  }
-}
-
-async function validateMigrationSchema(connection: DbConnection, version: string) {
-  switch (version) {
-    case AUTH_VERSION_MIGRATION:
-      return validateAuthVersion(connection);
-    case '003-refresh-tokens':
-      return validateRefreshSchema(connection);
-    case '008-audit-events':
-      return validateAuditSchema(connection);
-  }
+  for (const rules of shipped) await rules.verify?.(connection);
+  for (const rules of shipped) await rules.verifyFinal?.(connection);
 }

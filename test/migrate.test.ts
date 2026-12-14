@@ -729,3 +729,24 @@ test('migration verifies recorded schema on rerun without changing history', asy
     assert.match(statements.at(-1) ?? '', /RELEASE_LOCK/);
   }
 });
+
+test('final schema validation reports failures in a fixed order', async () => {
+  const applied = [...BASELINE_HISTORY, ...ROLE_MIGRATIONS, ROLE_INDEX_MIGRATION, AUDIT_MIGRATION];
+
+  // Each case repairs the failure reported by the previous one; later failures remain.
+  for (const [hasAuthVersion, brokenDefinitions, role, message] of [
+    [false, ['refresh engine', 'audit engine'], EXPANDED_ROLE, /auth_version missing/],
+    [true, ['refresh engine', 'audit engine'], EXPANDED_ROLE, /refresh_tokens must use InnoDB/],
+    [true, ['audit engine'], EXPANDED_ROLE, /audit_events must use InnoDB/],
+    [true, [], EXPANDED_ROLE, /Member role missing/],
+    [true, [], FINAL_ROLE, /role index missing or invalid/],
+  ] as const) {
+    const { connection, rawConnection, names } = createMigrationFixture(applied, role);
+    names.push('created_at', 'updated_at', ...(hasAuthVersion ? ['auth_version'] : []));
+    const baseQuery = rawConnection.query.bind(rawConnection);
+    rawConnection.query = async (sql) =>
+      brokenDefinitions.some((marker) => sql.includes(marker)) ? [[]] : baseQuery(sql);
+
+    await assert.rejects(migrate(connection, TEST_DB), message);
+  }
+});
