@@ -2,17 +2,6 @@
 
 ## [Unreleased]
 
-### Security and reliability
-
-- Disable dependency lifecycle scripts during CI installation; retain native locale-independent string sorting for diagnostic ordering and mount the smoke-test public key read-only under the application directory.
-
-### Internal and tooling
-
-- Separate user persistence, administrator guards and transactional audit operations; centralize controller audit logging and request ID handling.
-- Group shared observability and rate-limiting modules, with explicit middleware exports and unchanged metric and rate-limit behavior.
-- Share architecture policy definitions between the TypeScript scanner and Dependency Cruiser without changing enforcement rules.
-- Organize operational scripts by responsibility while preserving Make and npm commands. Direct source paths change; compiled database maintenance CLIs now live under `dist/scripts/database/`. Update direct invocation paths accordingly.
-
 ## [4.0.0] (2026-12-14)
 
 ### Breaking configuration and credential changes
@@ -23,6 +12,7 @@
 
 ### Security and resilience
 
+- Disable dependency lifecycle scripts during CI installation; retain native locale-independent string sorting for diagnostic ordering and mount the smoke-test public key read-only under the application directory.
 - Require an independent login-account HMAC secret; validate database adapter results at the persistence boundary.
 - Enforce the minimum 15-character password policy on new credentials, retain legacy login compatibility, and persist security audit events transactionally.
 - Require authenticated TLS Redis in production and exercise rate-limit operations in readiness checks. Keep concurrent readiness checks bounded and share in-flight checks.
@@ -37,6 +27,10 @@
 
 ### Engineering and delivery
 
+- Separate user persistence, administrator guards and transactional audit operations; centralize controller audit logging and request ID handling.
+- Group shared observability and rate-limiting modules, with explicit middleware exports and unchanged metric and rate-limit behavior.
+- Share architecture policy definitions between the TypeScript scanner and Dependency Cruiser without changing enforcement rules.
+- Organize operational scripts by responsibility while preserving Make and npm commands. Direct source paths change; compiled database maintenance CLIs now live under `dist/scripts/database/`. Update direct invocation paths accordingly.
 - Added repository-wide engineering, testing, security, performance, refactoring, API design and review standards.
 - Configure Greptile to review against those standards without automatic approval.
 - Build a non-root distroless runtime and retain the pinned CI security checks.
