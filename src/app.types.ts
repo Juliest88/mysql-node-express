@@ -9,8 +9,8 @@ import type {
   TokenVerifier,
 } from './modules/auth/services/auth.ports.ts';
 import type { UserRepository, UserUseCases } from './modules/users/services/user.ports.ts';
-import type { Observability } from './shared/middleware/observability.types.ts';
-import type { RedisClient } from './shared/middleware/rate-limit.ports.ts';
+import type { Observability } from './shared/middleware/observability/observability.types.ts';
+import type { RedisClient } from './shared/middleware/rate-limit/rate-limit.ports.ts';
 import type { PasswordHasher } from './shared/ports/password-hasher.ports.ts';
 
 type AppLogger = Pick<Console, 'info' | 'warn' | 'error'>;

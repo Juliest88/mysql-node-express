@@ -9,7 +9,7 @@ import { createRateLimiters } from './http/rate-limiters.ts';
 import { mountUserApi } from './http/user-api.ts';
 import { JSON_BODY_LIMIT } from './shared/constants/http.constants.ts';
 import { DEFAULT_REQUEST_LIMIT } from './shared/constants/rate-limit.constants.ts';
-import { createErrorMiddleware } from './shared/middleware/error.middleware.ts';
+import { createErrorMiddleware } from './shared/middleware/index.ts';
 import HttpException from './shared/utils/http-exception.utils.ts';
 
 /**

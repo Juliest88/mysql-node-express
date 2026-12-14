@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 
-import type { AuthMetrics as AuthMetricSink } from '../ports/auth-metrics.ports.ts';
+import type { AuthMetrics as AuthMetricSink } from '../../ports/auth-metrics.ports.ts';
 
 export interface AuthEvents {
   registrations: number;
@@ -24,4 +24,21 @@ export interface Observability {
   middleware: ObservabilityMiddleware;
   metrics: () => string;
   authMetrics: AuthMetrics;
+}
+
+export interface Logger {
+  info?: (message: string, meta?: Record<string, unknown>) => void;
+}
+
+export interface HistogramEntry {
+  count: number;
+  sum: number;
+  buckets: Array<{ limit: number; count: number }>;
+}
+
+export interface RequestMetrics {
+  start: () => void;
+  active: () => number;
+  record: (labels: string, duration: number) => void;
+  entries: () => IterableIterator<[string, HistogramEntry]>;
 }

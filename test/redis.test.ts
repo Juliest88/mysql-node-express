@@ -9,7 +9,7 @@ import request from 'supertest';
 
 import { main, registerShutdownHandlers } from '../src/server.ts';
 import { createRedis } from '../src/shared/infrastructure/redis.ts';
-import { createRateLimiter } from '../src/shared/middleware/rate-limit.ts';
+import { createRateLimiter } from '../src/shared/middleware/index.ts';
 import { createDependencyMetrics } from '../src/shared/utils/dependency-metrics.utils.ts';
 import { createTestApp } from './helpers/api-fixture.ts';
 import { createApp } from './helpers/create-app.ts';

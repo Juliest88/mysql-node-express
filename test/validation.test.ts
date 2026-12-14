@@ -6,7 +6,7 @@ import { body, oneOf } from 'express-validator';
 
 import { createUserController } from '../src/modules/users/controllers/user.controller.ts';
 import { createUserSchema } from '../src/modules/users/middleware/validators/user-validator.middleware.ts';
-import { requireValidRequest } from '../src/shared/middleware/request-validation.ts';
+import { requireValidRequest } from '../src/shared/middleware/index.ts';
 
 type ControllerService = Parameters<typeof createUserController>[0];
 type ListOptions = Parameters<ControllerService['list']>[0];

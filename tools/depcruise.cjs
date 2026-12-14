@@ -36,8 +36,8 @@ const typeExceptions = {
   http: ['app.types.ts'],
   'app.types.ts': [
     'modules/auth/middleware/auth.middleware.types.ts',
-    'shared/middleware/observability.types.ts',
-    'shared/middleware/rate-limit.ports.ts',
+    'shared/middleware/observability/observability.types.ts',
+    'shared/middleware/rate-limit/rate-limit.ports.ts',
     'shared/ports/password-hasher.ports.ts',
     'modules/auth/services/auth.ports.ts',
     'modules/users/services/user.ports.ts',

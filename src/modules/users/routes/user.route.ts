@@ -1,7 +1,7 @@
 import type { RequestHandler } from 'express';
 import { Router } from 'express';
 
-import { requireValidRequest } from '../../../shared/middleware/request-validation.ts';
+import { requireValidRequest } from '../../../shared/middleware/index.ts';
 import type { RequireAuthMiddleware } from '../../auth/middleware/auth.middleware.types.ts';
 import { USER_ROLE } from '../constants/user-role.constants.ts';
 import type { UserController } from '../controllers/user.controller.types.ts';

@@ -2,10 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { InfrastructureError } from '../src/shared/errors/infrastructure-error.ts';
-import {
-  createErrorMiddleware,
-  MAX_ERROR_DETAILS,
-} from '../src/shared/middleware/error.middleware.ts';
+import { createErrorMiddleware, MAX_ERROR_DETAILS } from '../src/shared/middleware/index.ts';
 import { DomainError } from '../src/shared/models/domain-error.ts';
 import HttpException from '../src/shared/utils/http-exception.utils.ts';
 
