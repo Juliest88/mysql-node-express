@@ -11,7 +11,7 @@ import { checkSourceArchitecture, readGraph } from '../scripts/architecture/arch
 const cli = fileURLToPath(
   new URL('./node_modules/dependency-cruiser/bin/dependency-cruiser.mjs', import.meta.url),
 );
-const config = fileURLToPath(new URL('./depcruise.cjs', import.meta.url));
+const config = fileURLToPath(new URL('./depcruise.mjs', import.meta.url));
 
 function evaluate(files) {
   const root = mkdtempSync(join(tmpdir(), 'mysql-architecture-parity-'));

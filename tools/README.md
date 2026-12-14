@@ -26,6 +26,8 @@ See [verification records](../docs/verification.md) for dated results.
 
 ## Script layout
 
+The two architecture scanners share `scripts/architecture/architecture.policy.ts` while retaining independent enforcement engines.
+
 The root Make and npm commands remain the supported tooling entry points.
 Source scripts are grouped by responsibility:
 

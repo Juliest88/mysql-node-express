@@ -171,7 +171,7 @@ duplicates: ## Check code duplication with jscpd
 	$(TOOLS_BIN)/jscpd src scripts test integration
 
 architecture-deep: ## Validate dependency graph with dependency-cruiser
-	$(TOOLS_BIN)/depcruise --config tools/depcruise.cjs src
+	$(TOOLS_BIN)/depcruise --config tools/depcruise.mjs src
 
 architecture-parity: architecture-deep ## Compare the architecture scanners on a fixture suite
 	node --test tools/architecture-parity.test.mjs
