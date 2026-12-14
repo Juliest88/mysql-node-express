@@ -4,8 +4,7 @@ import type { Express, RequestHandler } from 'express';
 
 import type { ProbesOptions } from '../app.types.ts';
 import { READINESS_TTL_MS } from '../shared/constants/http.constants.ts';
-import { sendErrorResponse } from '../shared/middleware/error.middleware.ts';
-import { noStore } from '../shared/middleware/no-store.ts';
+import { noStore, sendErrorResponse } from '../shared/middleware/index.ts';
 import { safeErrorDiagnostics } from '../shared/utils/error-diagnostics.utils.ts';
 import HttpException from '../shared/utils/http-exception.utils.ts';
 
