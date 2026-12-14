@@ -1,3 +1,5 @@
+import type { DependencyMetrics } from '../utils/dependency-metrics.utils.ts';
+
 export interface RedisLogger {
   error: (message: string, meta?: Record<string, unknown>) => void;
 }
@@ -36,4 +38,5 @@ export interface CreateRedisOptions {
   logger: RedisLogger;
   clientFactory?: RedisClientFactory;
   commandTimeoutMs?: number;
+  metrics?: DependencyMetrics;
 }

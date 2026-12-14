@@ -42,6 +42,7 @@ export function createRedis({
   logger,
   clientFactory = createClient,
   commandTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS,
+  metrics,
 }: CreateRedisOptions): RedisAdapter {
   let connectedOnce = false;
 
@@ -66,6 +67,11 @@ export function createRedis({
     rejectInFlight: true,
   });
 
+  const sendCommand = (args: string[]): Promise<unknown> =>
+    metrics
+      ? metrics.observe('redis_command', () => commands.sendCommand(args))
+      : commands.sendCommand(args);
+
   return {
     async connect(): Promise<void> {
       await client.connect();
@@ -78,7 +84,7 @@ export function createRedis({
       const store = new RedisStore({
         prefix: RATE_LIMIT_PREFIX,
         async sendCommand(...args): Promise<RedisReply> {
-          const reply = await commands.sendCommand(args);
+          const reply = await sendCommand(args);
           if (args[0] === 'EVALSHA') validateProbeReply(reply);
           return reply as RedisReply;
         },
@@ -100,7 +106,7 @@ export function createRedis({
       }
       return pong;
     },
-    sendCommand: (args: string[]): Promise<unknown> => commands.sendCommand(args),
+    sendCommand,
     async close(): Promise<void> {
       if (client.isOpen) {
         await client.destroy();

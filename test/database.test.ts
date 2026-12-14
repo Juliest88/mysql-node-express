@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { createDatabase } from '../src/shared/db/index.ts';
 import { sql, type SqlStatement } from '../src/shared/db/sql.ts';
+import { createDependencyMetrics } from '../src/shared/utils/dependency-metrics.utils.ts';
 
 type DatabaseOptions = NonNullable<Parameters<typeof createDatabase>[1]>;
 type PoolFactory = NonNullable<DatabaseOptions['createPool']>;
@@ -12,6 +13,7 @@ type FakeConnection = Awaited<ReturnType<FakePool['getConnection']>>;
 interface FixtureOptions {
   acquire?: FakePool['getConnection'];
   timeoutMs?: number;
+  metrics?: DatabaseOptions['metrics'];
 }
 
 const TIMEOUT_MS = 15;
@@ -42,7 +44,7 @@ const sameError =
 /** Builds a database adapter backed by controllable connection and pool fakes. */
 function createDbFixture(
   connectionOverrides: Partial<FakeConnection> = {},
-  { acquire, timeoutMs }: FixtureOptions = {},
+  { acquire, timeoutMs, metrics }: FixtureOptions = {},
 ) {
   const calls: string[] = [];
   const connection = {
@@ -61,7 +63,7 @@ function createDbFixture(
   } as unknown as FakePool;
 
   return {
-    db: createDatabase({}, { createPool: (): FakePool => pool, timeoutMs }),
+    db: createDatabase({}, { createPool: (): FakePool => pool, timeoutMs, metrics }),
     calls,
   };
 }
@@ -245,16 +247,26 @@ test('acquire errors before the deadline are preserved', async () => {
 });
 
 test('acquire deadline releases a connection that arrives after the deadline', async () => {
+  const metrics = createDependencyMetrics();
   const events: string[] = [];
   const pending = Promise.withResolvers<FakeConnection>();
-  const { db } = createDbFixture({}, { timeoutMs: TIMEOUT_MS, acquire: () => pending.promise });
+  const { db } = createDbFixture(
+    {},
+    { timeoutMs: TIMEOUT_MS, acquire: () => pending.promise, metrics },
+  );
 
   await assert.rejects(db.query(sql`SELECT 1`), ACQUIRE_TIMEOUT_ERROR);
+  assert.match(metrics.render(), /^mysql_acquisition_timeouts_total 1$/m);
+  assert.match(metrics.render(), /^mysql_late_connection_releases_total 0$/m);
+  assert.ok(
+    metrics.render().includes('dependency_operation_failures_total{operation="mysql_acquire"} 1'),
+  );
   pending.resolve({
     release: (): number => events.push('late release'),
   } as unknown as FakeConnection);
   await pending.promise;
   assert.deepEqual(events, ['late release']);
+  assert.match(metrics.render(), /^mysql_late_connection_releases_total 1$/m);
 });
 
 test('a pool request that rejects after its deadline is handled', async () => {
@@ -372,4 +384,19 @@ test('readiness requires exactly one numeric role marker and releases on invalid
     await assert.rejects(db.ready(), { code: 'DB_SCHEMA_NOT_READY' });
     assert.deepEqual(calls, ['release']);
   }
+});
+
+test('successful MySQL acquisition is observed without exposing query parameters', async () => {
+  const metrics = createDependencyMetrics();
+  const { db } = createDbFixture({}, { metrics });
+  await db.query(sql`SELECT ${'private-fixture'}`);
+  assert.ok(
+    metrics
+      .render()
+      .includes('dependency_operation_duration_seconds_count{operation="mysql_acquire"} 1'),
+  );
+  assert.ok(
+    metrics.render().includes('dependency_operation_failures_total{operation="mysql_acquire"} 0'),
+  );
+  assert.doesNotMatch(metrics.render(), /private-fixture/);
 });

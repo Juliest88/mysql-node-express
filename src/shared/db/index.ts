@@ -2,6 +2,7 @@ import type { Pool, PoolConnection, PoolOptions, QueryResult } from 'mysql2/prom
 import mysql from 'mysql2/promise';
 
 import { DEFAULT_DB_OPERATION_TIMEOUT_MS } from '../../config/index.ts';
+import type { DependencyMetrics } from '../utils/dependency-metrics.utils.ts';
 import { acquireConnection, type ConnectionLease, createLease } from './connection-lease.ts';
 import {
   DB_COMMAND_TIMEOUT,
@@ -20,6 +21,7 @@ type QueryFn = (statement: SqlStatement) => Promise<QueryResult>;
 type CreateDatabaseOptions = {
   createPool?: (options: PoolOptions) => Pool;
   timeoutMs?: number;
+  metrics?: DependencyMetrics;
 };
 
 async function runTransaction<T>(
@@ -45,6 +47,7 @@ export function createDatabase(
   {
     createPool = mysql.createPool,
     timeoutMs = DEFAULT_DB_OPERATION_TIMEOUT_MS,
+    metrics,
   }: CreateDatabaseOptions = {},
 ) {
   const pool = createPool({ ...config, multipleStatements: false });
@@ -52,7 +55,10 @@ export function createDatabase(
   async function withConnection<T>(
     work: (connection: PoolConnection, lease: ConnectionLease) => Promise<T>,
   ) {
-    const connection = await acquireConnection(pool, timeoutMs).catch((error: unknown) => {
+    const acquire = () => acquireConnection(pool, timeoutMs, metrics);
+    const connection = await (
+      metrics ? metrics.observe('mysql_acquire', acquire) : acquire()
+    ).catch((error: unknown) => {
       throw mapDatabaseError(error);
     });
     const lease = createLease(connection, timeoutMs);

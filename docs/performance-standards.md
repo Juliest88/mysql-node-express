@@ -37,3 +37,14 @@ percentiles must not be interpreted as a short-window latency measurement.
 The existing event-loop utilization gauge retains its cumulative semantics.
 These metrics supplement, rather than replace, dependency-specific latency and
 load testing. No request identifiers or user data are used as labels.
+
+## Dependency operation metrics
+
+The authenticated metrics endpoint exposes a duration histogram in seconds and
+failure counters for MySQL connection acquisition and Redis commands sent via
+the adapter's sendCommand path (including readiness scripts, excluding the
+separate readiness ping). MySQL acquisition timeouts and successfully released
+late connections are counted separately. Acquisition durations exclude SQL
+execution and include attempts that fail. Redis command durations include
+failed attempts, not the complete logical rate-limit operation. Labels are
+limited to two fixed operation names and never include SQL or Redis arguments.

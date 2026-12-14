@@ -1,5 +1,6 @@
 import type { ExecuteValues, Pool, PoolConnection } from 'mysql2/promise';
 
+import type { DependencyMetrics } from '../utils/dependency-metrics.utils.ts';
 import {
   DB_ACQUIRE_TIMEOUT,
   DB_COMMAND_TIMEOUT,
@@ -13,13 +14,23 @@ import { assertStatement, type SqlStatement } from './sql.ts';
  * A pool request cannot be cancelled. If its connection arrives late,
  * return it unused; errors on late cleanup must not become unhandled rejections.
  */
-export async function acquireConnection(pool: Pool, timeoutMs: number) {
+export async function acquireConnection(
+  pool: Pool,
+  timeoutMs: number,
+  metrics?: DependencyMetrics,
+) {
   const pending = pool.getConnection();
   try {
     return await withDeadline(pending, timeoutMs, DB_ACQUIRE_TIMEOUT);
   } catch (error) {
     if (getErrorCode(error) === DB_ACQUIRE_TIMEOUT) {
-      void pending.then((connection) => connection.release()).catch(() => {});
+      metrics?.acquisitionTimedOut();
+      void pending
+        .then((connection) => {
+          connection.release();
+          metrics?.lateConnectionReleased();
+        })
+        .catch(() => {});
     }
     // mysql2 reports a full pool queue without a driver code.
     if (
