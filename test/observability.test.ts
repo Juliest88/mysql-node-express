@@ -124,3 +124,81 @@ test('metric labels escape route templates and group unrecognized methods', () =
   assert.ok(metrics().includes('method="OTHER",route="/quote\\"\\\\newline\\n"'));
   assert.doesNotMatch(metrics(), /private-method-fixture/);
 });
+
+test('in-flight requests count until finish or abort, independently per app', async () => {
+  const first = createObservability({});
+  const second = createObservability({});
+  const app = express();
+  const arrived = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const aborted = Promise.withResolvers<void>();
+  const finished = Promise.withResolvers<void>();
+  let arrivals = 0;
+
+  app.use(first.middleware);
+  app.get('/complete', async (_req, res) => {
+    res.once('close', () => finished.resolve());
+    if (++arrivals === 2) arrived.resolve();
+    await release.promise;
+    res.sendStatus(204);
+  });
+  app.get('/abort', (_req, res) => {
+    res.once('close', () => aborted.resolve());
+    if (++arrivals === 2) arrived.resolve();
+  });
+
+  const server = app.listen(0);
+  const complete = request(server).get('/complete').timeout({ deadline: 5000 }).expect(204);
+  const abort = request(server).get('/abort').timeout({ deadline: 5000 });
+  const completed = complete.then((response) => response);
+  const cancelled = abort.catch((error: unknown) => error);
+
+  try {
+    await Promise.race([
+      arrived.promise,
+      completed.then(() => assert.fail('Request completed before release')),
+      cancelled.then(() => assert.fail('Request aborted before both arrived')),
+    ]);
+    assert.match(first.metrics(), /^http_requests_in_flight 2$/m);
+    assert.match(second.metrics(), /^http_requests_in_flight 0$/m);
+
+    release.resolve();
+    await completed;
+    await finished.promise;
+    assert.match(first.metrics(), /^http_requests_in_flight 1$/m);
+
+    abort.abort();
+    await aborted.promise;
+    assert.match(first.metrics(), /^http_requests_in_flight 0$/m);
+    assert.match(
+      first.metrics(),
+      /http_request_duration_seconds_count\{status="499",method="GET",route="\/abort"\} 1/,
+    );
+  } finally {
+    release.resolve();
+    abort.abort();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await completed.catch(() => {});
+  }
+});
+
+test('process CPU and event loop delay metrics use seconds and finite values', () => {
+  const { metrics } = createObservability({});
+  const report = metrics();
+  for (const metric of [
+    'process_cpu_user_seconds_total',
+    'process_cpu_system_seconds_total',
+    'nodejs_eventloop_delay_p99_seconds',
+    'nodejs_eventloop_delay_max_seconds',
+  ]) {
+    const line = report.split('\n').find((entry) => entry.startsWith(`${metric} `));
+    assert.ok(line, metric);
+    const value = Number(line.split(' ')[1]);
+    assert.ok(Number.isFinite(value) && value >= 0, metric);
+    assert.match(
+      report,
+      new RegExp(`# TYPE ${metric} ${metric.endsWith('_total') ? 'counter' : 'gauge'}`),
+    );
+  }
+});
