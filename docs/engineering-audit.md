@@ -14,10 +14,10 @@ The two revisions diverge from `a41c13c`. GitHub comparison and local Git show o
 | ----- | ---- | ------------------- | ----------- | ----------------------------------------------------------------------- |
 | P0    | F-01 | High                | M           | Open. Maintainer deferred additional safeguards; residual risk remains  |
 | P0    | F-03 | High                | S           | Verified locally. Enforce separate production migration credentials     |
-| P0    | F-02 | High if unprotected | S to verify | GitHub reports main unprotected; independent enforcement pending        |
+| P0    | F-02 | High if unprotected | S to verify | Active main ruleset verified; independent approval remains absent       |
 | P1    | F-08 | Medium              | M           | Verified locally. Load migration settings from one database environment |
 | P1    | F-04 | Medium              | S           | Verified locally. Reject invalid roles before admin updates             |
-| P1    | F-09 | Medium              | M           | Contract merged in #93; temporary waiver removal pending in #97         |
+| P1    | F-09 | Medium              | M           | Contract merged in #93; temporary waivers removed in #97                |
 | P1    | F-06 | Medium              | M           | Verified locally. Validate metadata before schema decisions             |
 | P1    | F-05 | Medium              | L           | Verified locally. Schema postconditions and integration checks passed   |
 | P1    | F-07 | Medium              | S           | Fixed locally. Pool saturation tested with fakes                        |
@@ -26,7 +26,7 @@ The two revisions diverge from `a41c13c`. GitHub comparison and local Git show o
 | P2    | F-18 | Low                 | S           | Verified locally. Adapter and HTTP checks passed                        |
 | P2    | F-19 | Low                 | S           | Verified locally. Reject invalid cleanup counts                         |
 | P2    | F-20 | Low                 | S           | Verified locally. Preserve migration errors on release                  |
-| P2    | F-10 | Decision            | S to decide | Define the update response under concurrent writes                      |
+| P2    | F-10 | Decision            | S to decide | Decision: retain latest observable record; snapshot change deferred     |
 | P2    | F-11 | Measured            | None now    | Measured locally; retain current implementation; load testing deferred  |
 | P3    | F-12 | Low                 | S           | Verified locally. Align shared port names and checker                   |
 | P3    | F-13 | Low                 | M           | Targeted adapter criteria met; explicit boundary fixtures retained      |
@@ -35,6 +35,8 @@ The two revisions diverge from `a41c13c`. GitHub comparison and local Git show o
 **Local follow-up for F-07, F-21, F-19, F-20 and F-18.** On Node 24.23.0, 115 selected tests passed across database, error middleware, configuration, auth adapters, cleanup, migration, migration configuration and Redis. The sandbox denied HTTP listeners (listen EPERM) in 13 Redis and API operations tests, including health recovery, liveness and coalescing. The passing selection excludes those tests. A subsequent unrestricted local make verify passed all 271 tests, including HTTP tests, with 100% application line, branch and function coverage. No live MySQL or Redis integration was run.
 
 P0 precedes the next affected run or deployment. P1 belongs in the next correctness cycle, P2 in targeted reliability work and P3 in planned maintenance. S means a localized change plus fixtures, M spans several callers or environments, and L requires migration and restart testing across schema variants. Estimates exclude external approval time. Close each row only with its regression and acceptance evidence.
+
+**Integration reliability follow-up (14 December 2026).** PR #96 merged at 35fc941 and serializes integration test files in both integration and combined coverage scripts. The new configuration regression failed before the fix and passed afterward. Three local parallel baseline runs did not reproduce the original failure; three serial runs passed 19/19 each, combined coverage passed 302/302 without skips, and application coverage remained 100%. This mitigates cross-file shared-state interference without changing intra-test database concurrency or resolving F-01 target safety.
 
 ## Verification and tool coverage
 
@@ -86,7 +88,9 @@ Reviewed AGENTS.md, all nine companion documents under docs/, the original repor
 
 **GitHub verification (2026-12-13).** The public repository branch endpoint reports main protected=false, protection.enabled=false and no required check contexts. The repository rulesets listing returned an empty array. Detailed branch protection access was denied (403) by the connected integration, and the effective rules endpoint was unavailable. CODEOWNERS still names only the repository owner. GitHub Free supports protection for public repositories. Administrative configuration and independent reviewer eligibility remain open; no protection settings were modified.
 
-**P0 · High · Mandatory governance verification · Enforcement unknown**
+**Follow-up (14 December 2026).** GitHub ruleset 29433079 (Protect main) is active for the default branch. It requires pull requests, resolved review threads, strict status checks (quality, static-security, api-compatibility, both CodeQL analyses and SonarCloud), and prevents deletion and non-fast-forward updates. No bypass actors are configured. The required independent approval count is zero and CODEOWNER review is not required. This improves branch enforcement but does not establish independent review. The single-maintainer decision to proceed without independent approval is not evidence of independent control.
+
+**P0 · High · Mandatory governance verification · Branch rules verified; independent review remains open.**
 
 **References.** `.github/workflows/security.yaml:30–56`, `.github/CODEOWNERS:1–5`, `scripts/api-compatibility-baseline.sh:65–84,86–101`, `README.md:556–568`, `docs/security-standards.md:23–30`.
 
@@ -240,7 +244,7 @@ The self-profile schema already has `minProperties: 1` at `src/config/openapi.js
 
 ### F-10. Update and response lookup occur in separate operations
 
-**P2 · Decision · Concurrency semantics require a decision**
+**P2 · Decision recorded · Retain current response semantics; no immediate refactor.**
 
 **References.** `src/modules/users/services/user.service.ts:99–125,127–135`, `src/modules/users/repositories/user.repository.ts:215–253`, `src/modules/users/controllers/user.controller.ts:77–100`.
 
@@ -255,6 +259,8 @@ The self-profile schema already has `minProperties: 1` at `src/config/openapi.js
 **Regression tests.** Use controlled barriers for competing updates and deletion. Inject a read failure after a successful write. Verify audit durability and that no mutation is automatically replayed.
 
 **Acceptance criteria.** The documented response semantics hold for both administrative and profile updates under each interleaving. Error handling preserves committed data and atomic audit records.
+
+**Maintainer decision (14 December 2026).** Retain the existing update-then-read behavior for administrative and self-profile PATCH requests. The response represents the public record observed by the subsequent read, not a transaction snapshot of the original mutation. Concurrent updates can therefore appear in the response; a concurrent deletion can produce 404, and a read failure can produce an error after a committed update. Clients must not infer rollback merely from such a response. Administrative audit writes remain atomic with their mutation. OpenAPI does not explicitly guarantee a mutation snapshot. The stricter transactional read and repository contract change are deferred because no concrete client requirement or production incident has been established. This decision is based on source inspection, not a dedicated concurrent execution test; the original regression and acceptance criteria remain unverified. Revisit if callers require snapshot semantics or post-commit failures become a demonstrated operational issue.
 
 ### F-11. Login performs unbounded account-level expiration cleanup
 
