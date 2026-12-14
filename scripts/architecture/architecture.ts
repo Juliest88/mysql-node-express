@@ -3,7 +3,6 @@ import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { compareStrings } from '../utils/sort.utils.ts';
 import {
   CROSS_LAYER_TYPES,
   FORBIDDEN_PACKAGES,
@@ -15,6 +14,7 @@ const require = createRequire(new URL('../../tools/package.json', import.meta.ur
 
 const SOURCE_ROOT = new URL('../../src/', import.meta.url);
 
+// String arrays use native UTF-16 ordering intentionally for reproducible diagnostics.
 const SOURCE_EXTENSIONS = Object.freeze(['.ts']);
 
 type DependencyGraph = Map<string, string[]>;
@@ -202,7 +202,7 @@ function validateDependencies(
 function createFrame(graph: ReadonlyMap<string, readonly string[]>, file: string): TraversalFrame {
   return {
     file,
-    dependencies: [...(graph.get(file) ?? [])].sort(compareStrings).values(),
+    dependencies: [...(graph.get(file) ?? [])].sort().values(),
   };
 }
 
@@ -255,7 +255,7 @@ function traverseGraph(
 function validateCycles(graph: ReadonlyMap<string, readonly string[]>, issues: string[]): void {
   const visited = new Set<string>();
 
-  for (const file of [...graph.keys()].sort(compareStrings)) {
+  for (const file of [...graph.keys()].sort()) {
     if (!visited.has(file)) {
       traverseGraph(graph, file, visited, issues);
     }
@@ -274,7 +274,7 @@ export function checkGraph(
   validateDependencies(graph, rules, issues);
   validateCycles(graph, issues);
 
-  return [...new Set(issues)].sort(compareStrings);
+  return [...new Set(issues)].sort();
 }
 
 /**
@@ -348,8 +348,8 @@ function collectImports(ts: TsApi, source: string, file: string): CollectedImpor
   }
 
   return {
-    imports: [...imports].sort(compareStrings),
-    typeImports: [...typeImports].sort(compareStrings),
+    imports: [...imports].sort(),
+    typeImports: [...typeImports].sort(),
     issues,
   };
 }
@@ -430,7 +430,7 @@ function discoverFiles(root: string): string[] {
   })
     .filter((entry) => entry.isFile() && isSourceFile(entry.name))
     .map((entry) => join(entry.parentPath, entry.name))
-    .sort(compareStrings);
+    .sort();
 }
 
 function readModule(ts: TsApi, root: string, file: string, issues: string[]) {
@@ -445,7 +445,7 @@ function readModule(ts: TsApi, root: string, file: string, issues: string[]) {
       .map((specifier) => resolveImport(root, file, specifier, issues))
       .filter((target): target is string => target !== undefined);
 
-    return [...new Set(targets)].sort(compareStrings);
+    return [...new Set(targets)].sort();
   };
 
   return {
@@ -473,7 +473,7 @@ export function readGraph(root: string): GraphReadResult {
   return {
     graph,
     typeGraph,
-    issues: [...new Set(issues)].sort(compareStrings),
+    issues: [...new Set(issues)].sort(),
   };
 }
 
@@ -482,7 +482,7 @@ export function checkSourceArchitecture({ graph, typeGraph, issues }: GraphReadR
 
   validateDependencies(typeGraph, LAYER_POLICIES, violations, CROSS_LAYER_TYPES);
 
-  return [...new Set(violations)].sort(compareStrings);
+  return [...new Set(violations)].sort();
 }
 
 /**

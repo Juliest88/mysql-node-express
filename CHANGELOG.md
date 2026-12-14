@@ -4,7 +4,7 @@
 
 ### Security and reliability
 
-- Disable dependency lifecycle scripts during CI installation; share a locale-independent comparator for diagnostic ordering and mount the smoke-test public key read-only under the application directory.
+- Disable dependency lifecycle scripts during CI installation; retain native locale-independent string sorting for diagnostic ordering and mount the smoke-test public key read-only under the application directory.
 
 ### Internal and tooling
 
