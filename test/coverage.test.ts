@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
@@ -224,4 +224,13 @@ test('coverage removes stale reports and preserves the HTML path on failure', (t
   assert.equal(report.reportExists, false);
   assert.equal(existsSync(htmlPath), false);
   assert.equal(existsSync(lcovPath), false);
+});
+
+test('integration commands serialize files sharing the database', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  for (const name of ['test:integration', 'test:coverage:integration']) {
+    const command = manifest.scripts[name];
+    assert.match(command, /(?:^|\s)--test-concurrency=1(?:\s|$)/, name);
+    assert.match(command, /integration\/\*\.test\.ts/, name);
+  }
 });
