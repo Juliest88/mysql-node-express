@@ -198,6 +198,7 @@ scripts/         Operational and quality tools
   deployment/    Runtime asset copying and container smoke checks
   monitoring/    Local monitoring provisioning
   performance/   HTTP benchmark
+  utils/         Shared tooling helpers (locale-independent sorting)
   setup.ts       Local environment setup
 tools/           Locked analysis-tool dependencies
 monitoring/      Prometheus and Grafana configuration

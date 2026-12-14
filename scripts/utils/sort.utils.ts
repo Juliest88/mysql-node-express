@@ -1,0 +1,6 @@
+/** Compares strings using locale-independent UTF-16 ordering. */
+export function compareStrings(a: string, b: string): number {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}

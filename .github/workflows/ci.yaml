@@ -23,8 +23,8 @@ jobs:
             package-lock.json
             tools/package-lock.json
 
-      - run: npm ci
-      - run: npm ci --prefix tools
+      - run: npm ci --ignore-scripts
+      - run: npm ci --prefix tools --ignore-scripts
 
       - run: make validate
       - run: make architecture-parity

@@ -286,10 +286,14 @@ test('both linters reject a resolvable reference to another file', () => {
 test('the npm lint pipeline stops before launching Redocly on an external reference', () => {
   const root = mkdtempSync(join(tmpdir(), 'mysql-openapi-preflight-'));
   try {
-    for (const path of ['scripts/api', 'src/config', 'tools/node_modules/.bin']) {
+    for (const path of ['scripts/api', 'scripts/utils', 'src/config', 'tools/node_modules/.bin']) {
       mkdirSync(join(root, path), { recursive: true });
     }
-    for (const path of ['package.json', 'scripts/api/api-preflight.ts']) {
+    for (const path of [
+      'package.json',
+      'scripts/api/api-preflight.ts',
+      'scripts/utils/sort.utils.ts',
+    ]) {
       copyFileSync(new URL(`../${path}`, import.meta.url), join(root, path));
     }
 

@@ -10,7 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const IMAGE = process.env.SMOKE_IMAGE ?? 'mysql-node-express:local';
 const PORT = 3331;
 const REQUIRED_DB_ENV = ['DB_USER', 'DB_PASSWORD', 'DB_DATABASE'] as const;
-const DB_KEY = '/tmp/mysql-public-key.pem';
+const DB_KEY = '/app/mysql-public-key.pem';
 
 interface JsonRequestOptions {
   method?: 'GET' | 'POST' | 'PATCH';

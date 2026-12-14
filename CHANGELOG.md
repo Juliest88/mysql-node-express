@@ -2,10 +2,15 @@
 
 ## [Unreleased]
 
+### Security and reliability
+
+- Disable dependency lifecycle scripts during CI installation; share a locale-independent comparator for diagnostic ordering and mount the smoke-test public key read-only under the application directory.
+
 ### Internal and tooling
 
 - Separate user persistence, administrator guards and transactional audit operations; centralize controller audit logging and request ID handling.
 - Group shared observability and rate-limiting modules, with explicit middleware exports and unchanged metric and rate-limit behavior.
+- Share architecture policy definitions between the TypeScript scanner and Dependency Cruiser without changing enforcement rules.
 - Organize operational scripts by responsibility while preserving Make and npm commands. Direct source paths change; compiled database maintenance CLIs now live under `dist/scripts/database/`. Update direct invocation paths accordingly.
 
 ## [4.0.0] (2026-12-14)
