@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-import { compareLexical } from '../utils/sort.utils.ts';
+import { compareStrings } from '../utils/sort.utils.ts';
 
 const OPENAPI_FILE = new URL('../../src/config/openapi.json', import.meta.url);
 
@@ -98,7 +98,7 @@ function validateReference(spec: unknown, reference: unknown): string[] {
   const cycle = findReferenceCycle(spec, reference);
   if (cycle) {
     // Canonicalize reference cycles independently of the host locale.
-    const references = [...cycle].sort(compareLexical);
+    const references = [...cycle].sort(compareStrings);
     return [`Circular reference chain: ${references.join(', ')}`];
   }
 
