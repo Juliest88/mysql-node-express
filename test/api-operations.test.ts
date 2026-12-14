@@ -59,6 +59,62 @@ test('concurrent readiness probes share an in-flight dependency check', async ()
   assert.equal(checks, 2);
 });
 
+test('cached readiness failures log once per dependency check and preserve HTTP errors', async () => {
+  const errors: string[] = [];
+  let checks = 0;
+  const pending = Promise.withResolvers<void>();
+  const app = createTestApp(
+    {},
+    {
+      metricsToken: 'internal-test-token',
+      logger: {
+        info() {},
+        warn() {},
+        error(message) {
+          errors.push(message);
+        },
+      },
+      checkHealth: async () => {
+        checks++;
+        await pending.promise;
+        throw new Error('private dependency failure');
+      },
+    },
+  );
+  const arrived = Promise.withResolvers<void>();
+  let arrivals = 0;
+  const listener = (req: IncomingMessage, res: ServerResponse) => {
+    app(req, res);
+    if (++arrivals === 2) arrived.resolve();
+  };
+  const responses = Promise.all([
+    supertest(listener).get('/health').timeout({ deadline: 5000 }).expect(503),
+    supertest(listener).get('/health').timeout({ deadline: 5000 }).expect(503),
+  ]);
+  try {
+    await Promise.race([arrived.promise, responses]);
+  } finally {
+    pending.resolve();
+  }
+  for (const response of await responses) {
+    assert.deepEqual(response.body, { type: 'error', status: 503, message: 'Service unavailable' });
+  }
+  await supertest(app).get('/health').expect(503);
+  assert.equal(checks, 1);
+  assert.deepEqual(errors, ['Dependency readiness check failed']);
+  const { text } = await withBearer(supertest(app).get('/metrics'), 'internal-test-token').expect(
+    200,
+  );
+  assert.match(
+    text,
+    /http_request_duration_seconds_count\{status="503",method="GET",route="\/health"\} 3/,
+  );
+  await delay(300);
+  await supertest(app).get('/health').expect(503);
+  assert.equal(checks, 2);
+  assert.equal(errors.length, 2);
+});
+
 test('liveness stays available when readiness fails', async () => {
   let checks = 0;
   const app = createTestApp(

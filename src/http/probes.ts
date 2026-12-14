@@ -6,7 +6,6 @@ import type { ProbesOptions } from '../app.types.ts';
 import { READINESS_TTL_MS } from '../shared/constants/http.constants.ts';
 import { noStore } from '../shared/middleware/no-store.ts';
 import { safeErrorDiagnostics } from '../shared/utils/error-diagnostics.utils.ts';
-import HttpException from '../shared/utils/http-exception.utils.ts';
 
 /**
  * Requires the expected Bearer token, compared in constant time.
@@ -27,7 +26,10 @@ function requireMetricsToken(metricsToken: string): RequestHandler {
 /**
  * Shares one in-flight readiness check and reuses its outcome for a short TTL.
  */
-function createReadinessCheck(checkHealth: ProbesOptions['checkHealth']) {
+function createReadinessCheck({
+  checkHealth,
+  logger,
+}: Pick<ProbesOptions, 'checkHealth' | 'logger'>) {
   let pendingReadiness: Promise<unknown> | undefined;
   let lastReadiness: Promise<unknown> | undefined;
   let checkedAt = -Infinity;
@@ -36,6 +38,10 @@ function createReadinessCheck(checkHealth: ProbesOptions['checkHealth']) {
     if (lastReadiness && performance.now() - checkedAt < READINESS_TTL_MS) return lastReadiness;
     pendingReadiness = Promise.resolve()
       .then(() => checkHealth?.())
+      .catch((error: unknown) => {
+        logger.error('Dependency readiness check failed', safeErrorDiagnostics(error));
+        throw error;
+      })
       .finally(() => {
         checkedAt = performance.now();
         pendingReadiness = undefined;
@@ -63,15 +69,15 @@ export function mountProbes(
     res.json({ status: 'ok' });
   });
 
-  const checkReadiness = createReadinessCheck(checkHealth);
+  const checkReadiness = createReadinessCheck({ checkHealth, logger });
 
-  app.get('/health', noStore, async (_req, res, next) => {
+  app.get('/health', noStore, async (_req, res) => {
     try {
       await checkReadiness();
       res.json({ status: 'ok' });
-    } catch (error) {
-      logger.error('Dependency readiness check failed', safeErrorDiagnostics(error));
-      next(new HttpException(503, 'Service unavailable'));
+    } catch {
+      // The shared check already logged the failure; HTTP metrics still count each response.
+      res.status(503).json({ type: 'error', status: 503, message: 'Service unavailable' });
     }
   });
 }
