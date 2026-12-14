@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import supertest from 'supertest';
 
+import { READINESS_TTL_MS } from '../src/shared/constants/http.constants.ts';
 import { createTestApp, USERS_BASE, withBearer } from './helpers/api-fixture.ts';
 
 test('health checks readiness, hides errors and returns 503', async () => {
@@ -21,7 +21,9 @@ test('health checks readiness, hides errors and returns 503', async () => {
   await supertest(failing).get('/health').expect(503);
 });
 
-test('concurrent readiness probes share an in-flight dependency check', async () => {
+test('concurrent readiness probes share an in-flight dependency check', async (t) => {
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
   const pending = Promise.withResolvers<void>();
   let checks = 0;
   const app = createTestApp(
@@ -52,11 +54,71 @@ test('concurrent readiness probes share an in-flight dependency check', async ()
   }
   await responses;
   assert.equal(checks, 1);
+  now += READINESS_TTL_MS - 1;
   await supertest(app).get('/health').expect(200);
   assert.equal(checks, 1);
-  await delay(300);
+  now++;
   await supertest(app).get('/health').expect(200);
   assert.equal(checks, 2);
+});
+
+test('cached readiness failures log once per dependency check and preserve HTTP errors', async (t) => {
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
+  const errors: string[] = [];
+  let checks = 0;
+  const pending = Promise.withResolvers<void>();
+  const app = createTestApp(
+    {},
+    {
+      metricsToken: 'internal-test-token',
+      logger: {
+        info() {},
+        warn() {},
+        error(message) {
+          errors.push(message);
+        },
+      },
+      checkHealth: async () => {
+        checks++;
+        await pending.promise;
+        throw new Error('private dependency failure');
+      },
+    },
+  );
+  const arrived = Promise.withResolvers<void>();
+  let arrivals = 0;
+  const listener = (req: IncomingMessage, res: ServerResponse) => {
+    app(req, res);
+    if (++arrivals === 2) arrived.resolve();
+  };
+  const responses = Promise.all([
+    supertest(listener).get('/health').timeout({ deadline: 5000 }).expect(503),
+    supertest(listener).get('/health').timeout({ deadline: 5000 }).expect(503),
+  ]);
+  try {
+    await Promise.race([arrived.promise, responses]);
+  } finally {
+    pending.resolve();
+  }
+  for (const response of await responses) {
+    assert.deepEqual(response.body, { type: 'error', status: 503, message: 'Service unavailable' });
+  }
+  now += READINESS_TTL_MS - 1;
+  await supertest(app).get('/health').expect(503);
+  assert.equal(checks, 1);
+  assert.deepEqual(errors, ['Dependency readiness check failed']);
+  const { text } = await withBearer(supertest(app).get('/metrics'), 'internal-test-token').expect(
+    200,
+  );
+  assert.match(
+    text,
+    /http_request_duration_seconds_count\{status="503",method="GET",route="\/health"\} 3/,
+  );
+  now++;
+  await supertest(app).get('/health').expect(503);
+  assert.equal(checks, 2);
+  assert.equal(errors.length, 2);
 });
 
 test('liveness stays available when readiness fails', async () => {

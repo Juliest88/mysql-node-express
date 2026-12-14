@@ -109,6 +109,15 @@ function buildErrorResponse(
   };
 }
 
+/** Writes a standardized error response without logging it again. */
+export function sendErrorResponse(
+  res: Response,
+  error: HttpLikeError | null | undefined,
+  status = resolveStatus(error),
+): void {
+  res.status(status).json(buildErrorResponse(error, status));
+}
+
 /**
  * Creates the terminal Express error-handling middleware.
  */
@@ -129,6 +138,6 @@ export function createErrorMiddleware(logger: ErrorLogger): ExpressErrorMiddlewa
       });
     }
 
-    res.status(status).json(buildErrorResponse(error, status));
+    sendErrorResponse(res, error, status);
   };
 }
