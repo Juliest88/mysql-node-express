@@ -7,7 +7,7 @@
 - Domain: `modules/users/models/user.model.ts` holds explicit role policy and public data shape. Constants own role values. Frozen literal objects and unions represent closed values without emitting TypeScript enums; Node 24 can strip the types when running source directly. DTOs map rows to public responses via an allowlist, independent of the SQL projection. No class hierarchy or generic repository without a use case.
 - Sessions: AuthService owns login, refresh and logout. The refresh-token service issues opaque tokens; its repository stores only token hashes and rotates them inside a transaction. Reuse revokes the refresh session. A timed-out commit has an unknown outcome and must not be retried automatically.
 - Persistence: repository owns SQL, database adapter owns pool and transactions. The adapter emits `InfrastructureError` for known dependency failures; the HTTP middleware maps domain and infrastructure codes separately. The user repository can translate a database uniqueness conflict to a domain conflict. SQL names remain snake_case to preserve API compatibility.
-- Coverage tooling: `scripts/coverage-analysis.ts` parses LCOV and evaluates coverage independently of presentation. `scripts/coverage-html.ts` renders the report and remains the HTML CLI entry point.
+- Coverage tooling: `scripts/coverage/coverage-analysis.ts` parses LCOV and evaluates coverage independently of presentation. `scripts/coverage/coverage-html.ts` renders the report and remains the HTML CLI entry point.
 - Operational tools: migration runner, metrics, benchmark and optional tools are independent from request handling.
 - API versioning: `/api/v1` remains stable; security-driven authorization changes are documented in README. Mark retired operations with `deprecated: true`, an `x-replacement` policy, a removal plan and client communication. No current operation is arbitrarily marked deprecated.
 - The TypeScript-based architecture scanner and Dependency Cruiser both run in CI. Dependency Cruiser checks layers, forbidden packages, module resolution, and runtime cycles. The parity fixtures keep both tools honest about type imports and report gaps separately. The existing scanner remains required: Dependency Cruiser does not reliably distinguish inline type specifiers from declarations, flag computed imports or absolute specifiers, or flag every import-free file in an unknown layer.
@@ -37,7 +37,7 @@ file executor. No scanner rule or source file is excluded globally.
 ### CI compatibility boundary
 
 `.github/workflows/security.yaml` provides event metadata and full Git history to
-`scripts/api-compatibility-baseline.sh`. The helper validates the metadata and
+`scripts/api/api-compatibility-baseline.sh`. The helper validates the metadata and
 commit references, selects the comparison baseline independently of the
 default-branch waiver policy, and writes the two inputs consumed by oasdiff.
 `test/api-compatibility-baseline.test.ts` exercises the actual script against

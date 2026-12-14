@@ -14,7 +14,7 @@ Never log passwords, raw tokens, secrets or personal data unnecessarily. Keep
 dependency and container pinning, vulnerability gates and history scanning intact.
 A waiver requires narrow scope and independent approval; follow the documented
 default-branch policy. Protect the workflow and its security-critical helpers,
-including `scripts/api-compatibility-baseline.sh`, with independent code-owner
+including `scripts/api/api-compatibility-baseline.sh`, with independent code-owner
 review. Do not assume repository configuration alone proves that GitHub branch
 protections are enforced.
 

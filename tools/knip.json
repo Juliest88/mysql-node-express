@@ -1,6 +1,6 @@
 {
-  "entry": ["scripts/*.ts", "integration/*.test.ts"],
-  "project": ["src/**/*.ts", "scripts/*.ts", "test/**/*.ts", "integration/**/*.ts"],
+  "entry": ["scripts/**/*.ts", "integration/*.test.ts"],
+  "project": ["src/**/*.ts", "scripts/**/*.ts", "test/**/*.ts", "integration/**/*.ts"],
   "ignoreExportsUsedInFile": true,
   "ignoreIssues": {
     "tools/architecture-parity.test.mjs": ["unlisted"],

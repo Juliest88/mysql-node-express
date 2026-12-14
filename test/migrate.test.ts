@@ -8,7 +8,7 @@ import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-import { runMigrations } from '../scripts/migrate.ts';
+import { runMigrations } from '../scripts/database/migrate.ts';
 import { migrate } from '../src/shared/db/migrate.ts';
 
 type MigrationConnection = Parameters<typeof migrate>[0];

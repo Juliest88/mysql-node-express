@@ -4,8 +4,11 @@
 !src/
 !src/**
 !scripts/
-!scripts/migrate.ts
-!scripts/copy-runtime-assets.ts
+!scripts/database/
+!scripts/database/migrate.ts
+!scripts/database/cleanup-refresh-tokens.ts
+!scripts/deployment/
+!scripts/deployment/copy-runtime-assets.ts
 !tsconfig.json
 !tsconfig.build.json
 .local/

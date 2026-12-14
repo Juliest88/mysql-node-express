@@ -16,7 +16,7 @@ import {
 import { parseLcov } from './coverage-analysis.ts';
 import { QUALITY_THRESHOLDS } from './coverage-policy.ts';
 
-const PROJECT_ROOT = fileURLToPath(new URL('../', import.meta.url));
+const PROJECT_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
 type CoverageProfileName = 'source' | 'scripts' | 'all';
 

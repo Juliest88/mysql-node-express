@@ -1,9 +1,9 @@
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { ConfigError, loadDatabaseConfig } from '../src/config/index.ts';
-import { createDatabase } from '../src/shared/db/index.ts';
-import { readCount } from '../src/shared/utils/database-results.ts';
+import { ConfigError, loadDatabaseConfig } from '../../src/config/index.ts';
+import { createDatabase } from '../../src/shared/db/index.ts';
+import { readCount } from '../../src/shared/utils/database-results.ts';
 
 type CleanupDatabase = Pick<ReturnType<typeof createDatabase>, 'query' | 'close'>;
 
@@ -12,7 +12,7 @@ const DEFAULT_MAX_BATCHES = 20;
 const MAX_BATCH_SIZE = 1_000;
 const MAX_BATCHES = 100;
 
-import { sql } from '../src/shared/db/sql.ts';
+import { sql } from '../../src/shared/db/sql.ts';
 
 function boundedInteger(raw: string, max: number, option: string): number {
   const value = Number(raw);

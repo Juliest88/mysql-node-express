@@ -5,11 +5,11 @@ import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
-import { loadConfig } from '../src/config/index.ts';
-import { main } from '../src/server.ts';
-import { createDatabase, DB_SCHEMA_NOT_READY } from '../src/shared/db/index.ts';
-import { migrate } from '../src/shared/db/migrate.ts';
-import { sql } from '../src/shared/db/sql.ts';
+import { loadConfig } from '../../src/config/index.ts';
+import { main } from '../../src/server.ts';
+import { createDatabase, DB_SCHEMA_NOT_READY } from '../../src/shared/db/index.ts';
+import { migrate } from '../../src/shared/db/migrate.ts';
+import { sql } from '../../src/shared/db/sql.ts';
 import { runMigrations } from './migrate.ts';
 
 type MigrationConnection = Parameters<typeof migrate>[0];
@@ -88,7 +88,7 @@ await assertStartupRejects('an empty database');
 const directory = await mkdtemp(join(tmpdir(), 'mysql-baseline-'));
 try {
   await copyFile(
-    new URL(`../src/shared/db/migrations/${baseline}`, import.meta.url),
+    new URL(`../../src/shared/db/migrations/${baseline}`, import.meta.url),
     join(directory, baseline),
   );
   const migrationDirectory = pathToFileURL(directory + sep);

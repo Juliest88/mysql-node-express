@@ -3,9 +3,9 @@ import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const require = createRequire(new URL('../tools/package.json', import.meta.url));
+const require = createRequire(new URL('../../tools/package.json', import.meta.url));
 
-const SOURCE_ROOT = new URL('../src/', import.meta.url);
+const SOURCE_ROOT = new URL('../../src/', import.meta.url);
 
 const SOURCE_EXTENSIONS = Object.freeze(['.ts']);
 

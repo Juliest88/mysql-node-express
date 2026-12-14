@@ -9,7 +9,8 @@ FROM base AS build
 COPY package.json package-lock.json tsconfig.json tsconfig.build.json ./
 RUN npm ci --ignore-scripts --no-audit
 COPY src ./src
-COPY scripts/migrate.ts scripts/cleanup-refresh-tokens.ts scripts/copy-runtime-assets.ts ./scripts/
+COPY scripts/database/migrate.ts scripts/database/cleanup-refresh-tokens.ts ./scripts/database/
+COPY scripts/deployment/copy-runtime-assets.ts ./scripts/deployment/
 RUN npm run build
 
 # The final image needs Node and its shared libraries, not npm, tar, or a shell.

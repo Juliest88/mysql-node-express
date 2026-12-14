@@ -16,7 +16,7 @@ import type {
 } from './coverage.types.ts';
 import { QUALITY_THRESHOLDS } from './coverage-policy.ts';
 
-const PROJECT_ROOT = fileURLToPath(new URL('../', import.meta.url));
+const PROJECT_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
 interface MetricDefinition {
   readonly id: MetricId;

@@ -5,7 +5,10 @@ import { fileURLToPath } from 'node:url';
 
 import type { ResultSetHeader } from 'mysql2/promise';
 
-import { runCleanupCli, runRefreshTokenCleanup } from '../scripts/cleanup-refresh-tokens.ts';
+import {
+  runCleanupCli,
+  runRefreshTokenCleanup,
+} from '../scripts/database/cleanup-refresh-tokens.ts';
 import { loadDatabaseConfig } from '../src/config/index.ts';
 
 function fixture(...affectedRowCounts: number[]) {
@@ -119,7 +122,7 @@ test('loads strict production database settings without JWT, Redis or HTTP confi
 test('CLI uses database-only config and exits nonzero without production TLS', () => {
   const result = spawnSync(
     process.execPath,
-    [fileURLToPath(new URL('../scripts/cleanup-refresh-tokens.ts', import.meta.url))],
+    [fileURLToPath(new URL('../scripts/database/cleanup-refresh-tokens.ts', import.meta.url))],
     { env: { NODE_ENV: 'production' }, encoding: 'utf8' },
   );
   assert.equal(result.status, 1);

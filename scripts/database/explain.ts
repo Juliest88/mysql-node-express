@@ -2,12 +2,12 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { loadConfig } from '../src/config/index.ts';
-import { USER_PUBLIC_FIELDS } from '../src/modules/users/models/user.model.ts';
-import { createDatabase } from '../src/shared/db/index.ts';
+import { loadConfig } from '../../src/config/index.ts';
+import { USER_PUBLIC_FIELDS } from '../../src/modules/users/models/user.model.ts';
+import { createDatabase } from '../../src/shared/db/index.ts';
 
 type JsonRecord = Record<string, unknown>;
-import { sql, sqlIdentifier, sqlList, type SqlStatement } from '../src/shared/db/sql.ts';
+import { sql, sqlIdentifier, sqlList, type SqlStatement } from '../../src/shared/db/sql.ts';
 
 interface QueryDefinition {
   readonly name: string;
@@ -106,7 +106,7 @@ interface PlanRuleContext {
 
 type PlanRule = (context: PlanRuleContext, warnings: PlanWarning[]) => void;
 
-const REPORT_PATH = fileURLToPath(new URL('../coverage/query-plans.json', import.meta.url));
+const REPORT_PATH = fileURLToPath(new URL('../../coverage/query-plans.json', import.meta.url));
 
 const PUBLIC_COLUMNS = sqlList(USER_PUBLIC_FIELDS.map(sqlIdentifier));
 

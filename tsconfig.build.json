@@ -7,5 +7,9 @@
     "rootDir": ".",
     "sourceMap": true
   },
-  "include": ["src/**/*.ts", "scripts/migrate.ts", "scripts/cleanup-refresh-tokens.ts"]
+  "include": [
+    "src/**/*.ts",
+    "scripts/database/migrate.ts",
+    "scripts/database/cleanup-refresh-tokens.ts"
+  ]
 }

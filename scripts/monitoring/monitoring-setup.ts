@@ -47,7 +47,7 @@ interface LocalMonitoringReport {
   restartRequired: boolean;
 }
 
-const PROJECT_ROOT = fileURLToPath(new URL('../', import.meta.url));
+const PROJECT_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
 const TOKEN_PATTERN = /^[A-Za-z0-9._~-]{32,}$/;
 

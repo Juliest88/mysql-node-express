@@ -433,7 +433,7 @@ schedule one non-overlapping daily job against the primary MySQL database:
 ```sh
 npm run db:cleanup-refresh-tokens
 # Or, using the production image:
-node dist/scripts/cleanup-refresh-tokens.js
+node dist/scripts/database/cleanup-refresh-tokens.js
 ```
 
 The job accepts `--batch-size` (1–1000, default 1000) and `--max-batches`
@@ -462,7 +462,7 @@ docker run --rm --pull never \
   --env-file /etc/mysql-node-express/cleanup.env \
   --env NODE_ENV=production \
   --mount type=bind,src=/etc/mysql-node-express/mysql-ca.pem,dst=/run/secrets/mysql-ca.pem,readonly \
-  "$API_IMAGE" node dist/scripts/cleanup-refresh-tokens.js
+  "$API_IMAGE" node dist/scripts/database/cleanup-refresh-tokens.js
 ```
 
 Use a runner that can reach the primary database. Alert on a nonzero exit and
@@ -570,7 +570,7 @@ Enable required reviews from code owners, stale-approval dismissal, required
 status checks, and no bypass on the main branch. CODEOWNERS is not sufficient
 without enforced settings and an independent reviewer with write access; add
 that reviewer to the policy owners. Protect both the workflow and its
-`scripts/api-compatibility-baseline.sh` helper with the same independent review
+`scripts/api/api-compatibility-baseline.sh` helper with the same independent review
 requirement. GitHub uses CODEOWNERS from the PR base branch, so the ownership
 rule must be present on the protected default branch before it can enforce
 review of subsequent changes to the helper.

@@ -4,9 +4,9 @@ import { pathToFileURL } from 'node:url';
 import type { Connection, ConnectionOptions, PoolOptions } from 'mysql2/promise';
 import mysql from 'mysql2/promise';
 
-import { ConfigError, loadDatabaseConfig } from '../src/config/index.ts';
-import { migrate } from '../src/shared/db/migrate.ts';
-import { MigrationSchemaError } from '../src/shared/db/migrate.verify.ts';
+import { ConfigError, loadDatabaseConfig } from '../../src/config/index.ts';
+import { migrate } from '../../src/shared/db/migrate.ts';
+import { MigrationSchemaError } from '../../src/shared/db/migrate.verify.ts';
 
 const DEFAULTS = Object.freeze({
   lockTimeoutSeconds: 60,

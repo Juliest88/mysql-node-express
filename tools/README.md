@@ -20,6 +20,6 @@ The local quality toolchain does not require a paid account. Mutation testing (S
 
 The local `make api-breaking` command compares against the explicitly selected
 baseline without CI waivers. The Security workflow instead runs
-`scripts/api-compatibility-baseline.sh` and supplies separately selected trusted
+`scripts/api/api-compatibility-baseline.sh` and supplies separately selected trusted
 policy to oasdiff. Its regression tests run as part of `make test`.
 See [verification records](../docs/verification.md) for dated results.

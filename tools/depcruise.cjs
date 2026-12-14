@@ -1,4 +1,4 @@
-// Shadow policy: keep scripts/architecture.ts in CI until parity is verified.
+// Shadow policy: keep scripts/architecture/architecture.ts in CI until parity is verified.
 const featureRoot = '^src/(?:(?:shared|modules/(?:auth|users))/)?';
 const file = (path) => `^src/${path.replaceAll('.', '\\.')}$`;
 const layer = (name) => (name.endsWith('.ts') ? file(name) : `${featureRoot}${name}/`);

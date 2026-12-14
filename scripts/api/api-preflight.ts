@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const OPENAPI_FILE = new URL('../src/config/openapi.json', import.meta.url);
+const OPENAPI_FILE = new URL('../../src/config/openapi.json', import.meta.url);
 
 const OPENAPI_VERSION = /^3\.\d+\.\d+$/;
 

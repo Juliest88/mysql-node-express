@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 
-import { runMigrations } from '../scripts/migrate.ts';
+import { runMigrations } from '../scripts/database/migrate.ts';
 import { loadConfig, loadDatabaseConfig } from '../src/config/index.ts';
 
 const database = { DB_HOST: 'fixture.invalid', DB_DATABASE: 'test_db', DB_USER: ' runtime ' };
@@ -174,7 +174,7 @@ test('migration CLI reports safe configuration diagnostics without connecting', 
   )}`;
 
   for (const [override, message] of cases) {
-    const result = spawnSync(process.execPath, ['--import', guard, 'scripts/migrate.ts'], {
+    const result = spawnSync(process.execPath, ['--import', guard, 'scripts/database/migrate.ts'], {
       encoding: 'utf8',
       timeout: 5000,
       env: { ...production, ...override },
@@ -196,7 +196,7 @@ test('schema upgrade refuses both production spellings before startup', () => {
         `
       import {Socket,Server} from 'node:net';
       Socket.prototype.connect=Server.prototype.listen=()=>process.exit(91);
-      await import('./scripts/check-schema-upgrade.ts');
+      await import('./scripts/database/check-schema-upgrade.ts');
     `,
       ],
       {

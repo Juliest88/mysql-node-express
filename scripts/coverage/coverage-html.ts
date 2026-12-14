@@ -12,7 +12,7 @@ import type {
 } from './coverage.types.ts';
 import { analyzeCoverage, METRICS, parseLcov } from './coverage-analysis.ts';
 
-const PROJECT_ROOT = fileURLToPath(new URL('../', import.meta.url));
+const PROJECT_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
 const HTML_ENTITIES: Readonly<Record<string, string>> = Object.freeze({
   '&': '&amp;',

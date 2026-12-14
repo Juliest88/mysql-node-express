@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { checkSourceNames } from '../scripts/conventions.ts';
+import { checkSourceNames } from '../scripts/architecture/conventions.ts';
 
 test('source conventions accept consistent role suffixes and reject inconsistent filenames', () => {
   assert.deepEqual(
