@@ -45,6 +45,17 @@ const DIAGNOSTICS = new Map<string, string>([
   ['ENOTFOUND', 'Dependency address could not be resolved'],
 ]);
 
+function sourceFrame(line: string): string | undefined {
+  const match = STACK_LOCATION.exec(line);
+  if (!match?.[1]) return undefined;
+  const location = match[1];
+  const root = location.startsWith(SOURCE_URL.href) ? SOURCE_URL.href : SOURCE_PATH;
+  if (!location.startsWith(root)) return undefined;
+  const file = location.slice(root.length);
+  if (!SOURCE_FILE.test(file)) return undefined;
+  return `src/${file}:${match[2]}:${match[3]}`;
+}
+
 function sourceFrames(error: Error): string[] {
   const prefix = `${Error.prototype.toString.call(error)}\n`;
   const stack = error.stack ?? '';
@@ -54,15 +65,9 @@ function sourceFrames(error: Error): string[] {
 
   const frames: string[] = [];
   for (const line of stack.slice(prefix.length).split('\n')) {
-    const match = STACK_LOCATION.exec(line);
-    if (!match) continue;
-    const location = match[1]!;
-    const [, , row, col] = match;
-    const source = location.startsWith(SOURCE_URL.href) ? SOURCE_URL.href : SOURCE_PATH;
-    if (!location.startsWith(source)) continue;
-    const file = location.slice(source.length);
-    if (!SOURCE_FILE.test(file)) continue;
-    frames.push(`src/${file}:${row}:${col}`);
+    const frame = sourceFrame(line);
+    if (!frame) continue;
+    frames.push(frame);
     if (frames.length === MAX_STACK_FRAMES) break;
   }
   return frames;

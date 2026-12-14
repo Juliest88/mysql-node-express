@@ -31,7 +31,10 @@ export const getErrorCode = (error: unknown): unknown => (error as { code?: unkn
  */
 export function mapDatabaseError(error: unknown): unknown {
   const code = getErrorCode(error);
-  const mapper = typeof code === 'string' ? MYSQL_ERROR_MAPPERS[code] : undefined;
+  const mapper =
+    typeof code === 'string' && Object.hasOwn(MYSQL_ERROR_MAPPERS, code)
+      ? MYSQL_ERROR_MAPPERS[code]
+      : undefined;
   return mapper ? new InfrastructureError(...mapper, { cause: error }) : error;
 }
 

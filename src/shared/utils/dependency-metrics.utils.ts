@@ -23,7 +23,13 @@ export function createDependencyMetrics() {
   async function observe<T>(operation: Operation, work: () => Promise<T>): Promise<T> {
     const started = performance.now();
     const entry = samples.get(operation)!;
-    function record() {
+    let result: T;
+    try {
+      result = await work();
+    } catch (error) {
+      entry.failures++;
+      throw error;
+    } finally {
       const seconds = (performance.now() - started) / 1000;
       entry.count++;
       entry.sum += seconds;
@@ -31,16 +37,6 @@ export function createDependencyMetrics() {
         if (seconds <= limit) entry.buckets[index]!++;
       });
     }
-
-    let result: T;
-    try {
-      result = await work();
-    } catch (error) {
-      entry.failures++;
-      record();
-      throw error;
-    }
-    record();
     return result;
   }
 
