@@ -4,8 +4,10 @@ import type { Express, RequestHandler } from 'express';
 
 import type { ProbesOptions } from '../app.types.ts';
 import { READINESS_TTL_MS } from '../shared/constants/http.constants.ts';
+import { sendErrorResponse } from '../shared/middleware/error.middleware.ts';
 import { noStore } from '../shared/middleware/no-store.ts';
 import { safeErrorDiagnostics } from '../shared/utils/error-diagnostics.utils.ts';
+import HttpException from '../shared/utils/http-exception.utils.ts';
 
 /**
  * Requires the expected Bearer token, compared in constant time.
@@ -77,7 +79,7 @@ export function mountProbes(
       res.json({ status: 'ok' });
     } catch {
       // The shared check already logged the failure; HTTP metrics still count each response.
-      res.status(503).json({ type: 'error', status: 503, message: 'Service unavailable' });
+      sendErrorResponse(res, new HttpException(503, 'Service unavailable'));
     }
   });
 }

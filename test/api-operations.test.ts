@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import supertest from 'supertest';
 
+import { READINESS_TTL_MS } from '../src/shared/constants/http.constants.ts';
 import { createTestApp, USERS_BASE, withBearer } from './helpers/api-fixture.ts';
 
 test('health checks readiness, hides errors and returns 503', async () => {
@@ -21,7 +21,9 @@ test('health checks readiness, hides errors and returns 503', async () => {
   await supertest(failing).get('/health').expect(503);
 });
 
-test('concurrent readiness probes share an in-flight dependency check', async () => {
+test('concurrent readiness probes share an in-flight dependency check', async (t) => {
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
   const pending = Promise.withResolvers<void>();
   let checks = 0;
   const app = createTestApp(
@@ -52,14 +54,17 @@ test('concurrent readiness probes share an in-flight dependency check', async ()
   }
   await responses;
   assert.equal(checks, 1);
+  now += READINESS_TTL_MS - 1;
   await supertest(app).get('/health').expect(200);
   assert.equal(checks, 1);
-  await delay(300);
+  now++;
   await supertest(app).get('/health').expect(200);
   assert.equal(checks, 2);
 });
 
-test('cached readiness failures log once per dependency check and preserve HTTP errors', async () => {
+test('cached readiness failures log once per dependency check and preserve HTTP errors', async (t) => {
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
   const errors: string[] = [];
   let checks = 0;
   const pending = Promise.withResolvers<void>();
@@ -99,6 +104,7 @@ test('cached readiness failures log once per dependency check and preserve HTTP 
   for (const response of await responses) {
     assert.deepEqual(response.body, { type: 'error', status: 503, message: 'Service unavailable' });
   }
+  now += READINESS_TTL_MS - 1;
   await supertest(app).get('/health').expect(503);
   assert.equal(checks, 1);
   assert.deepEqual(errors, ['Dependency readiness check failed']);
@@ -109,7 +115,7 @@ test('cached readiness failures log once per dependency check and preserve HTTP 
     text,
     /http_request_duration_seconds_count\{status="503",method="GET",route="\/health"\} 3/,
   );
-  await delay(300);
+  now++;
   await supertest(app).get('/health').expect(503);
   assert.equal(checks, 2);
   assert.equal(errors.length, 2);
