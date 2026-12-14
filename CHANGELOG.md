@@ -2,12 +2,27 @@
 
 ## [Unreleased]
 
+## [4.0.0] (2026-12-14)
+
+### Breaking configuration and credential changes
+
+- New and changed passwords must contain at least 15 characters; existing credentials can still be used to sign in.
+- Production requires authenticated TLS Redis and an independent login-account HMAC secret. Review the current environment template before upgrading.
+- Back up the database, apply migrations with the migration account, and verify readiness before serving traffic.
+
 ### Security and resilience
 
 - Require an independent login-account HMAC secret; validate database adapter results at the persistence boundary.
 - Enforce the minimum 15-character password policy on new credentials, retain legacy login compatibility, and persist security audit events transactionally.
 - Require authenticated TLS Redis in production and exercise rate-limit operations in readiness checks. Keep concurrent readiness checks bounded and share in-flight checks.
 - Select compatibility baselines separately from trusted waiver policy; reject invalid event metadata and missing commit history. Cover the shared CI helper with regression tests and CODEOWNERS.
+
+### Performance and observability
+
+- Use native bcrypt while preserving legacy password verification.
+- Log shared readiness failures once per underlying check.
+- Expose process CPU, in-flight HTTP requests, cumulative event-loop delay and dependency operation histograms, failure counters, acquisition timeouts and late releases.
+- Provision Grafana panels for process saturation and dependency performance.
 
 ### Engineering and delivery
 
@@ -71,3 +86,4 @@ See [deployment guidance](README.md#security) and [verification records](docs/ve
 
 [2.1.0]: https://github.com/Juliest88/mysql-node-express/compare/v2.0.0...v2.1.0
 [3.0.0]: https://github.com/Juliest88/mysql-node-express/compare/v2.1.0...v3.0.0
+[4.0.0]: https://github.com/Juliest88/mysql-node-express/compare/v3.0.0...v4.0.0

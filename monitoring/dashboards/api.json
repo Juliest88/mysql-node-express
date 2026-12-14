@@ -321,6 +321,127 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 12,
+      "title": "Dependency p95 operation latency",
+      "description": "MySQL pool acquisition and Redis command duration, not SQL execution or full limiter latency.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "local-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 48
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (instance, operation, le) (rate(dependency_operation_duration_seconds_bucket[5m])))",
+          "legendFormat": "{{operation}} {{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 13,
+      "title": "Dependency operations / second",
+      "description": "Observed operation rate, including failures.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "local-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 48
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(dependency_operation_duration_seconds_count[5m])",
+          "legendFormat": "{{operation}} {{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 14,
+      "title": "Dependency failures / second",
+      "description": "Observed failed operations.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "local-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 56
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(dependency_operation_failures_total[5m])",
+          "legendFormat": "{{operation}} {{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 15,
+      "title": "MySQL acquisition timeouts and late releases",
+      "description": "Counter increases over five minutes; late connections are released rather than leaked.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "local-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 56
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "increase(mysql_acquisition_timeouts_total[5m])",
+          "legendFormat": "timeouts {{instance}}"
+        },
+        {
+          "refId": "B",
+          "expr": "increase(mysql_late_connection_releases_total[5m])",
+          "legendFormat": "late releases {{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      }
     }
   ]
 }

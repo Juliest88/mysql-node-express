@@ -541,6 +541,10 @@ make monitoring
 
 Restart the development server if monitoring setup generated a new token. Grafana runs at <http://localhost:3002> and Prometheus at <http://localhost:9090>. Grafana's username is `admin`; the initial password is in `.local/grafana-password`. Do not share it. Changing that file does not reset an existing Grafana account.
 
+The provisioned dashboard includes HTTP latency, throughput, errors, in-flight requests, CPU and event-loop saturation, plus dependency latency, throughput and failures. Dependency histograms distinguish MySQL pool acquisition from Redis commands; they do not measure SQL execution or the entire rate-limiter operation. The MySQL timeout and late-release counters help diagnose pool pressure. Event-loop delay and utilization are cumulative since process start, not rolling percentiles. Confirm the scrape target is UP at <http://localhost:9090/targets> before interpreting panels; rate-based panels require multiple samples and activity.
+
+If the API reports `DB_SCHEMA_NOT_READY` locally, run `make migrate` against the intended development database, then restart the API. Do not use the production database for integration or smoke tests.
+
 The optional Compose stack uses Docker Desktop's `host.docker.internal`; Linux may need host-gateway configuration. Its interfaces bind to loopback. Default image tags are intended for local experimentation; pin approved images for reproducible deployments. Stop it with `make monitoring-down`.
 
 ## Container and CI
