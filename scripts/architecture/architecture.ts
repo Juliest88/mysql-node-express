@@ -16,6 +16,9 @@ const SOURCE_ROOT = new URL('../../src/', import.meta.url);
 
 const SOURCE_EXTENSIONS = Object.freeze(['.ts']);
 
+// Keep diagnostics and traversal deterministic across locales.
+const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 type DependencyGraph = Map<string, string[]>;
 
 interface TsModuleShape {
@@ -201,7 +204,7 @@ function validateDependencies(
 function createFrame(graph: ReadonlyMap<string, readonly string[]>, file: string): TraversalFrame {
   return {
     file,
-    dependencies: [...(graph.get(file) ?? [])].sort().values(),
+    dependencies: [...(graph.get(file) ?? [])].sort(compareCodeUnits).values(),
   };
 }
 
@@ -254,7 +257,7 @@ function traverseGraph(
 function validateCycles(graph: ReadonlyMap<string, readonly string[]>, issues: string[]): void {
   const visited = new Set<string>();
 
-  for (const file of [...graph.keys()].sort()) {
+  for (const file of [...graph.keys()].sort(compareCodeUnits)) {
     if (!visited.has(file)) {
       traverseGraph(graph, file, visited, issues);
     }
@@ -273,7 +276,7 @@ export function checkGraph(
   validateDependencies(graph, rules, issues);
   validateCycles(graph, issues);
 
-  return [...new Set(issues)].sort();
+  return [...new Set(issues)].sort(compareCodeUnits);
 }
 
 /**
@@ -347,8 +350,8 @@ function collectImports(ts: TsApi, source: string, file: string): CollectedImpor
   }
 
   return {
-    imports: [...imports].sort(),
-    typeImports: [...typeImports].sort(),
+    imports: [...imports].sort(compareCodeUnits),
+    typeImports: [...typeImports].sort(compareCodeUnits),
     issues,
   };
 }
@@ -429,7 +432,7 @@ function discoverFiles(root: string): string[] {
   })
     .filter((entry) => entry.isFile() && isSourceFile(entry.name))
     .map((entry) => join(entry.parentPath, entry.name))
-    .sort();
+    .sort(compareCodeUnits);
 }
 
 function readModule(ts: TsApi, root: string, file: string, issues: string[]) {
@@ -444,7 +447,7 @@ function readModule(ts: TsApi, root: string, file: string, issues: string[]) {
       .map((specifier) => resolveImport(root, file, specifier, issues))
       .filter((target): target is string => target !== undefined);
 
-    return [...new Set(targets)].sort();
+    return [...new Set(targets)].sort(compareCodeUnits);
   };
 
   return {
@@ -472,7 +475,7 @@ export function readGraph(root: string): GraphReadResult {
   return {
     graph,
     typeGraph,
-    issues: [...new Set(issues)].sort(),
+    issues: [...new Set(issues)].sort(compareCodeUnits),
   };
 }
 
@@ -481,7 +484,7 @@ export function checkSourceArchitecture({ graph, typeGraph, issues }: GraphReadR
 
   validateDependencies(typeGraph, LAYER_POLICIES, violations, CROSS_LAYER_TYPES);
 
-  return [...new Set(violations)].sort();
+  return [...new Set(violations)].sort(compareCodeUnits);
 }
 
 /**

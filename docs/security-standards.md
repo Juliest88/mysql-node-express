@@ -12,6 +12,11 @@ audit durability and unknown-commit handling; do not blindly retry mutations.
 
 Never log passwords, raw tokens, secrets or personal data unnecessarily. Keep
 dependency and container pinning, vulnerability gates and history scanning intact.
+CI installs both locked dependency trees with `npm ci --ignore-scripts` (using
+`--prefix tools` for tooling) to prevent implicit lifecycle execution. Validate
+native dependency loading and tooling functionality when changing dependencies.
+Never rewrite applied SQL migrations: migration 005 intentionally preserves
+`updated_at` during role backfill, as verified by the schema-upgrade check.
 A waiver requires narrow scope and independent approval; follow the documented
 default-branch policy. Protect the workflow and its security-critical helpers,
 including `scripts/api/api-compatibility-baseline.sh`, with independent code-owner

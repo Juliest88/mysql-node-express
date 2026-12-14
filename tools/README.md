@@ -1,6 +1,6 @@
 # Quality tooling (locked local CLI dependencies)
 
-Run `make tools-install` to install the exact dependencies recorded in `tools/package-lock.json` via `npm ci --prefix tools`. The validation gate requires the compiler and Redocly from this package. Review `npm audit --prefix tools` separately. Dependency updates are intentional changes to the manifest and lockfile, not part of routine installation.
+Run `make tools-install` to install the exact dependencies recorded in `tools/package-lock.json` via `npm ci --prefix tools`. The validation gate requires the compiler and Redocly from this package. Review `npm audit --prefix tools` separately. CI installs the locked tooling dependencies with `--ignore-scripts`. Dependency updates are intentional changes to the manifest and lockfile, not part of routine installation.
 
 - `make dead-code`: Knip (static analysis; review false positives). The two tooling fixture files launch binaries from the separate locked tools install; only the root-level `unlisted` reports on those files are excluded.
 - `make duplicates`: jscpd duplicate detection.

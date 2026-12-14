@@ -95,7 +95,8 @@ function validateReference(spec: unknown, reference: unknown): string[] {
 
   const cycle = findReferenceCycle(spec, reference);
   if (cycle) {
-    const references = [...cycle].sort();
+    // Canonicalize reference cycles independently of the host locale.
+    const references = [...cycle].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     return [`Circular reference chain: ${references.join(', ')}`];
   }
 
