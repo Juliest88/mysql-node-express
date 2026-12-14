@@ -6,8 +6,8 @@ import {
   applyBcryptByteLimit,
   applyEmailRules,
   requireAllowedKeys,
-} from '../../../shared/middleware/field-rules.ts';
-import { requireValidRequest } from '../../../shared/middleware/index.ts';
+  requireValidRequest,
+} from '../../../shared/middleware/index.ts';
 import type { LoginInput } from '../services/auth.types.ts';
 
 const loginFields = {

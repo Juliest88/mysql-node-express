@@ -5,7 +5,7 @@ import {
   applyBcryptByteLimit,
   applyEmailRules,
   requireAllowedKeys,
-} from '../../../../shared/middleware/field-rules.ts';
+} from '../../../../shared/middleware/index.ts';
 import { PAGINATION } from '../../constants/pagination.constants.ts';
 import { USER_PROFILE_LIMITS } from '../../constants/user-profile-limits.constants.ts';
 import { USER_ROLE, USER_ROLES } from '../../constants/user-role.constants.ts';
