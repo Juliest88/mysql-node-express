@@ -3,7 +3,10 @@ import { test } from 'node:test';
 
 import jwt from 'jsonwebtoken';
 
-import { createTokenService } from '../src/modules/auth/infrastructure/auth.adapters.ts';
+import {
+  createPasswordService,
+  createTokenService,
+} from '../src/modules/auth/infrastructure/auth.adapters.ts';
 
 const SECRET = 'jwt-test-secret-material'.repeat(3);
 const CONFIG = {
@@ -113,4 +116,57 @@ test('only expiring verified JWT objects are accepted even with a legacy deadlin
   const stringPayload = jwt.sign('fixture', SECRET, { algorithm: 'HS256' });
   assert.throws(() => adapter.verify(tokenWithoutExpiry), /Invalid token payload/);
   assert.throws(() => adapter.verify(stringPayload), /Invalid token payload/);
+});
+
+test('password adapter verifies existing bcryptjs hashes and preserves byte semantics', async () => {
+  const adapter = await createPasswordService(4);
+  const fixtures = [
+    {
+      password: 'legacy-password-123',
+      hash: '$2b$04$h/7HzNoK03Bg3BEM4H/9.OTLUA1y6sqBSaybS4mDjbn6Dl1PVVwVe',
+    },
+    {
+      password: 'שלום-🔒-legacy-password',
+      hash: '$2b$04$xKRyG3fyDxcMxuNZA1fyCO5wc/VEpIvtMicqUKmc8lvJ8UL1C1TI.',
+    },
+    {
+      password: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaé',
+      hash: '$2b$04$wJK3/O5/SU6ap/TKccjvL.ma24GeLpP23Qc5AWVjGzdN7TiTZk.tu',
+    },
+  ];
+  fixtures.push(
+    {
+      password: 'validpass🔒\ud800Xabcd',
+      hash: '$2b$04$abcdefghijklmnopqrstuufh53EixEQ4vnJ39SeSI3n2hHQ37PWuG',
+    },
+    {
+      password: 'validpass\ud800Xabcd',
+      hash: '$2b$04$abcdefghijklmnopqrstuuWs2LsU.IVbEENCm60ZjQ1wJgWu3PprS',
+    },
+    {
+      password: 'validpass\udc00Xabcd',
+      hash: '$2b$04$abcdefghijklmnopqrstuuWqZeh6NeaxDrIhWJD7xlf0KG0ofEa7O',
+    },
+    {
+      password: 'validpass\ud800',
+      hash: '$2b$04$abcdefghijklmnopqrstuumk.I46ppWS2APT.nh5cL2Dbzm6BZuE2',
+    },
+    {
+      password: 'validpass\ud800\ud800Xabcd',
+      hash: '$2b$04$abcdefghijklmnopqrstuuO6k2..8QjuKHrJR.1VP7TAhago.yYOS',
+    },
+    {
+      password: `${'a'.repeat(70)}\ud800X`,
+      hash: '$2b$04$abcdefghijklmnopqrstuunlArcknqTknpJkJlSe2A1Ml4CrbB3Im',
+    },
+  );
+  for (const { password, hash } of fixtures) {
+    assert.equal(await adapter.compare(password, hash), true);
+    assert.equal(await adapter.compare('incorrect-password', hash), false);
+    const replacement = await adapter.hash(password);
+    assert.equal(await adapter.compare(password, replacement), true);
+  }
+  assert.equal(await adapter.compare('incorrect-password', undefined), false);
+  const loneHash = await adapter.hash('validpass\ud800Xabcd');
+  assert.equal(await adapter.compare('validpass\ufffdXabcd', loneHash), false);
 });
