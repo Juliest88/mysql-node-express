@@ -57,8 +57,10 @@ before retrying. This keeps response lookup outside the write transaction.
 
 ### Refresh token cleanup
 
-Before issuing a refresh token, the repository deletes expired tokens for that
-account using the user and expiration index. Work scales with the account's
-expired history. The separate maintenance command processes bounded batches.
+During login, before issuing a refresh token, the repository deletes expired
+tokens for that account using the user and expiration index. Token rotation
+does not perform this account-wide cleanup; expired tokens otherwise remain
+until login cleanup or maintenance. Work scales with the account's expired
+history. The separate maintenance command processes bounded batches.
 Its batch limit does not apply during login. See the [measurement and criteria
 for revisiting this decision](technical-debt.md#p2-deferred-workload-and-consistency-checks).
