@@ -43,18 +43,20 @@ export async function main({
   redis = undefined,
   redisFactory = createRedis,
 }: MainOptions = {}): Promise<Server> {
+  let server: Server | undefined;
   try {
     redis ??= config.redisUrl ? redisFactory({ url: config.redisUrl, logger, metrics }) : undefined;
     await redis?.connect();
     await checkReadiness(database, redis);
 
     const app = await buildApp(config, database, redis, metrics);
-    const server = await startHttpServer(app, config.port);
+    server = await startHttpServer(app, config.port);
     logger.info(`Server running on port ${config.port}`);
 
     registerShutdown({ server, database, redis });
     return server;
   } catch (error) {
+    server?.close();
     await closeDependencies(database, redis).catch((closeError) => {
       logger.error('Startup cleanup failed', startupErrorContext(closeError, process.env.NODE_ENV));
     });

@@ -100,6 +100,30 @@ const startOffline = (close: NonNullDatabase['close']) =>
       close,
     },
   });
+test('startup closes the listener when shutdown registration fails', async (t) => {
+  const failure = new Error('registration failed');
+  const close = t.mock.fn(async (): Promise<void> => {});
+  let listener: HttpServerInstance | undefined;
+  try {
+    await assert.rejects(
+      main({
+        config: createTestConfig(),
+        database: { ...createFakeDatabase(), close },
+        registerShutdown({ server }) {
+          listener = server;
+          throw failure;
+        },
+      }),
+      (error) => error === failure,
+    );
+    assert.ok(listener);
+    assert.equal(listener.listening, false);
+    assert.equal(close.mock.callCount(), 1);
+  } finally {
+    if (listener?.listening) listener.close();
+  }
+});
+
 test('startup failure closes database', async (t: TestContext) => {
   const close = t.mock.fn(async (): Promise<void> => {});
 

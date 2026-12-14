@@ -10,7 +10,11 @@ export type SqlStatement = Readonly<{
   [statementBrand]: true;
 }>;
 
-const statements = new WeakSet<SqlStatement>();
+const statements = new WeakSet<object>();
+
+function isStatement(value: unknown): value is SqlStatement {
+  return typeof value === 'object' && value !== null && statements.has(value);
+}
 
 function statement(text: string, values: readonly SqlValue[]): SqlStatement {
   const result = Object.freeze({ text, values: Object.freeze([...values]) }) as SqlStatement;
@@ -19,7 +23,7 @@ function statement(text: string, values: readonly SqlValue[]): SqlStatement {
 }
 
 export function assertStatement(value: unknown): asserts value is SqlStatement {
-  if (!statements.has(value as SqlStatement)) throw new TypeError('Untrusted SQL statement');
+  if (!isStatement(value)) throw new TypeError('Untrusted SQL statement');
 }
 
 function isValue(value: unknown): value is SqlValue {
@@ -50,10 +54,9 @@ export function sql(
   let text = strings[0]!;
   const values: SqlValue[] = [];
   for (const [index, part] of parts.entries()) {
-    if (statements.has(part as SqlStatement)) {
-      const fragment = part as SqlStatement;
-      text += fragment.text;
-      values.push(...fragment.values);
+    if (isStatement(part)) {
+      text += part.text;
+      values.push(...part.values);
     } else {
       if (!isValue(part)) throw new TypeError('Invalid SQL parameter');
       text += '?';

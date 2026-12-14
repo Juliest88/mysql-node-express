@@ -45,3 +45,22 @@ temporary Git repositories. The helper and workflow both require independent
 code-owner review; see [policy approvals](../README.md#compatibility-policy-approvals).
 The read-only container mount protects the inputs from container writes, not
 from an untrusted producer.
+
+### User update responses
+
+Administrative and self-profile PATCH requests return the public user observed
+by a separate read after the update. Administrative audit records commit
+atomically with the mutation. The response may include a concurrent update.
+A concurrent deletion can produce 404, and the read can fail after commit.
+Clients cannot infer rollback from those errors and should check current state
+before retrying. This keeps response lookup outside the write transaction.
+
+### Refresh token cleanup
+
+During login, before issuing a refresh token, the repository deletes expired
+tokens for that account using the user and expiration index. Token rotation
+does not perform this account-wide cleanup; expired tokens otherwise remain
+until login cleanup or maintenance. Work scales with the account's expired
+history. The separate maintenance command processes bounded batches.
+Its batch limit does not apply during login. See the [measurement and criteria
+for revisiting this decision](technical-debt.md#p2-deferred-workload-and-consistency-checks).
