@@ -274,7 +274,7 @@ async function main(): Promise<void> {
       'exec',
       name,
       'node',
-      'dist/scripts/cleanup-refresh-tokens.js',
+      'dist/scripts/database/cleanup-refresh-tokens.js',
       '--max-batches',
       '1',
     ]);

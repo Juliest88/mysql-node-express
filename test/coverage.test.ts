@@ -5,10 +5,10 @@ import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 
-import { findMissingSourceFiles, parseCliArgs, runCoverage } from '../scripts/coverage.ts';
-import { analyzeCoverage, parseLcov } from '../scripts/coverage-analysis.ts';
-import { renderHtml } from '../scripts/coverage-html.ts';
-import { QUALITY_THRESHOLDS } from '../scripts/coverage-policy.ts';
+import { findMissingSourceFiles, parseCliArgs, runCoverage } from '../scripts/coverage/coverage.ts';
+import { analyzeCoverage, parseLcov } from '../scripts/coverage/coverage-analysis.ts';
+import { renderHtml } from '../scripts/coverage/coverage-html.ts';
+import { QUALITY_THRESHOLDS } from '../scripts/coverage/coverage-policy.ts';
 
 type CoverageOptions = NonNullable<Parameters<typeof runCoverage>[0]>;
 type CoverageExecute = NonNullable<CoverageOptions['execute']>;

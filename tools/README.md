@@ -20,6 +20,29 @@ The local quality toolchain does not require a paid account. Mutation testing (S
 
 The local `make api-breaking` command compares against the explicitly selected
 baseline without CI waivers. The Security workflow instead runs
-`scripts/api-compatibility-baseline.sh` and supplies separately selected trusted
+`scripts/api/api-compatibility-baseline.sh` and supplies separately selected trusted
 policy to oasdiff. Its regression tests run as part of `make test`.
 See [verification records](../docs/verification.md) for dated results.
+
+## Script layout
+
+The two architecture scanners share `scripts/architecture/architecture.policy.ts` while retaining independent enforcement engines.
+
+The root Make and npm commands remain the supported tooling entry points.
+Source scripts are grouped by responsibility:
+
+| Directory               | Entry points and purpose                                                                                  |
+| ----------------------- | --------------------------------------------------------------------------------------------------------- |
+| `scripts/api/`          | `api-preflight.ts`, `api-breaking.sh`, `api-compatibility-baseline.sh`: OpenAPI checks                    |
+| `scripts/architecture/` | `architecture.ts`, `conventions.ts`: dependency and naming rules                                          |
+| `scripts/coverage/`     | `coverage.ts`, `coverage-html.ts`: coverage execution and reporting; colocated analysis, policy and types |
+| `scripts/database/`     | `migrate.ts`, `check-schema-upgrade.ts`, `cleanup-refresh-tokens.ts`, `explain.ts`: database operations   |
+| `scripts/deployment/`   | `copy-runtime-assets.ts`, `smoke-container.ts`: build assets and disposable image checks                  |
+| `scripts/monitoring/`   | `monitoring-setup.ts`: monitoring provisioning                                                            |
+| `scripts/performance/`  | `benchmark.ts`: local HTTP benchmark                                                                      |
+| `scripts/setup.ts`      | Local environment initialization                                                                          |
+
+Runtime database CLIs compile to `dist/scripts/database/`. Other tooling
+runs from TypeScript source or shell scripts. Keep recursive tooling
+discovery, Docker build inputs, workflow references and CODEOWNERS aligned
+when relocating scripts.

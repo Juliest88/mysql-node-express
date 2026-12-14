@@ -64,7 +64,7 @@ lint: ## Check ESLint rules
 	npm run lint
 
 conventions: ## Enforce source filename conventions
-	node scripts/conventions.ts
+	node scripts/architecture/conventions.ts
 
 architecture: ## Validate module layer boundaries
 	npm run architecture
@@ -171,7 +171,7 @@ duplicates: ## Check code duplication with jscpd
 	$(TOOLS_BIN)/jscpd src scripts test integration
 
 architecture-deep: ## Validate dependency graph with dependency-cruiser
-	$(TOOLS_BIN)/depcruise --config tools/depcruise.cjs src
+	$(TOOLS_BIN)/depcruise --config tools/depcruise.mjs src
 
 architecture-parity: architecture-deep ## Compare the architecture scanners on a fixture suite
 	node --test tools/architecture-parity.test.mjs
@@ -189,7 +189,7 @@ deprecated-static: ## Run static deprecation ESLint rules
 	$(TOOLS_BIN)/eslint --config tools/deprecated.config.mjs src scripts
 
 api-breaking: ## Check OpenAPI breaking changes against BASE_REF
-	BASE_REF="$(or $(BASE_REF),$(DEFAULT_BASE_REF))" sh scripts/api-breaking.sh
+	BASE_REF="$(or $(BASE_REF),$(DEFAULT_BASE_REF))" sh scripts/api/api-breaking.sh
 
 # --- Security, Containers & Ops ---
 
@@ -214,7 +214,7 @@ image: ## Build production Docker image
 	docker build -t $(IMAGE_TAG) .
 
 image-smoke: ## Run smoke tests against built container
-	node --env-file=.env scripts/smoke-container.ts
+	node --env-file=.env scripts/deployment/smoke-container.ts
 
 image-scan: image ## Scan Docker image for HIGH/CRITICAL vulnerabilities
 	trivy image $(TRIVY_GATE) $(IMAGE_TAG)
@@ -227,7 +227,7 @@ benchmark: ## Run local HTTP benchmark
 	npm run benchmark
 
 monitoring: ## Start local Prometheus and Grafana stack
-	node scripts/monitoring-setup.ts
+	node scripts/monitoring/monitoring-setup.ts
 	$(MONITORING_COMPOSE) up -d
 	@echo "Grafana: http://localhost:3002 | Prometheus: http://localhost:9090"
 

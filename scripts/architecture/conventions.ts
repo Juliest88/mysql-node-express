@@ -28,7 +28,7 @@ function sourceFiles(directory: string): string[] {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const root = fileURLToPath(new URL('../src/', import.meta.url));
+  const root = fileURLToPath(new URL('../../src/', import.meta.url));
   const issues = checkSourceNames(sourceFiles(root).map((path) => relative(root, path)));
   if (issues.length) {
     console.error(issues.join('\n'));

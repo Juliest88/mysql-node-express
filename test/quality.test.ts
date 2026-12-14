@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { inspectApiPreflight } from '../scripts/api-preflight.ts';
-import { checkGraph } from '../scripts/architecture.ts';
+import { inspectApiPreflight } from '../scripts/api/api-preflight.ts';
+import { checkGraph } from '../scripts/architecture/architecture.ts';
 import { PAGINATION } from '../src/modules/users/constants/pagination.constants.ts';
 import { USER_PUBLIC_FIELDS } from '../src/modules/users/models/user.model.ts';
 import { MAX_ERROR_DETAILS } from '../src/shared/middleware/index.ts';

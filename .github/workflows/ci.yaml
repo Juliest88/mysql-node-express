@@ -42,7 +42,7 @@ jobs:
 
       - run: node scripts/setup.ts
       - run: make db-up redis-up db-key
-      - run: node --env-file=.env scripts/check-schema-upgrade.ts
+      - run: node --env-file=.env scripts/database/check-schema-upgrade.ts
       - run: make migrate
       - run: make integration
 

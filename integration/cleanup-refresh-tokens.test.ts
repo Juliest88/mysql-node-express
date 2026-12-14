@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type { RowDataPacket } from 'mysql2/promise';
 import mysql from 'mysql2/promise';
 
-import { runRefreshTokenCleanup } from '../scripts/cleanup-refresh-tokens.ts';
+import { runRefreshTokenCleanup } from '../scripts/database/cleanup-refresh-tokens.ts';
 import { loadDatabaseConfig } from '../src/config/index.ts';
 
 test(

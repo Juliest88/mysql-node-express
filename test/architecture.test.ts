@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
-import { checkSourceArchitecture, readGraph } from '../scripts/architecture.ts';
+import { checkSourceArchitecture, readGraph } from '../scripts/architecture/architecture.ts';
 
 function checkFixture(files: Record<string, string>) {
   const root = mkdtempSync(join(tmpdir(), 'mysql-architecture-'));

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Internal and tooling
+
+- Separate user persistence, administrator guards and transactional audit operations; centralize controller audit logging and request ID handling.
+- Group shared observability and rate-limiting modules, with explicit middleware exports and unchanged metric and rate-limit behavior.
+- Organize operational scripts by responsibility while preserving Make and npm commands. Direct source paths change; compiled database maintenance CLIs now live under `dist/scripts/database/`. Update direct invocation paths accordingly.
+
 ## [4.0.0] (2026-12-14)
 
 ### Breaking configuration and credential changes

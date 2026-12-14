@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const script = fileURLToPath(new URL('../scripts/api-compatibility-baseline.sh', import.meta.url));
+const script = fileURLToPath(
+  new URL('../scripts/api/api-compatibility-baseline.sh', import.meta.url),
+);
 const zeroSha = '0'.repeat(40);
 
 function fixture(t: TestContext) {

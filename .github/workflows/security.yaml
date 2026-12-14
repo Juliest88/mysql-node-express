@@ -45,7 +45,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           PUSH_REF: ${{ github.ref }}
         run: |
-          sh scripts/api-compatibility-baseline.sh
+          sh scripts/api/api-compatibility-baseline.sh
 
           docker run --rm --entrypoint oasdiff \
             -v "$RUNNER_TEMP:/baseline:ro" \
