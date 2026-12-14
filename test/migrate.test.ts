@@ -95,6 +95,18 @@ const LEGACY_BASE_COLUMNS = [
 
 const UNIQUE_INDEX_COLUMNS = ['id', 'username', 'email'];
 
+function schemaCheckRows(sql: string, names: readonly string[]) {
+  const counts = [
+    ['auth_version definition', Number(names.includes('auth_version'))],
+    ['refresh columns', 6],
+    ['audit columns', 7],
+    ['refresh indexes', 4],
+    ['audit indexes', 3],
+  ] as const;
+  const count = counts.find(([marker]) => sql.includes(marker))?.[1] ?? 1;
+  return [Array.from({ length: count }, () => ({ schema_ok: 1 }))];
+}
+
 /** Creates an in-memory fake MySQL connection and records executed statements and history. */
 function createMigrationFixture(initialHistory: MigrationRecord[] = [], initialRole = LEGACY_ROLE) {
   const history: MigrationRecord[] = [...initialHistory];
@@ -120,20 +132,7 @@ function createMigrationFixture(initialHistory: MigrationRecord[] = [], initialR
       if (sql.includes('GET_LOCK')) return [[{ acquired: 1 }]];
       if (sql.includes('@@SESSION.sql_mode')) return [[{ sqlMode: 'STRICT_TRANS_TABLES' }]];
       if (sql.includes("COLUMN_NAME = 'role'")) return [[roleDefinition]];
-      if (sql.includes('AS schema_ok')) {
-        const count = sql.includes('auth_version definition')
-          ? Number(names.includes('auth_version'))
-          : sql.includes('refresh columns')
-            ? 6
-            : sql.includes('audit columns')
-              ? 7
-              : sql.includes('refresh indexes')
-                ? 4
-                : sql.includes('audit indexes')
-                  ? 3
-                  : 1;
-        return [Array.from({ length: count }, () => ({ schema_ok: 1 }))];
-      }
+      if (sql.includes('AS schema_ok')) return schemaCheckRows(sql, names);
       if (sql.includes('information_schema.COLUMNS')) return [names.map((name) => ({ name }))];
       if (sql.includes("WHERE Key_name = 'ix_user_role_id'")) {
         return [
