@@ -44,7 +44,13 @@ function createStore({ prefix, redis }: StoreOptions): RedisRateLimitStore | und
 }
 
 /**
- * Creates an Express rate-limiting middleware backed by Redis (or in-memory fallback).
+ * Application-level rate limiting for standalone deployments.
+ *
+ * Future improvement: extract distributed rate limiting into an
+ * independent API gateway, retaining application-specific limits
+ * only where necessary.
+ *
+ * This is not a replacement for upstream DDoS protection.
  */
 export function createRateLimiter({
   limit,

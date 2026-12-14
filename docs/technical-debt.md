@@ -19,6 +19,10 @@ Recheck the [CI trust boundary](architecture.md#ci-compatibility-boundary) when 
 - **F-10.** Keep the [PATCH response contract](architecture.md#user-update-responses). Reconsider a transactional snapshot if callers require it or post-commit failures cause incidents. Concurrent behavior was assessed by inspection. Test competing updates, deletion and read failure for both update paths before changing the contract. Verify durable audit records and no automatic replay.
 - **F-11.** Keep [account-scoped cleanup](architecture.md#refresh-token-cleanup). On disposable MySQL 8.4 at `91a6227`, median DELETE time rose from 0.55 ms for zero expired rows to 66.10 ms for 10,000. Ten sequential samples per case excluded login and concurrency. If account histories grow or login latency degrades, measure end-to-end tail latency, affected rows and lock waits under concurrent login, rotation and cleanup before changing batching or indexes.
 
+## P3 · Rate limiting at the API gateway
+
+Standalone deployments enforce limits in the application, with Redis sharing counters across instances. Consider moving shared limits to an independent API gateway when multiple services need a common quota policy. Before removing an application limit, verify that all relevant traffic passes through the gateway and that client identification, quotas and HTTP 429 responses remain consistent. Keep limits that depend on application context, such as the authenticated user ID, where that context is available. Maintain upstream DDoS protection separately.
+
 ## P3 · Container image update discovery (F-14)
 
 MySQL, Redis, Prometheus and Grafana are pinned by digest. Monitoring startup and Linux amd64/arm64 manifest availability were verified. [Dependabot](../.github/dependabot.yml) covers both Compose directories. Confirm discovery of all four images in update logs or generated PRs, including monitoring defaults with overrides. Verify rendering, disposable schema upgrades, integration and monitoring readiness when reviewing updates.
