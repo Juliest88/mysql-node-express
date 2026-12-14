@@ -26,6 +26,18 @@ checks. Readiness may exercise Redis quota scripts and MySQL schema checks; use
 readiness separately from business endpoints and account for rate-limit failures
 when interpreting throughput and latency.
 
+## Process saturation metrics
+
+The authenticated metrics endpoint exposes cumulative process CPU time in
+seconds (use Prometheus rate to estimate CPU cores consumed), in-flight HTTP
+requests per application, and process-wide event-loop delay p99/max in seconds.
+Event-loop delay uses Node's 10 ms sampling resolution and is cumulative since
+the sampler starts, not a rolling scrape interval. Early samples and lifetime
+percentiles must not be interpreted as a short-window latency measurement.
+The existing event-loop utilization gauge retains its cumulative semantics.
+These metrics supplement, rather than replace, dependency-specific latency and
+load testing. No request identifiers or user data are used as labels.
+
 ## Dependency operation metrics
 
 The authenticated metrics endpoint exposes a duration histogram in seconds and
