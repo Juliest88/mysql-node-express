@@ -79,15 +79,15 @@ const typeExceptions = {
 };
 
 const forbiddenPackages = {
-  constants: ['express', 'mysql2', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
+  constants: ['express', 'mysql2', 'bcrypt', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
 
-  models: ['express', 'mysql2', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
+  models: ['express', 'mysql2', 'bcrypt', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
 
-  dtos: ['express', 'mysql2', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
+  dtos: ['express', 'mysql2', 'bcrypt', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
 
-  services: ['express', 'mysql2', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
+  services: ['express', 'mysql2', 'bcrypt', 'bcryptjs', 'jsonwebtoken', 'node:fs'],
 
-  controllers: ['mysql2', 'bcryptjs', 'jsonwebtoken'],
+  controllers: ['mysql2', 'bcrypt', 'bcryptjs', 'jsonwebtoken'],
 };
 
 // Dependency Cruiser distinguishes type declarations and import()-style type queries.
