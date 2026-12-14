@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import express from 'express';
 import request from 'supertest';
@@ -123,4 +124,42 @@ test('metric labels escape route templates and group unrecognized methods', () =
   res.emit('finish');
   assert.ok(metrics().includes('method="OTHER",route="/quote\\"\\\\newline\\n"'));
   assert.doesNotMatch(metrics(), /private-method-fixture/);
+});
+
+test('in-flight requests count until finish or abort, independently per app', () => {
+  const first = createObservability({});
+  const second = createObservability({});
+  const req = { method: 'GET' } as unknown as ReqArg;
+  const complete = createMockResponse();
+  const aborted = createMockResponse({ writableFinished: false });
+  first.middleware(req, complete as unknown as ResArg, (() => {}) as NextArg);
+  first.middleware(req, aborted as unknown as ResArg, (() => {}) as NextArg);
+  assert.match(first.metrics(), /^http_requests_in_flight 2$/m);
+  assert.match(second.metrics(), /^http_requests_in_flight 0$/m);
+  complete.emit('finish');
+  complete.emit('close');
+  assert.match(first.metrics(), /^http_requests_in_flight 1$/m);
+  aborted.emit('close');
+  assert.match(first.metrics(), /^http_requests_in_flight 0$/m);
+});
+
+test('process CPU and event loop delay metrics use seconds and finite values', async () => {
+  const { metrics } = createObservability({});
+  await delay(35);
+  const report = metrics();
+  for (const metric of [
+    'process_cpu_user_seconds_total',
+    'process_cpu_system_seconds_total',
+    'nodejs_eventloop_delay_p99_seconds',
+    'nodejs_eventloop_delay_max_seconds',
+  ]) {
+    const line = report.split('\n').find((entry) => entry.startsWith(`${metric} `));
+    assert.ok(line, metric);
+    const value = Number(line.split(' ')[1]);
+    assert.ok(Number.isFinite(value) && value >= 0, metric);
+    assert.match(
+      report,
+      new RegExp(`# TYPE ${metric} ${metric.endsWith('_total') ? 'counter' : 'gauge'}`),
+    );
+  }
 });

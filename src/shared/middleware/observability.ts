@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { METHODS } from 'node:http';
-import { performance } from 'node:perf_hooks';
+import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 
 import type {
   AuthEvents,
@@ -21,6 +21,8 @@ interface HistogramEntry {
 }
 
 interface RequestMetrics {
+  start: () => void;
+  active: () => number;
   record: (labels: string, duration: number) => void;
   entries: () => IterableIterator<[string, HistogramEntry]>;
 }
@@ -29,6 +31,9 @@ const BUCKETS = [5, 10, 25, 50, 100, 250, 500, 1000, 5000] as const;
 const HISTOGRAM_METRIC = 'http_request_duration_seconds';
 const HTTP_METHODS: ReadonlySet<string> = new Set(METHODS);
 const routerMounts = new WeakMap<ObservableRequest, string>();
+// One unref'ed Node sampler per process, not one per Express app or scrape.
+const eventLoopDelay = monitorEventLoopDelay({ resolution: 10 });
+eventLoopDelay.enable();
 
 /** Record the registered router prefix, not Express's request-derived baseUrl. */
 export function observeRouterMount(pattern: string): ObservabilityMiddleware {
@@ -69,9 +74,15 @@ export function createObservability(logger: Logger): Observability {
 
 function createRequestMetrics(): RequestMetrics {
   const counts: Map<string, HistogramEntry> = new Map();
+  let inFlight = 0;
 
   return {
+    start(): void {
+      inFlight++;
+    },
+    active: () => inFlight,
     record(labels, duration): void {
+      inFlight--;
       const entry = counts.get(labels) ?? {
         count: 0,
         sum: 0,
@@ -125,6 +136,7 @@ function createMiddleware(logger: Logger, requestMetrics: RequestMetrics): Obser
     req.requestId = requestId;
     res.setHeader('X-Request-ID', requestId);
 
+    requestMetrics.start();
     let recorded = false;
 
     function record(aborted: boolean): void {
@@ -155,6 +167,7 @@ function createMiddleware(logger: Logger, requestMetrics: RequestMetrics): Obser
 function renderMetrics(requestMetrics: RequestMetrics, authMetrics: AuthMetrics): string {
   const auth = authMetrics.snapshot();
   const memory = process.memoryUsage();
+  const cpu = process.cpuUsage();
   const lines = [
     '# TYPE process_resident_memory_bytes gauge',
     `process_resident_memory_bytes ${memory.rss}`,
@@ -162,6 +175,16 @@ function renderMetrics(requestMetrics: RequestMetrics, authMetrics: AuthMetrics)
     `nodejs_heap_size_used_bytes ${memory.heapUsed}`,
     '# TYPE nodejs_eventloop_utilization gauge',
     `nodejs_eventloop_utilization ${performance.eventLoopUtilization().utilization}`,
+    '# TYPE process_cpu_user_seconds_total counter',
+    `process_cpu_user_seconds_total ${cpu.user / 1e6}`,
+    '# TYPE process_cpu_system_seconds_total counter',
+    `process_cpu_system_seconds_total ${cpu.system / 1e6}`,
+    '# TYPE nodejs_eventloop_delay_p99_seconds gauge',
+    `nodejs_eventloop_delay_p99_seconds ${eventLoopDelay.percentile(99) / 1e9}`,
+    '# TYPE nodejs_eventloop_delay_max_seconds gauge',
+    `nodejs_eventloop_delay_max_seconds ${eventLoopDelay.max / 1e9}`,
+    '# TYPE http_requests_in_flight gauge',
+    `http_requests_in_flight ${requestMetrics.active()}`,
     '# TYPE users_registered_total counter',
     `users_registered_total ${auth.registrations}`,
     '# TYPE login_success_total counter',
