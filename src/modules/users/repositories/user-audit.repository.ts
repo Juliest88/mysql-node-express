@@ -1,7 +1,7 @@
 import { sql, type SqlStatement } from '../../../shared/db/sql.ts';
 import { readCount } from '../../../shared/utils/database-results.ts';
 import type { UserId } from '../services/user.types.ts';
-import type { QueryFn } from './user.repository.types.ts';
+import type { QueryFn } from './user.repository.ports.ts';
 
 type AdminAuditEvent = 'admin.user.updated' | 'admin.user.deleted';
 type AuditEvent = AdminAuditEvent | 'user.password.changed';

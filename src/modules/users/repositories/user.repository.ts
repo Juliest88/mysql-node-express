@@ -16,7 +16,7 @@ import type { CreateUserInput, PublicUser, UpdateUserInput } from '../models/use
 import type { UserRepository } from '../services/user.ports.ts';
 import type { PasswordSnapshot, UserId, UserPage } from '../services/user.types.ts';
 import { withAdminGuard } from './admin-guard.repository.ts';
-import type { QueryFn, UserDatabase } from './user.repository.types.ts';
+import type { QueryFn, UserDatabase } from './user.repository.ports.ts';
 import { authRow, credentialsRow, passwordRow, publicRow } from './user.rows.ts';
 import { mutateWithAdminAudit, recordAudit } from './user-audit.repository.ts';
 

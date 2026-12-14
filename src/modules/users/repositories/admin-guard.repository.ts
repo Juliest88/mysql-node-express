@@ -3,7 +3,7 @@ import { DomainError } from '../../../shared/models/domain-error.ts';
 import { isRecord, readRows } from '../../../shared/utils/database-results.ts';
 import { isUserRole, USER_ROLE } from '../constants/user-role.constants.ts';
 import type { UserId } from '../services/user.types.ts';
-import type { QueryFn, UserDatabase } from './user.repository.types.ts';
+import type { QueryFn, UserDatabase } from './user.repository.ports.ts';
 
 type AdminGuard = {
   targetId: UserId;
