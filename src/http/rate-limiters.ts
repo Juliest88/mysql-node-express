@@ -8,7 +8,7 @@ import {
   rateLimitPrefix,
   type RateLimitScope,
 } from '../shared/constants/rate-limit.constants.ts';
-import { createRateLimiter } from '../shared/middleware/rate-limit.ts';
+import { createRateLimiter } from '../shared/middleware/rate-limit/rate-limit.ts';
 
 type RateLimitersOptions = Pick<CreateAppOptions, 'loginAccountKeySecret' | 'redis'> & {
   disableRateLimit: boolean;

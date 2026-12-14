@@ -7,7 +7,7 @@ import {
   LOGIN_ACCOUNT_WINDOW_MS,
   rateLimitPrefix,
 } from '../../../shared/constants/rate-limit.constants.ts';
-import { createRateLimiter } from '../../../shared/middleware/rate-limit.ts';
+import { createRateLimiter } from '../../../shared/middleware/rate-limit/rate-limit.ts';
 import type { LoginInput } from '../services/auth.types.ts';
 
 type LoginAccountLimiterOptions = Pick<

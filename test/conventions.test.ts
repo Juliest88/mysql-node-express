@@ -20,15 +20,17 @@ test('dependency port filenames use the plural suffix', () => {
   assert.deepEqual(
     checkSourceNames([
       'shared/ports/auth-metrics.ports.ts',
-      'shared/middleware/rate-limit.ports.ts',
-      'shared/middleware/rate-limit.types.ts',
+      'shared/middleware/rate-limit/rate-limit.ports.ts',
+      'shared/middleware/rate-limit/rate-limit.types.ts',
       'shared/db/sql.ts',
     ]),
     [],
   );
   assert.equal(
-    checkSourceNames(['shared/ports/auth-metrics.port.ts', 'shared/middleware/rate-limit.port.ts'])
-      .length,
+    checkSourceNames([
+      'shared/ports/auth-metrics.port.ts',
+      'shared/middleware/rate-limit/rate-limit.port.ts',
+    ]).length,
     2,
   );
 });
