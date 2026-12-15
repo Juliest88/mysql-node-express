@@ -4,11 +4,11 @@ This is the finished example for learning how to build a REST API using modern J
 
 - **This branch:** JavaScript tutorial.
 - **[main](https://github.com/Juliest88/mysql-node-express/tree/main):** advanced TypeScript implementation.
-- **[DEV.to article](https://dev.to/juliest88/how-to-build-rest-api-with-nodejs-express-and-mysql-31jk):** original tutorial; its code may differ from this updated example.
+- **[DEV.to article](https://dev.to/juliest88/how-to-build-rest-api-with-nodejs-express-and-mysql-31jk):** updated JavaScript tutorial for this branch.
 
 ## 1. Prerequisites
 
-Install Node.js 22 or 24 (LTS), npm, and MySQL 8.4 LTS (or another supported MySQL 8 release). The API flow has been reported verified on MySQL 8.0.46; MySQL 8.4 has not yet been independently verified. You can use your existing local MySQL server. No Docker or Make is required. Node's built-in environment-file loading and watch mode are used.
+Install Node.js 22 or 24 (LTS), npm, and MySQL 8.4 LTS (or another supported MySQL 8 release). The API flow has been reported verified on MySQL 8.0.46, including first-time authentication and a database restart; MySQL 8.4 has not yet been independently verified. You can use your existing local MySQL server. No Docker or Make is required. Node's built-in environment-file loading and watch mode are used.
 
 ## 2. Download the tutorial
 
