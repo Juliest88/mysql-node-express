@@ -59,6 +59,10 @@ On Windows use `Copy-Item .env.example .env` in PowerShell; for SQL redirection 
 
 Keep `DB_HOST=127.0.0.1` to match the MySQL account created above. Using `localhost` may resolve to IPv6 (`::1`), which does not necessarily match that account.
 
+### Troubleshooting: PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED
+
+MySQL 8 may require full authentication for a new account or after a database restart. The tutorial allows mysql2 to retrieve the server's RSA public key only for a non-production connection to `127.0.0.1`. Keep `NODE_ENV=development` and `DB_HOST=127.0.0.1` for this local exercise. Public-key retrieval without TLS does not verify the server's identity; for a remote or production database, configure verified TLS instead.
+
 ## 5. Start the server
 
 ```sh
@@ -67,7 +71,7 @@ npm start
 
 During development, use `npm run dev` to restart automatically when files change.
 
-Open [Swagger UI](http://localhost:3331/api-docs) for interactive endpoint documentation.
+Open http://localhost:3331 to see the welcome response, then open [Swagger UI](http://localhost:3331/api-docs) for interactive endpoint documentation.
 
 ## 6. Create your first user
 
@@ -168,7 +172,7 @@ After running the complete example, try these manual checkpoints in Swagger:
 - Helmet sets defensive HTTP headers; local HTTP disables only HSTS and CSP's HTTPS upgrade directive.
 - CORS is off by default because Swagger uses the same origin. Set CORS_ORIGIN to an exact frontend origin (for example http://localhost:5173) if needed. CORS is not authentication.
 - The API limits JSON bodies to 16 KB, rejects compressed bodies, and returns consistent JSON errors.
-- Global (300 requests), login (10) and registration (10) rate limits use separate in-memory counters per IP address over 15 minutes. The server binds to 127.0.0.1 by default.
+- Global (300 requests), login (10) and registration (10) rate limits use separate in-memory counters per IP address over 15 minutes. All login and registration attempts count toward their respective limits; the in-memory counters reset when the Node.js server restarts. The server binds to 127.0.0.1 by default.
 - Validation rejects unknown fields, including role, and controllers use only validated data. Password hashes never appear in public responses.
 - Passwords are hashed with bcrypt, JWTs expire after one hour, and account permissions are checked against the database on every protected request.
 - API responses are not cached. Keep JWT secrets and database passwords in .env, outside version control.
