@@ -3,25 +3,16 @@ import hpp from "hpp";
 import cors from "cors";
 import rateLimit from "express-rate-limit";
 
-function applySecurity(app) {
-  app.use(helmet()); // Security headers
-  app.use(hpp()); // Prevent HTTP Parameter Pollution
-
-  // Rate limiting middleware
-  const limiter = rateLimit({
-    windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 100,
-    standardHeaders: true,
-    legacyHeaders: false,
-  });
-  app.use(limiter);
-
-  // CORS
-  // enabling cors for all requests by using cors middleware
+export default function applySecurity(app) {
+  app.use(helmet());
+  app.use(hpp());
+  // Permissive CORS is convenient for local learning; restrict it in production.
   app.use(cors());
-  // TODO: Check if this is needed
-  // Enable pre-flight
-  // app.options("*", cors());
+  // This in-memory limiter is suitable for a single tutorial server.
+  app.use(rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 100,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+  }));
 }
-
-export default applySecurity;

@@ -1,77 +1,31 @@
 import mysql from "mysql2/promise";
 import config from "../config/index.js";
-import logger from "../utils/logger.utils.js";
+import HttpException from "../utils/HttpException.utils.js";
 
-const HTTP_STATUS_CODES = Object.freeze({
-  ER_TRUNCATED_WRONG_VALUE_FOR_FIELD: 422,
-  ER_DUP_ENTRY: 409,
-});
+// A pool reuses database connections across HTTP requests.
+const pool = mysql.createPool(config.db);
 
-const ERROR_MESSAGES = Object.freeze({
-    PROTOCOL_CONNECTION_LOST: "Database connection was closed",
-    ER_CON_COUNT_ERROR: "Database has too many connections",
-    ECONNREFUSED: "Database connection was refused",
-    PROTOCOL_SEQUENCE_TIMEOUT: "Connection sequence timed out",
-    ER_ACCESS_DENIED_ERROR: "Access denied for user",
-  });
+export async function connectDb() {
+  // Fail at startup if the database is unavailable or the table is missing.
+  await pool.execute("SELECT id FROM user LIMIT 0");
+}
 
-class DB {
-  #pool;
-  ready;
-
-  constructor() {
-    const { db: dbConfig } = config;
-    if (!dbConfig) {
-      throw new Error("Database configuration is missing");
+// Keep SQL and values separate so user input is never part of the SQL syntax.
+export async function dbQuery(sql, values = []) {
+  try {
+    const [result] = await pool.execute(sql, values);
+    return result;
+  } catch (error) {
+    if (error.code === "ER_DUP_ENTRY") {
+      throw new HttpException(409, "Username or email already exists");
     }
-
-    this.#pool = mysql.createPool(dbConfig);
-    this.ready = this.#ping();
-  }
-
-  async #ping() {
-    let connection;
-    try {
-      connection = await this.#pool.getConnection();
-      await connection.ping();
-      logger.info("Database connection established successfully");
-      return true;
-    } catch (error) {
-      this.#handleConnectionError(error);
-      throw error;
-    } finally {
-      connection?.release();
+    if (error.code === "ER_TRUNCATED_WRONG_VALUE_FOR_FIELD") {
+      throw new HttpException(422, "Invalid database value");
     }
-  }
-
-  #handleConnectionError(err) {
-    const errorMessage = ERROR_MESSAGES[err.code] || "Unknown database error";
-    logger.error(`Database Connection Error: ${errorMessage}`);
-  }
-
-  async query(sql, params = []) {
-    try {
-      await this.ready;
-      const [rows] = await this.#pool.execute(sql, params);
-      return rows;
-    } catch (error) {
-      this.#handleQueryError(error);
-      throw error;
-    }
-  }
-
-  #handleQueryError(err) {
-    err.status = HTTP_STATUS_CODES[err.code] || 500;
-    logger.error(`Database query failed: ${err.code ?? 'UNKNOWN'}`);
-  }
-
-  async close() {
-    await this.#pool.end();
-    logger.info("Database connection closed");
+    throw error;
   }
 }
 
-export const db = new DB();
-export const dbQuery = (...args) => db.query(...args);
-export const closeDb = () => db.close();
-export default dbQuery;
+export function closeDb() {
+  return pool.end();
+}

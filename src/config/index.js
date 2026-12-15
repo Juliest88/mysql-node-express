@@ -1,25 +1,34 @@
-import dotenv from "dotenv";
-// Init environment variables
-dotenv.config();
+import "dotenv/config";
 
-const jwtSecret = process.env.SECRET_JWT;
-if (!jwtSecret || Buffer.byteLength(jwtSecret, "utf8") < 32) throw new Error("SECRET_JWT must contain at least 32 bytes");
+function required(name) {
+  const value = process.env[name];
+  if (!value) throw new Error("Missing environment variable: " + name);
+  return value;
+}
 
-const config = {
-  port: Number(process.env.PORT || 3331),
+const secret = required("SECRET_JWT");
+if (Buffer.byteLength(secret, "utf8") < 32) {
+  throw new Error("SECRET_JWT must contain at least 32 bytes");
+}
+
+const port = Number(process.env.PORT || 3331);
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error("PORT must be a valid TCP port");
+}
+
+export default {
+  port,
   db: {
-    host: process.env.DB_HOST,
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-    database: process.env.DB_DATABASE,
+    host: process.env.DB_HOST || "127.0.0.1",
+    user: required("DB_USER"),
+    password: required("DB_PASSWORD"),
+    database: required("DB_DATABASE"),
     waitForConnections: true,
-    connectionLimit: Number(process.env.DB_CONN_LIMIT || 10),
+    connectionLimit: 10,
   },
   jwt: {
-    secret: jwtSecret,
-    expiresIn: process.env.JWT_EXPIRES_IN || "1h",
+    secret,
+    expiresIn: "1h",
     algorithm: "HS256",
   },
 };
-
-export default config;

@@ -1,29 +1,21 @@
-import logger from '../utils/logger.utils.js';
+import logger from "../utils/logger.utils.js";
+import HttpException from "../utils/HttpException.utils.js";
 
-function errorMiddleware(error, req, res, next) {
-    let { status = 500, message, data } = error;
+// Express sends thrown errors from async route handlers here.
+export default function errorMiddleware(error, req, res, next) {
+  if (res.headersSent) return next(error);
 
-    if (!Number.isInteger(status) || status < 400 || status > 599) status = 500;
-    logger.error(`[Error] ${status} ${error.name ?? 'Error'}`);
+  const status = error instanceof HttpException ? error.status :
+    error.type === "entity.parse.failed" ? 400 :
+    error.type === "entity.too.large" ? 413 : 500;
 
-    // If status code is 500 - change the message to Internal server error
-    message = status >= 500 ? 'Internal server error' : status === 409 ? 'Account conflicts with an existing record' : status === 422 ? 'Invalid database value' : message || 'Request failed';
+  if (status >= 500) logger.error("Request failed: " + (error.code ?? error.name));
 
-    error = {
-        type: 'error',
-        status,
-        message,
-        // Removed data to prevent sensitive information leakage
-    }
+  const message = status >= 500 ? "Internal server error" :
+    status === 400 && error.type === "entity.parse.failed" ? "Invalid JSON" :
+    status === 413 ? "Request body too large" : error.message;
 
-    res.status(status).send(error);
+  const response = { type: "error", status, message };
+  if (error instanceof HttpException && error.details) response.details = error.details;
+  res.status(status).json(response);
 }
-
-export default errorMiddleware;
-/*
-{
-    type: 'error',
-    status: 404,
-    message: 'Not Found',
-}
-*/

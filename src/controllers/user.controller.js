@@ -24,7 +24,9 @@ class UserController {
   #validateRequest(req) {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
-      throw new HttpException(400, "Validation failed", errors);
+      // Do not return the submitted values: they may contain passwords.
+      const details = errors.array().map(({ path }) => ({ field: path || "body" }));
+      throw new HttpException(400, "Validation failed", details);
     }
   }
 
@@ -49,7 +51,7 @@ class UserController {
     res.send(this.#excludePassword(user));
   };
 
-  getUserByuserName = async (req, res) => {
+  getUserByUsername = async (req, res) => {
     const user = await UserModel.findOne({ username: req.params.username });
     if (!user) {
       throw new HttpException(404, "User not found");

@@ -7,13 +7,16 @@ import { createUserSchema, updateUserSchema, validateLogin, validateId } from ".
 const router = express.Router();
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: "draft-7", legacyHeaders: false });
 
-router.get("/", auth("admin"), userController.getAllUsers);
-router.get("/id/:id", validateId, auth("owner-or-admin"), userController.getUserById);
-router.get("/username/:username", auth("admin"), userController.getUserByuserName);
-router.get("/whoami", auth(), userController.getCurrentUser);
+// Public endpoints.
 router.post("/", authLimiter, createUserSchema, userController.createUser);
+router.post("/login", authLimiter, validateLogin, userController.userLogin);
+
+// Only authenticated users can access these endpoints.
+router.get("/whoami", auth(), userController.getCurrentUser);
+router.get("/", auth("admin"), userController.getAllUsers);
+router.get("/username/:username", auth("admin"), userController.getUserByUsername);
+router.get("/id/:id", validateId, auth("owner-or-admin"), userController.getUserById);
 router.patch("/id/:id", validateId, auth("owner-or-admin"), updateUserSchema, userController.updateUser);
 router.delete("/id/:id", validateId, auth("owner-or-admin"), userController.deleteUser);
-router.post("/login", authLimiter, validateLogin, userController.userLogin);
 
 export default router;
