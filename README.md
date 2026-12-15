@@ -8,7 +8,7 @@ This is the finished example for learning how to build a REST API using modern J
 
 ## 1. Prerequisites
 
-Install Node.js 22 or 24 (LTS), npm, and MySQL 8.4 LTS (or another supported MySQL 8 release). You can use your existing local MySQL server. No Docker or Make is required. Node's built-in environment-file loading and watch mode are used.
+Install Node.js 22 or 24 (LTS), npm, and MySQL 8.4 LTS (or another supported MySQL 8 release). The API flow has been reported verified on MySQL 8.0.46; MySQL 8.4 has not yet been independently verified. You can use your existing local MySQL server. No Docker or Make is required. Node's built-in environment-file loading and watch mode are used.
 
 ## 2. Download the tutorial
 
@@ -26,6 +26,8 @@ Connect using a local MySQL administrator account:
 mysql -u root -p
 ```
 
+On Ubuntu or WSL, MySQL's root account may use socket authentication instead of a password. In that case, use `sudo mysql` to connect.
+
 Create a database and dedicated local database account. Replace the example password with your own strong password.
 
 ```sql
@@ -42,6 +44,8 @@ Use a new, empty tutorial database. If the database user already exists, use you
 mysql -u root -p test_db < src/db/create-user-db.sql
 ```
 
+If your administrator uses socket authentication, run `sudo mysql test_db < src/db/create-user-db.sql` instead.
+
 The SQL script never drops existing data. It is intended for a fresh tutorial database, not for upgrading existing schemas. In particular, older snapshots used the role name SuperUser instead of Member. If you used an older version, create a separate empty database and set DB_DATABASE accordingly. If your MySQL administrator uses a different login, use that account instead of root. The application account does not need CREATE, ALTER or DROP privileges.
 
 ## 4. Configure the application
@@ -52,6 +56,8 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
 On Windows use `Copy-Item .env.example .env` in PowerShell; for SQL redirection use Command Prompt or WSL. Enter your database password and the generated JWT secret into .env. Never commit .env.
+
+Keep `DB_HOST=127.0.0.1` to match the MySQL account created above. Using `localhost` may resolve to IPv6 (`::1`), which does not necessarily match that account.
 
 ## 5. Start the server
 
@@ -142,7 +148,20 @@ If you want to build the application yourself instead of cloning the finished co
 6. Follow registration, password hashing and login; then read auth.middleware.js and the permission helpers.
 7. Read security.js and explore the API in Swagger.
 
-After running the complete example, try these manual checkpoints in Swagger: register (201), log in (200), call whoami with the token (200), update your age (200), call whoami again to see the change, and delete your account (204). Without a token, a protected endpoint should return 401. A Member calling the admin-only list endpoint should receive 403.
+After running the complete example, try these manual checkpoints in Swagger:
+
+| Try this | Expected status |
+| --- | --- |
+| Register a new user | 201 Created |
+| Register again with the same username and email | 409 Conflict |
+| Log in with the correct credentials | 200 OK |
+| Call whoami with the token | 200 OK |
+| Call a protected endpoint without a token | 401 Unauthorized |
+| Call the admin-only list as a Member | 403 Forbidden |
+| Update your own age | 200 OK |
+| Attempt to update your email with `{"email": "new@example.com"}` | 400 Bad Request |
+| Call whoami again to confirm the age changed | 200 OK |
+| Delete your account | 204 No Content |
 
 ## Security basics
 
