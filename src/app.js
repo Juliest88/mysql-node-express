@@ -14,6 +14,11 @@ const swaggerDocument = JSON.parse(
 // Apply headers before parsing requests, including malformed requests.
 applySecurity(app);
 
+// Welcome endpoint.
+app.get("/", (req, res) => {
+  res.json({ message: "Welcome to the REST API!" });
+});
+
 // Do not cache API responses containing account data or access tokens.
 app.use("/api/v1", (req, res, next) => {
   res.set("Cache-Control", "no-store");
