@@ -3,10 +3,11 @@ import logger from '../utils/logger.utils.js';
 function errorMiddleware(error, req, res, next) {
     let { status = 500, message, data } = error;
 
-    logger.error(`[Error] ${error}`);
+    if (!Number.isInteger(status) || status < 400 || status > 599) status = 500;
+    logger.error(`[Error] ${status} ${error.name ?? 'Error'}`);
 
     // If status code is 500 - change the message to Internal server error
-    message = status === 500 || !message ? 'Internal server error' : message;
+    message = status >= 500 ? 'Internal server error' : status === 409 ? 'Account conflicts with an existing record' : status === 422 ? 'Invalid database value' : message || 'Request failed';
 
     error = {
         type: 'error',

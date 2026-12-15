@@ -1,24 +1,14 @@
-function getPlaceholderStringForArray(arr) {
-    if (!Array.isArray(arr)) {
-        throw new Error('Invalid input');
-    }
-    // if is array, we'll clone the arr 
-    // and fill the new array with placeholders
-    const placeholders = [...arr];
-    return placeholders.fill('?').join(', ').trim();
-}
+const FILTER_FIELDS = new Set(["id", "username", "email"]);
+const UPDATE_FIELDS = new Set(["username", "password", "first_name", "last_name", "email", "age"]);
 
-function multipleColumnSet(object) {
-    if (typeof object !== 'object') {
-        throw new Error('Invalid input');
-    }
-    const keys = Object.keys(object);
-    const values = Object.values(object);
-    const columnSet = keys.map(key => `${key} = ?`).join(', ');
-    return {
-        columnSet,
-        values
-    }
+function buildColumnSet(object, allowed, separator) {
+  if (!object || typeof object !== "object" || Array.isArray(object)) throw new TypeError("Expected an object");
+  const entries = Object.entries(object);
+  if (!entries.length || entries.some(([key]) => !allowed.has(key))) throw new TypeError("Invalid or empty column set");
+  return {
+    columnSet: entries.map(([key]) => "`" + key + "` = ?").join(separator),
+    values: entries.map(([, value]) => value),
+  };
 }
-
-export { getPlaceholderStringForArray, multipleColumnSet };
+export const buildWhere = (filters) => buildColumnSet(filters, FILTER_FIELDS, " AND ");
+export const buildUpdate = (updates) => buildColumnSet(updates, UPDATE_FIELDS, ", ");

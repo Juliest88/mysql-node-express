@@ -1,34 +1,17 @@
 import UserModel from "../models/user.model.js";
 import HttpException from "./HttpException.utils.js";
+export { checkPermissions } from "./permissions.utils.js";
 
-/** Extract the bearer token from the authorization header */
-function extractBearer(authHeader = "") {
-  const header = String(authHeader).trim();
-  if (!header) throw new HttpException(401, "No authorization header sent!");
-  const [scheme, token] = header.split(/\s+/);
-  if (scheme?.toLowerCase() !== "bearer" || !token) {
-    throw new HttpException(401, "Access denied. No credentials sent!");
-  }
+export function extractBearer(authHeader = "") {
+  const [scheme, token, extra] = String(authHeader).trim().split(/\s+/);
+  if (scheme.toLowerCase() !== "bearer" || !token || extra) throw new HttpException(401, "Invalid authorization header");
   return token;
 }
 
-/** Load the user from the database */
-async function loadUser(decoded) {
-  const userId = decoded.user_id ?? decoded.id;
-  if (!userId) throw new HttpException(401, "Invalid token payload");
-  // Load the user from the database
+export async function loadUser(decoded) {
+  const userId = decoded?.user_id;
+  if (typeof userId !== "string" || !/^[1-9]\d{0,9}$/.test(userId) || Number(userId) > 2147483647) throw new HttpException(401, "Invalid token payload");
   const user = await UserModel.findOne({ id: userId });
-  // If the user is not found, throw an error
-  if (!user) throw new HttpException(401, "Authentication failed!");
+  if (!user) throw new HttpException(401, "Authentication failed");
   return user;
 }
-
-/** Check if the user has the required roles */
-function checkPermissions(user, requestedId, roles = []) {
-  const isOwner = String(requestedId) === String(user.id);
-  if (!isOwner && roles.length && !roles.includes(user.role)) {
-    throw new HttpException(403, "Forbidden");
-  }
-}
-
-export { checkPermissions, extractBearer, loadUser };

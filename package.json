@@ -5,7 +5,8 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "nodemon"
+    "dev": "nodemon",
+    "test": "node --test"
   },
   "author": "Julia Strichash",
   "license": "ISC",

@@ -30,16 +30,17 @@ class DB {
   }
 
   async #ping() {
-    const connection = await this.#pool.getConnection();
+    let connection;
     try {
+      connection = await this.#pool.getConnection();
       await connection.ping();
       logger.info("Database connection established successfully");
       return true;
     } catch (error) {
       this.#handleConnectionError(error);
-      return false;
+      throw error;
     } finally {
-      connection.release();
+      connection?.release();
     }
   }
 
@@ -61,7 +62,7 @@ class DB {
 
   #handleQueryError(err) {
     err.status = HTTP_STATUS_CODES[err.code] || 500;
-    logger.error(`Database Query Error: ${err.message}`, err);
+    logger.error(`Database query failed: ${err.code ?? 'UNKNOWN'}`);
   }
 
   async close() {

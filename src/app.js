@@ -1,4 +1,5 @@
 import express from "express";
+import { fileURLToPath } from "node:url";
 import swaggerUi from "swagger-ui-express";
 import YAML from "yamljs";
 import errorMiddleware from "./middleware/error.middleware.js";
@@ -7,7 +8,7 @@ import applySecurity from "./middleware/security.js";
 import router from "./routes/index.js";
 
 const swaggerDocument = YAML.load(
-  new URL("./config/swagger.yaml", import.meta.url)
+  fileURLToPath(new URL("./config/swagger.yaml", import.meta.url))
 );
 
 // Init express app

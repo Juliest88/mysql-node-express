@@ -1,9 +1,4 @@
--- DROP DATABASE IF EXISTS test_db;   
--- CREATE DATABASE IF NOT EXISTS test_db;   
-USE test_db; 
-
-DROP TABLE IF EXISTS user; 
-
+-- Select the intended database when importing. Does not delete data.
 CREATE TABLE IF NOT EXISTS user 
   ( 
      id         INT PRIMARY KEY auto_increment, 

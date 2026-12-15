@@ -1,9 +1,16 @@
 import app from "./app.js";
 import config from "./config/index.js";
-import { closeDb } from "./db/index.js";
+import { db, closeDb } from "./db/index.js";
 import logger from "./utils/logger.utils.js";
 
 const { port } = config;
+
+try {
+  await db.ready;
+} catch {
+  await closeDb();
+  process.exit(1);
+}
 
 const server = app.listen(port, () => {
   logger.info(`🚀 Server running on port ${port}!`);

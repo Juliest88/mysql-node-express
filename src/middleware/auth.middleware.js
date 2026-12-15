@@ -1,37 +1,20 @@
 import jwt from "jsonwebtoken";
 import config from "../config/index.js";
+import HttpException from "../utils/HttpException.utils.js";
 import { checkPermissions, extractBearer, loadUser } from "../utils/auth.utils.js";
 
-/**
- * Middleware to check if the user is authenticated and has the required roles
- * @param  {...any} roles
- * @returns {function}
- */
-const auth = (...roles) => {
-  return async function (req, res, next) {
-    try {
-      const { secret, algorithm } = config.jwt || {};
-      if (!secret || !algorithm) throw new Error("JWT config missing");
-
-      // Extract the bearer token from the authorization header
-      const authHeader = req.headers.authorization;
-      const token = extractBearer(authHeader);
-
-      // Verify the token
-      const decoded = jwt.verify(token, secret, { algorithms: [algorithm] });
-      const user = await loadUser(decoded);
-
-      // Check if the user has the required roles
-      checkPermissions(user, req.params.id, roles);
-
-      // Set the current user
-      req.currentUser = user;
-      next();
-    } catch (e) {
-      e.status = 401;
-      next(e);
-    }
-  };
+const auth = (policy = "authenticated") => async (req, res, next) => {
+  const token = extractBearer(req.headers.authorization);
+  let decoded;
+  try {
+    decoded = jwt.verify(token, config.jwt.secret, { algorithms: [config.jwt.algorithm] });
+  } catch (error) {
+    if (error instanceof jwt.JsonWebTokenError) throw new HttpException(401, "Invalid or expired token");
+    throw error;
+  }
+  const user = await loadUser(decoded);
+  checkPermissions(user, req.params.id, policy);
+  req.currentUser = user;
+  next();
 };
-
 export default auth;

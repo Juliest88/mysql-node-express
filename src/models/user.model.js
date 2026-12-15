@@ -1,5 +1,5 @@
 import { dbQuery } from "../db/index.js";
-import { multipleColumnSet } from "../utils/common.utils.js";
+import { buildWhere, buildUpdate } from "../utils/common.utils.js";
 import Role from "../utils/userRoles.utils.js";
 
 class UserModel {
@@ -12,14 +12,14 @@ class UserModel {
       return await dbQuery(sql);
     }
 
-    const { columnSet, values } = multipleColumnSet(params);
+    const { columnSet, values } = buildWhere(params);
     sql += ` WHERE ${columnSet}`;
 
     return await dbQuery(sql, values);
   };
 
   findOne = async (params) => {
-    const { columnSet, values } = multipleColumnSet(params);
+    const { columnSet, values } = buildWhere(params);
     const sql = `SELECT * FROM ${this.tableName} WHERE ${columnSet}`;
     const [result] = await dbQuery(sql, values);
     return result;
@@ -31,7 +31,6 @@ class UserModel {
     first_name,
     last_name,
     email,
-    role = Role.SuperUser,
     age = 0,
   }) => {
     const sql = `
@@ -45,7 +44,7 @@ class UserModel {
       first_name,
       last_name,
       email,
-      role,
+      Role.SuperUser,
       age,
     ];
     const result = await dbQuery(sql, params);
@@ -53,7 +52,7 @@ class UserModel {
   };
 
   update = async (params, id) => {
-    const { columnSet, values } = multipleColumnSet(params);
+    const { columnSet, values } = buildUpdate(params);
     const sql = `UPDATE ${this.tableName} SET ${columnSet} WHERE id = ?`;
     return await dbQuery(sql, [...values, id]);
   };
