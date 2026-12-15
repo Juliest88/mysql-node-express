@@ -18,7 +18,7 @@ router.post("/login", loginLimiter, validateLogin, validateRequest, userControll
 // Protected endpoints.
 router.get("/whoami", auth(), userController.getCurrentUser);
 router.get("/", auth("admin"), userController.getAllUsers);
-router.get("/username/:username", auth("admin"), validateUsername, userController.getUserByUsername);
+router.get("/username/:username", validateUsername, auth("admin"), userController.getUserByUsername);
 router.get("/id/:id", validateId, auth("owner-or-admin"), userController.getUserById);
 router.patch("/id/:id", validateId, auth("owner-or-admin"), updateUserSchema, validateRequest, userController.updateUser);
 router.delete("/id/:id", validateId, auth("owner-or-admin"), userController.deleteUser);

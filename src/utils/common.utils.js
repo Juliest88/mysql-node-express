@@ -1,5 +1,5 @@
 // Only these fixed column names can be used to build an UPDATE statement.
-const UPDATE_FIELDS = new Set(["username", "password", "first_name", "last_name", "email", "age"]);
+const UPDATE_FIELDS = new Set(["first_name", "last_name", "age"]);
 
 export function buildUpdate(updates) {
   const entries = Object.entries(updates);

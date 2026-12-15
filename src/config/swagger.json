@@ -17,10 +17,10 @@
   "paths": {
     "/api/v1/users": {
       "get": {
-        "summary": "List users (admin)",
+        "summary": "List the first 100 users (admin)",
         "responses": {
           "200": {
-            "description": "User list",
+            "description": "Up to 100 users, ordered by ID",
             "content": {
               "application/json": {
                 "schema": {
@@ -549,7 +549,7 @@
         }
       },
       "patch": {
-        "summary": "Update user (owner or admin)",
+        "summary": "Update profile fields (owner or admin)",
         "requestBody": {
           "required": true,
           "content": {
@@ -608,16 +608,6 @@
           },
           "404": {
             "description": "Not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
             "content": {
               "application/json": {
                 "schema": {
@@ -761,11 +751,6 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "username": {
-            "type": "string",
-            "minLength": 3,
-            "maxLength": 25
-          },
           "first_name": {
             "type": "string",
             "minLength": 1,
@@ -776,28 +761,14 @@
             "minLength": 1,
             "maxLength": 50
           },
-          "email": {
-            "type": "string",
-            "format": "email",
-            "maxLength": 100
-          },
           "age": {
             "type": "integer",
             "minimum": 0,
             "maximum": 150
-          },
-          "password": {
-            "type": "string",
-            "format": "password",
-            "minLength": 15,
-            "description": "Maximum 72 UTF-8 bytes"
-          },
-          "confirm_password": {
-            "type": "string",
-            "format": "password"
           }
         },
-        "minProperties": 1
+        "minProperties": 1,
+        "description": "Update first name, last name, or age. Login credentials and roles cannot be changed here."
       },
       "Registration": {
         "type": "object",
@@ -880,7 +851,7 @@
             "type": "string",
             "enum": [
               "Admin",
-              "SuperUser"
+              "Member"
             ]
           },
           "age": {

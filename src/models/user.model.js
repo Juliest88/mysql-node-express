@@ -7,7 +7,7 @@ const PUBLIC_FIELDS = "id, username, first_name, last_name, email, role, age";
 
 class UserModel {
   async findAll() {
-    return dbQuery(`SELECT ${PUBLIC_FIELDS} FROM user ORDER BY id`);
+    return dbQuery(`SELECT ${PUBLIC_FIELDS} FROM user ORDER BY id LIMIT 100`);
   }
 
   async findById(id) {
@@ -31,7 +31,7 @@ class UserModel {
   async create({ username, password, first_name, last_name, email, age = 0 }) {
     const result = await dbQuery(
       "INSERT INTO user (username, password, first_name, last_name, email, role, age) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      [username, password, first_name, last_name, email, Role.SuperUser, age]
+      [username, password, first_name, last_name, email, Role.Member, age]
     );
     return result.insertId;
   }

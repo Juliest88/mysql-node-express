@@ -38,8 +38,7 @@ class UserController {
   };
 
   updateUser = async (req, res) => {
-    const { confirm_password, password, ...updates } = matchedData(req, { locations: ["body"] });
-    if (password !== undefined) updates.password = await bcrypt.hash(password, PASSWORD_ROUNDS);
+    const updates = matchedData(req, { locations: ["body"] });
     const affectedRows = await UserModel.update(updates, req.params.id);
     if (!affectedRows) throw new HttpException(404, "User not found");
     res.json({ message: "User updated" });

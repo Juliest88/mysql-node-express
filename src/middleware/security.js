@@ -1,6 +1,6 @@
 import helmet from "helmet";
 import cors from "cors";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import config from "../config/index.js";
 
 // Helmet protects the API and Swagger UI. Local HTTP does not need HSTS

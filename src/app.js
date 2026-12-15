@@ -21,7 +21,7 @@ app.use("/api/v1", (req, res, next) => {
 });
 
 // Limit requests before parsing their bodies.
-app.use("/api/v1", createLimiter(100), express.json({ limit: "16kb", inflate: false }), router);
+app.use("/api/v1", createLimiter(300), express.json({ limit: "16kb", inflate: false }), router);
 
 // Serve the interactive API documentation on the same origin.
 app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerDocument));
