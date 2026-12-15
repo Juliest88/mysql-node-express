@@ -14,13 +14,17 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error("PORT must be a valid TCP port");
 }
 
+const dbHost = process.env.DB_HOST || "127.0.0.1";
+
 export default {
   host: process.env.HOST || "127.0.0.1",
   port,
   isProduction: process.env.NODE_ENV === "production",
   corsOrigin: process.env.CORS_ORIGIN || "",
   db: {
-    host: process.env.DB_HOST || "127.0.0.1",
+    host: dbHost,
+    // Local tutorial only: allow first-time MySQL 8 authentication without TLS.
+    allowPublicKeyRetrieval: process.env.NODE_ENV !== "production" && dbHost === "127.0.0.1",
     user: required("DB_USER"),
     password: required("DB_PASSWORD"),
     database: required("DB_DATABASE"),
