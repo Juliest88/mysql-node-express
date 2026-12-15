@@ -1,114 +1,68 @@
 import bcrypt from "bcryptjs";
-import { validationResult } from "express-validator";
+import { matchedData } from "express-validator";
 import jwt from "jsonwebtoken";
 import config from "../config/index.js";
 import UserModel from "../models/user.model.js";
 import HttpException from "../utils/HttpException.utils.js";
 
-const DUMMY_HASH = bcrypt.hashSync("invalid-account-placeholder", 12);
+const PASSWORD_ROUNDS = 12;
+// Compare against a dummy hash when no account is found to reduce timing differences.
+const DUMMY_HASH = bcrypt.hashSync("invalid-account-placeholder", PASSWORD_ROUNDS);
 
 class UserController {
-  #excludePassword(user) {
-    const { password, ...userWithoutPassword } = user;
-    return userWithoutPassword;
-  }
-
-  #generateAuthToken(userId) {
-    const { secret, expiresIn, algorithm } = config.jwt;
-    return jwt.sign({ user_id: userId.toString() }, secret, {
-      expiresIn,
-      algorithm,
-    });
-  }
-
-  #validateRequest(req) {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      // Do not return the submitted values: they may contain passwords.
-      const details = errors.array().map(({ path }) => ({ field: path || "body" }));
-      throw new HttpException(400, "Validation failed", details);
-    }
-  }
-
-  async #hashPassword(password) {
-    if (password) {
-      return await bcrypt.hash(password, 12);
-    }
-    return password;
-  }
-
   getAllUsers = async (req, res) => {
-    const userList = await UserModel.find();
-    const sanitizedUsers = userList.map((user) => this.#excludePassword(user));
-    res.send(sanitizedUsers);
+    res.json(await UserModel.findAll());
   };
 
   getUserById = async (req, res) => {
-    const user = await UserModel.findOne({ id: req.params.id });
-    if (!user) {
-      throw new HttpException(404, "User not found");
-    }
-    res.send(this.#excludePassword(user));
+    const user = await UserModel.findById(req.params.id);
+    if (!user) throw new HttpException(404, "User not found");
+    res.json(user);
   };
 
   getUserByUsername = async (req, res) => {
-    const user = await UserModel.findOne({ username: req.params.username });
-    if (!user) {
-      throw new HttpException(404, "User not found");
-    }
-    res.send(this.#excludePassword(user));
+    const user = await UserModel.findByUsername(req.params.username);
+    if (!user) throw new HttpException(404, "User not found");
+    res.json(user);
   };
 
   getCurrentUser = async (req, res) => {
-    res.send(this.#excludePassword(req.currentUser));
+    res.json(req.currentUser);
   };
 
   createUser = async (req, res) => {
-    this.#validateRequest(req);
-    const { username, password, first_name, last_name, email, age } = req.body;
-    const userData = { username, password, first_name, last_name, email, age };
-    userData.password = await this.#hashPassword(userData.password);
-    const result = await UserModel.create(userData);
-    if (!result) {
-      throw new HttpException(500, "Something went wrong");
-    }
-    res.status(201).send("User was created!");
+    const { confirm_password, password, ...profile } = matchedData(req, { locations: ["body"] });
+    const passwordHash = await bcrypt.hash(password, PASSWORD_ROUNDS);
+    const id = await UserModel.create({ ...profile, password: passwordHash });
+    res.status(201).location("/api/v1/users/id/" + id).json({ id, message: "User created" });
   };
 
   updateUser = async (req, res) => {
-    this.#validateRequest(req);
-    const { password } = req.body;
-    const updates = Object.fromEntries(['username', 'first_name', 'last_name', 'email', 'age'].filter((key) => Object.hasOwn(req.body, key)).map((key) => [key, req.body[key]]));
-    if (password) {
-      updates.password = await this.#hashPassword(password);
-    }
-    const result = await UserModel.update(updates, req.params.id);
-    if (!result?.affectedRows) {
-      throw new HttpException(404, "User not found");
-    }
-    res.send({ message: "User updated successfully" });
+    const { confirm_password, password, ...updates } = matchedData(req, { locations: ["body"] });
+    if (password !== undefined) updates.password = await bcrypt.hash(password, PASSWORD_ROUNDS);
+    const affectedRows = await UserModel.update(updates, req.params.id);
+    if (!affectedRows) throw new HttpException(404, "User not found");
+    res.json({ message: "User updated" });
   };
 
   deleteUser = async (req, res) => {
-    const result = await UserModel.delete(req.params.id);
-    if (!result) {
-      throw new HttpException(404, "User not found");
-    }
-    res.send("User has been deleted");
+    const affectedRows = await UserModel.delete(req.params.id);
+    if (!affectedRows) throw new HttpException(404, "User not found");
+    res.status(204).end();
   };
 
   userLogin = async (req, res) => {
-    this.#validateRequest(req);
-    const { email, password } = req.body;
-    const user = await UserModel.findOne({ email });
+    const { email, password } = matchedData(req, { locations: ["body"] });
+    const user = await UserModel.findByEmailForLogin(email);
     const isMatch = await bcrypt.compare(password, user?.password ?? DUMMY_HASH);
-    if (!user || !isMatch) {
-      throw new HttpException(401, "Invalid credentials");
-    }
-    const token = this.#generateAuthToken(user.id);
-    res.send({ ...this.#excludePassword(user), token });
+    if (!user || !isMatch) throw new HttpException(401, "Invalid credentials");
+
+    const { secret, expiresIn, algorithm } = config.jwt;
+    const token = jwt.sign({ user_id: String(user.id) }, secret, { expiresIn, algorithm });
+
+    const { password: passwordHash, ...profile } = user;
+    res.json({ ...profile, token });
   };
 }
 
-const userController = new UserController();
-export default userController;
+export default new UserController();

@@ -1,67 +1,51 @@
 import { dbQuery } from "../db/index.js";
-import { buildWhere, buildUpdate } from "../utils/common.utils.js";
+import { buildUpdate } from "../utils/common.utils.js";
 import Role from "../utils/userRoles.utils.js";
 
+// Public queries never retrieve the password hash.
+const PUBLIC_FIELDS = "id, username, first_name, last_name, email, role, age";
+
 class UserModel {
-  tableName = "user";
+  async findAll() {
+    return dbQuery(`SELECT ${PUBLIC_FIELDS} FROM user ORDER BY id`);
+  }
 
-  find = async (params = {}) => {
-    let sql = `SELECT * FROM ${this.tableName}`;
+  async findById(id) {
+    const [user] = await dbQuery(`SELECT ${PUBLIC_FIELDS} FROM user WHERE id = ?`, [id]);
+    return user;
+  }
 
-    if (!Object.keys(params).length) {
-      return await dbQuery(sql);
-    }
+  async findByUsername(username) {
+    const [user] = await dbQuery(`SELECT ${PUBLIC_FIELDS} FROM user WHERE username = ?`, [username]);
+    return user;
+  }
 
-    const { columnSet, values } = buildWhere(params);
-    sql += ` WHERE ${columnSet}`;
+  async findByEmailForLogin(email) {
+    const [user] = await dbQuery(
+      `SELECT ${PUBLIC_FIELDS}, password FROM user WHERE email = ?`,
+      [email]
+    );
+    return user;
+  }
 
-    return await dbQuery(sql, values);
-  };
+  async create({ username, password, first_name, last_name, email, age = 0 }) {
+    const result = await dbQuery(
+      "INSERT INTO user (username, password, first_name, last_name, email, role, age) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [username, password, first_name, last_name, email, Role.SuperUser, age]
+    );
+    return result.insertId;
+  }
 
-  findOne = async (params) => {
-    const { columnSet, values } = buildWhere(params);
-    const sql = `SELECT * FROM ${this.tableName} WHERE ${columnSet}`;
-    const [result] = await dbQuery(sql, values);
-    return result;
-  };
+  async update(updates, id) {
+    const { columnSet, values } = buildUpdate(updates);
+    const result = await dbQuery(`UPDATE user SET ${columnSet} WHERE id = ?`, [...values, id]);
+    return result.affectedRows;
+  }
 
-  create = async ({
-    username,
-    password,
-    first_name,
-    last_name,
-    email,
-    age = 0,
-  }) => {
-    const sql = `
-            INSERT INTO ${this.tableName} 
-            (username, password, first_name, last_name, email, role, age) 
-            VALUES (?,?,?,?,?,?,?)
-        `;
-    const params = [
-      username,
-      password,
-      first_name,
-      last_name,
-      email,
-      Role.SuperUser,
-      age,
-    ];
-    const result = await dbQuery(sql, params);
-    return result?.affectedRows || 0;
-  };
-
-  update = async (params, id) => {
-    const { columnSet, values } = buildUpdate(params);
-    const sql = `UPDATE ${this.tableName} SET ${columnSet} WHERE id = ?`;
-    return await dbQuery(sql, [...values, id]);
-  };
-
-  delete = async (id) => {
-    const sql = `DELETE FROM ${this.tableName} WHERE id = ?`;
-    const result = await dbQuery(sql, [id]);
-    return result?.affectedRows || 0;
-  };
+  async delete(id) {
+    const result = await dbQuery("DELETE FROM user WHERE id = ?", [id]);
+    return result.affectedRows;
+  }
 }
 
 export default new UserModel();

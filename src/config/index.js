@@ -1,5 +1,3 @@
-import "dotenv/config";
-
 function required(name) {
   const value = process.env[name];
   if (!value) throw new Error("Missing environment variable: " + name);
@@ -17,7 +15,10 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 }
 
 export default {
+  host: process.env.HOST || "127.0.0.1",
   port,
+  isProduction: process.env.NODE_ENV === "production",
+  corsOrigin: process.env.CORS_ORIGIN || "",
   db: {
     host: process.env.DB_HOST || "127.0.0.1",
     user: required("DB_USER"),

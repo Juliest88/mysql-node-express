@@ -1,36 +1,33 @@
 import express from "express";
-import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 import swaggerUi from "swagger-ui-express";
-import YAML from "yamljs";
 import errorMiddleware from "./middleware/error.middleware.js";
 import notFound from "./middleware/notFound.middleware.js";
-import applySecurity from "./middleware/security.js";
+import { applySecurity, createLimiter } from "./middleware/security.js";
 import router from "./routes/index.js";
 
-const swaggerDocument = YAML.load(
-  fileURLToPath(new URL("./config/swagger.yaml", import.meta.url))
+const app = express();
+const swaggerDocument = JSON.parse(
+  readFileSync(new URL("./config/swagger.json", import.meta.url), "utf8")
 );
 
-// Init express app
-const app = express();
-
-// parse requests of content-type: application/json
-// parses incoming requests with JSON payloads
-app.use(express.json());
-
-// Apply security middleware
+// Apply headers before parsing requests, including malformed requests.
 applySecurity(app);
 
-// Main router
-app.use("/api/v1", router);
+// Do not cache API responses containing account data or access tokens.
+app.use("/api/v1", (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
 
-// Swagger UI
+// Limit requests before parsing their bodies.
+app.use("/api/v1", createLimiter(100), express.json({ limit: "16kb", inflate: false }), router);
+
+// Serve the interactive API documentation on the same origin.
 app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerDocument));
 
-// 404 error
+// These middleware functions must come after the routes.
 app.use(notFound);
-
-// Error middleware
 app.use(errorMiddleware);
 
 export default app;

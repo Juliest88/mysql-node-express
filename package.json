@@ -4,30 +4,23 @@
   "description": "A step-by-step JavaScript REST API tutorial with Express and MySQL",
   "main": "src/server.js",
   "scripts": {
-    "start": "node src/server.js",
-    "dev": "nodemon"
+    "start": "node --env-file=.env src/server.js",
+    "dev": "node --watch --env-file=.env src/server.js"
   },
   "author": "Julia Strichash",
   "license": "ISC",
   "type": "module",
   "dependencies": {
     "bcryptjs": "^3.0.2",
-    "cors": "^2.8.5",
-    "dotenv": "^17.2.1",
-    "express": "^5.1.0",
-    "express-rate-limit": "^8.0.1",
-    "express-validator": "^7.2.1",
-    "helmet": "^8.1.0",
-    "hpp": "^0.2.3",
-    "jsonwebtoken": "^9.0.2",
-    "mysql2": "^3.14.3",
-    "swagger-jsdoc": "^6.2.8",
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "express-validator": "^7.3.2",
+    "helmet": "^9.0.0",
+    "jsonwebtoken": "^9.0.3",
+    "mysql2": "^3.26.6",
     "swagger-ui-express": "^5.0.1",
-    "winston": "^3.17.0",
-    "yamljs": "^0.3.0"
-  },
-  "devDependencies": {
-    "nodemon": "^3.1.10"
+    "winston": "^3.19.0"
   },
   "engines": {
     "node": ">=22"

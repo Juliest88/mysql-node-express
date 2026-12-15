@@ -1,14 +1,13 @@
-const FILTER_FIELDS = new Set(["id", "username", "email"]);
+// Only these fixed column names can be used to build an UPDATE statement.
 const UPDATE_FIELDS = new Set(["username", "password", "first_name", "last_name", "email", "age"]);
 
-function buildColumnSet(object, allowed, separator) {
-  if (!object || typeof object !== "object" || Array.isArray(object)) throw new TypeError("Expected an object");
-  const entries = Object.entries(object);
-  if (!entries.length || entries.some(([key]) => !allowed.has(key))) throw new TypeError("Invalid or empty column set");
+export function buildUpdate(updates) {
+  const entries = Object.entries(updates);
+  if (!entries.length || entries.some(([key]) => !UPDATE_FIELDS.has(key))) {
+    throw new TypeError("Invalid update fields");
+  }
   return {
-    columnSet: entries.map(([key]) => "`" + key + "` = ?").join(separator),
+    columnSet: entries.map(([key]) => "`" + key + "` = ?").join(", "),
     values: entries.map(([, value]) => value),
   };
 }
-export const buildWhere = (filters) => buildColumnSet(filters, FILTER_FIELDS, " AND ");
-export const buildUpdate = (updates) => buildColumnSet(updates, UPDATE_FIELDS, ", ");

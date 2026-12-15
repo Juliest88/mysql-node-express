@@ -5,17 +5,31 @@ import HttpException from "../utils/HttpException.utils.js";
 export default function errorMiddleware(error, req, res, next) {
   if (res.headersSent) return next(error);
 
-  const status = error instanceof HttpException ? error.status :
-    error.type === "entity.parse.failed" ? 400 :
-    error.type === "entity.too.large" ? 413 : 500;
+  let status = 500;
+  let message = "Internal server error";
 
-  if (status >= 500) logger.error("Request failed: " + (error.code ?? error.name));
+  if (error instanceof HttpException) {
+    status = error.status;
+    message = error.message;
+  } else if (error.type === "entity.parse.failed") {
+    status = 400;
+    message = "Invalid JSON";
+  } else if (error.type === "entity.too.large") {
+    status = 413;
+    message = "Request body too large";
+  } else if (error.status === 415) {
+    status = 415;
+    message = "Unsupported encoding or media type";
+  }
 
-  const message = status >= 500 ? "Internal server error" :
-    status === 400 && error.type === "entity.parse.failed" ? "Invalid JSON" :
-    status === 413 ? "Request body too large" : error.message;
+  if (status >= 500) {
+    logger.error("Request failed: " + (error.code ?? error.name));
+    message = "Internal server error";
+  }
 
   const response = { type: "error", status, message };
-  if (error instanceof HttpException && error.details) response.details = error.details;
+  if (status < 500 && error instanceof HttpException && error.details) {
+    response.details = error.details;
+  }
   res.status(status).json(response);
 }

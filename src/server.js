@@ -12,8 +12,14 @@ try {
   process.exit(1);
 }
 
-const server = app.listen(config.port, () => {
-  logger.info("Server running on port " + config.port);
+const server = app.listen(config.port, config.host, () => {
+  logger.info("Server running at http://" + config.host + ":" + config.port);
+});
+
+server.once("error", async (error) => {
+  logger.error("HTTP server failed: " + (error.code ?? error.name));
+  await closeDb();
+  process.exitCode = 1;
 });
 
 function shutdown() {
