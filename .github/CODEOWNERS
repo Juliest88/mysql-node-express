@@ -3,3 +3,4 @@
 /.github/workflows/ @Juliest88
 /.github/oasdiff-approved-breaking-changes.txt @Juliest88
 /scripts/api/api-compatibility-baseline.sh @Juliest88
+/.trivyignore.yaml @Juliest88
