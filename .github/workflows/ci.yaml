@@ -4,7 +4,7 @@ on:
   push:
   pull_request:
   schedule:
-    - cron: "23 3 * * *"
+    - cron: '23 3 * * *'
 
 permissions:
   contents: read
