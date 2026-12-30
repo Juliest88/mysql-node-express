@@ -48,7 +48,7 @@
     "express-validator": "^7.3.2",
     "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.3",
-    "mysql2": "^3.26.3",
+    "mysql2": "^3.27.0",
     "rate-limit-redis": "^6.0.2",
     "redis": "^6.4.0",
     "swagger-ui-express": "^5.0.1",
