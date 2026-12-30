@@ -17,7 +17,8 @@ CI installs both locked dependency trees with `npm ci --ignore-scripts` (using
 native dependency loading and tooling functionality when changing dependencies.
 Never rewrite applied SQL migrations: migration 005 intentionally preserves
 `updated_at` during role backfill, as verified by the schema-upgrade check.
-A waiver requires narrow scope and independent approval; follow the documented
+A waiver requires narrow scope and independent approval, except as specified
+below for sole-maintainer container vulnerability exceptions; follow the documented
 default-branch policy. Protect the workflow and its security-critical helpers,
 including `scripts/api/api-compatibility-baseline.sh`, with independent code-owner
 review. Do not assume repository configuration alone proves that GitHub branch
@@ -33,3 +34,16 @@ provenance of generated inputs. Protect CODEOWNERS itself, the workflow,
 the baseline helper and the waiver file; use independently approved policy-only
 changes and enforce review on the default branch. See
 [policy approvals](../README.md#compatibility-policy-approvals).
+
+### Sole-maintainer vulnerability exceptions
+
+While the project has no independent reviewer, the maintainer may self-approve
+a container vulnerability exception only if:
+
+- No fixed package is available in the runtime distribution.
+- It names one CVE and one package version, and expires within 30 days.
+- The pull request records reachability evidence and states that no independent review took place.
+- All required checks pass.
+
+This does not apply to API compatibility waivers. Renewal requires new evidence.
+Remove this section once an independent reviewer is available.

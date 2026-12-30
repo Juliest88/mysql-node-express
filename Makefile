@@ -217,7 +217,7 @@ image-smoke: ## Run smoke tests against built container
 	node --env-file=.env scripts/deployment/smoke-container.ts
 
 image-scan: image ## Scan Docker image for HIGH/CRITICAL vulnerabilities
-	trivy image $(TRIVY_GATE) $(IMAGE_TAG)
+	trivy image $(TRIVY_GATE) --ignorefile .trivyignore.yaml --show-suppressed $(IMAGE_TAG)
 
 sbom: ## Generate CycloneDX SBOM
 	mkdir -p $(COVERAGE_DIR)

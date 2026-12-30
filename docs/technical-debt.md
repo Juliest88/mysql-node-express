@@ -14,6 +14,8 @@ The last review of GitHub ruleset 29433079 found required checks but zero requir
 
 Recheck the [CI trust boundary](architecture.md#ci-compatibility-boundary) when an independent reviewer becomes available or input generation moves to a trusted revision. Verify effective rules, reviewer eligibility, stale approvals and bypasses. Demonstrate that a candidate cannot unilaterally change the comparison policy.
 
+The container scan reads `.trivyignore.yaml` from the PR checkout, unlike API compatibility waivers read from the trusted baseline. A PR can therefore suppress its own finding. This is an accepted sole-maintainer risk, not independent approval. Move waiver evaluation to a trusted revision and enforce independent review when available.
+
 ## P2 deferred workload and consistency checks
 
 - **F-10.** Keep the [PATCH response contract](architecture.md#user-update-responses). Reconsider a transactional snapshot if callers require it or post-commit failures cause incidents. Concurrent behavior was assessed by inspection. Test competing updates, deletion and read failure for both update paths before changing the contract. Verify durable audit records and no automatic replay.

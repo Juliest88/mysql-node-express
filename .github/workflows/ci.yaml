@@ -1,6 +1,10 @@
 name: CI
 
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '23 3 * * *'
 
 permissions:
   contents: read
@@ -63,8 +67,9 @@ jobs:
         run: |
           docker save --output "$RUNNER_TEMP/api-image.tar" mysql-node-express:local
           docker run --rm --entrypoint trivy -v "$RUNNER_TEMP:/scan:ro" \
+            -v "$PWD/.trivyignore.yaml:/policy/.trivyignore.yaml:ro" \
             aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
-            image --input /scan/api-image.tar --scanners vuln --severity HIGH,CRITICAL --exit-code 1
+            image --input /scan/api-image.tar --ignorefile /policy/.trivyignore.yaml --show-suppressed --scanners vuln --severity HIGH,CRITICAL --exit-code 1
 
       - if: always()
         env:
